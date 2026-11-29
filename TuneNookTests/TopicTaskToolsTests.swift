@@ -53,7 +53,8 @@ struct TopicTaskToolsTests {
     }
 
     func createTask(_ topic: String, _ json: String = #"{"title":"A"}"#) throws -> String {
-        let merged = json.dropLast() + #","topic_id":"\#(topic)"}"#
+        let withDeadline = json.contains(#""deadline""#) ? json : String(json.dropLast()) + #","deadline":"2027-01-15"}"#
+        let merged = withDeadline.dropLast() + #","topic_id":"\#(topic)"}"#
         return try #require(try call("create_task", String(merged))["id"] as? String)
     }
 
@@ -83,7 +84,7 @@ struct TopicTaskToolsTests {
         expectToolError { try call("create_topic", #"{"name":"   "}"#) }
         expectToolError { try call("create_topic", ##"{"name":"x","color":"#000000"}"##) }
         expectToolError { try call("create_topic", #"{"name":5}"#) }
-        expectToolError { try call("create_task", #"{"title":"x","topic_id":"y","estimated_sessions":"3"}"#) }
+        expectToolError { try call("create_task", #"{"title":"x","topic_id":"y","estimated_sessions":"3","deadline":"2027-01-15"}"#) }
         do {
             try call("create_topic", #"{"name":5}"#)
             Issue.record("expected ToolError")
@@ -91,7 +92,7 @@ struct TopicTaskToolsTests {
             #expect(error.message.contains("name"))
         }
         do {
-            try call("create_task", #"{"title":"x","topic_id":"y","estimated_sessions":"3"}"#)
+            try call("create_task", #"{"title":"x","topic_id":"y","estimated_sessions":"3","deadline":"2027-01-15"}"#)
             Issue.record("expected ToolError")
         } catch let error as ToolError {
             #expect(error.message.contains("estimated_sessions"))
@@ -101,8 +102,8 @@ struct TopicTaskToolsTests {
 
     @Test func createTaskWithDeadline() throws {
         let topic = try createTopic()
-        let id = try createTask(topic, #"{"title":"Draft","deadline":"2026-12-01"}"#)
-        let expected = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1))!
+        let id = try createTask(topic, #"{"title":"Draft","deadline":"2027-01-16"}"#)
+        let expected = calendar.date(from: DateComponents(year: 2027, month: 1, day: 16))!
         let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
         #expect(task.deadline == expected)
         let listed = try #require(try call("list_tasks")["tasks"] as? [[String: Any]])
@@ -111,18 +112,54 @@ struct TopicTaskToolsTests {
         expectToolError { try call("create_task", #"{"title":"x","topic_id":"\#(topic)","deadline":"soon"}"#) }
     }
 
-    @Test func updateTaskDeadlineNullClearsAbsentKeeps() throws {
-        let id = try createTask(try createTopic(), #"{"title":"A","deadline":"2026-12-01"}"#)
+    @Test func updateTaskDeadlineAbsentKeepsNullRejected() throws {
+        let id = try createTask(try createTopic(), #"{"title":"A","deadline":"2027-01-15"}"#)
         let renamed = try call("update_task", #"{"id":"\#(id)","title":"B"}"#)
         #expect(renamed["title"] as? String == "B")
         #expect(renamed["deadline"] is String)
-        let moved = try call("update_task", #"{"id":"\#(id)","deadline":"2026-12-05"}"#)
-        #expect((moved["deadline"] as? String)?.hasPrefix("2026-12-05") == true)
-        let cleared = try call("update_task", #"{"id":"\#(id)","deadline":null}"#)
-        #expect(cleared["deadline"] is NSNull)
+        let moved = try call("update_task", #"{"id":"\#(id)","deadline":"2027-01-16"}"#)
+        #expect((moved["deadline"] as? String)?.hasPrefix("2027-01-16") == true)
+        expectToolError("deadline cannot be null; a task must be due today or tomorrow.") {
+            try call("update_task", #"{"id":"\#(id)","deadline":null}"#)
+        }
         let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
-        #expect(task.deadline == nil)
+        #expect(task.deadline == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
         expectToolError { try call("update_task", #"{"id":"\#(id)","deadline":"soon"}"#) }
+        expectToolError("deadline must be today or tomorrow.") {
+            try call("update_task", #"{"id":"\#(id)","deadline":"2027-01-20"}"#)
+        }
+    }
+
+    @Test func createRequiresTodayOrTomorrow() throws {
+        let topic = try createTopic()
+        expectToolError("deadline is required: today or tomorrow (YYYY-MM-DD).") {
+            try call("create_task", #"{"title":"x","topic_id":"\#(topic)"}"#)
+        }
+        for day in ["2027-01-14", "2027-01-17"] {
+            expectToolError("deadline must be today or tomorrow.") {
+                try call("create_task", #"{"title":"x","topic_id":"\#(topic)","deadline":"\#(day)"}"#)
+            }
+        }
+        #expect(try context.fetch(FetchDescriptor<TodoTask>()).isEmpty)
+    }
+
+    @Test func lateTimestampCountsAsThatDay() throws {
+        let topic = try createTopic()
+        try createTask(topic, #"{"title":"Late","deadline":"2027-01-16T23:30:00+07:00"}"#)
+        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
+        #expect(task.deadline == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
+    }
+
+    @Test func cannotReopenLockedTask() throws {
+        let topic = try createTopic()
+        let id = try createTask(topic, #"{"title":"Old","deadline":"2027-01-15"}"#)
+        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
+        task.deadline = calendar.date(from: DateComponents(year: 2027, month: 1, day: 14))
+        task.setDone(true)
+        expectToolError("This task is done and its day has passed; it cannot be reopened.") {
+            try call("update_task", #"{"id":"\#(id)","done":false}"#)
+        }
+        #expect(task.isDone)
     }
 
     @Test func topicsNoLongerTakeADeadline() throws {
@@ -132,18 +169,18 @@ struct TopicTaskToolsTests {
     }
 
     @Test func createTaskNeedsTopic() throws {
-        expectToolError { try call("create_task", #"{"title":"x"}"#) }
-        expectToolError("No topic with that id.") { try call("create_task", #"{"title":"x","topic_id":"bogus"}"#) }
+        expectToolError { try call("create_task", #"{"title":"x","deadline":"2027-01-15"}"#) }
+        expectToolError("No topic with that id.") { try call("create_task", #"{"title":"x","topic_id":"bogus","deadline":"2027-01-15"}"#) }
     }
 
     @Test func taskEstimateRange() throws {
         let topic = try createTopic()
-        expectToolError { try call("create_task", #"{"title":"x","topic_id":"\#(topic)","estimated_sessions":0}"#) }
-        expectToolError { try call("create_task", #"{"title":"x","topic_id":"\#(topic)","estimated_sessions":13}"#) }
-        expectToolError { try call("create_task", #"{"title":"  ","topic_id":"\#(topic)"}"#) }
-        let twelve = try call("create_task", #"{"title":"x","topic_id":"\#(topic)","estimated_sessions":12}"#)
+        expectToolError { try call("create_task", #"{"title":"x","topic_id":"\#(topic)","estimated_sessions":0,"deadline":"2027-01-15"}"#) }
+        expectToolError { try call("create_task", #"{"title":"x","topic_id":"\#(topic)","estimated_sessions":13,"deadline":"2027-01-15"}"#) }
+        expectToolError { try call("create_task", #"{"title":"  ","topic_id":"\#(topic)","deadline":"2027-01-15"}"#) }
+        let twelve = try call("create_task", #"{"title":"x","topic_id":"\#(topic)","estimated_sessions":12,"deadline":"2027-01-15"}"#)
         #expect(twelve["estimated_sessions"] as? Int == 12)
-        let dflt = try call("create_task", #"{"title":"y","topic_id":"\#(topic)"}"#)
+        let dflt = try call("create_task", #"{"title":"y","topic_id":"\#(topic)","deadline":"2027-01-15"}"#)
         #expect(dflt["estimated_sessions"] as? Int == 1)
         #expect(dflt["topic_name"] as? String == "T")
         #expect(dflt["actual_sessions"] as? Int == 0)
@@ -228,9 +265,9 @@ struct TopicTaskToolsTests {
 
     @Test func outputDatesCarryTimeZone() throws {
         let topic = try createTopic()
-        let created = try call("create_task", #"{"title":"A","topic_id":"\#(topic)","deadline":"2026-12-01"}"#)
+        let created = try call("create_task", #"{"title":"A","topic_id":"\#(topic)","deadline":"2027-01-15"}"#)
         let deadline = try #require(created["deadline"] as? String)
-        #expect(deadline == "2026-12-01T00:00:00+07:00")
+        #expect(deadline == "2027-01-15T00:00:00+07:00")
         let task = try #require(created["id"] as? String)
         let done = try call("update_task", #"{"id":"\#(task)","done":true}"#)
         let completed = try #require(done["completed_at"] as? String)
@@ -313,7 +350,7 @@ struct TopicTaskToolsTests {
         expectToolError("No topic with that id.") { try call("delete_topic", #"{"id":"\#(task2)"}"#) }
         expectToolError("No topic with that id.") { try call("update_topic", #"{"id":"\#(task1)","name":"x"}"#) }
         expectToolError("No topic with that id.") {
-            try call("create_task", #"{"title":"New","topic_id":"\#(task2)"}"#)
+            try call("create_task", #"{"title":"New","topic_id":"\#(task2)","deadline":"2027-01-15"}"#)
         }
         expectToolError("No topic with that id.") { try call("list_tasks", #"{"topic_id":"\#(task1)"}"#) }
         expectToolError("No topic with that id.") { try call("list_sessions", #"{"topic_id":"\#(task1)"}"#) }
@@ -337,7 +374,7 @@ struct TopicTaskToolsTests {
 
         expectToolError(refused) { try call("create_topic", #"{"name":"New"}"#) }
         expectToolError(refused) { try call("update_topic", #"{"id":"\#(topic)","name":"Renamed"}"#) }
-        expectToolError(refused) { try call("create_task", #"{"title":"New","topic_id":"\#(topic)"}"#) }
+        expectToolError(refused) { try call("create_task", #"{"title":"New","topic_id":"\#(topic)","deadline":"2027-01-15"}"#) }
         expectToolError(refused) { try call("update_task", #"{"id":"\#(task)","title":"Renamed"}"#) }
         expectToolError(refused) { try call("delete_task", #"{"id":"\#(task)"}"#) }
     }

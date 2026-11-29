@@ -88,6 +88,15 @@ extension TuneNookTools {
         return value
     }
 
+    /// A deadline from an agent: parsed, moved to the start of its day, and only today or tomorrow.
+    func validDeadline(_ string: String) throws -> Date {
+        let day = calendar.startOfDay(for: try parseDate(string, field: "deadline"))
+        guard DeadlinePreset.matching(day, now: now(), calendar: calendar) != nil else {
+            throw ToolError("deadline must be today or tomorrow.")
+        }
+        return day
+    }
+
     func listTasks(_ args: ListTasksArgs) throws -> TaskList {
         let status = args.status ?? "open"
         guard ["open", "done", "all"].contains(status) else {
@@ -106,7 +115,10 @@ extension TuneNookTools {
         let clean = try cleanName(title, field: "title")
         guard let topicID = args.topicId else { throw ToolError("topic_id is required.") }
         let estimate = try args.estimatedSessions.map(validEstimate) ?? 1
-        let deadline = try args.deadline.map { try parseDate($0, field: "deadline") }
+        guard let deadlineString = args.deadline else {
+            throw ToolError("deadline is required: today or tomorrow (YYYY-MM-DD).")
+        }
+        let deadline = try validDeadline(deadlineString)
         let topic = try topic(id: topicID)
         let task = TodoTask(title: clean, estimatedSessions: estimate, topic: topic, deadline: deadline, createdAt: now())
         context.insert(task)
@@ -120,11 +132,14 @@ extension TuneNookTools {
         let title = try args.title.map { try cleanName($0, field: "title") }
         let estimate = try args.estimatedSessions.map(validEstimate)
         let topic = try args.topicId.map { try self.topic(id: $0) }
-        var deadline: Date??
+        var deadline: Date?
         switch args.deadline {
         case .keep: deadline = nil
-        case .clear: deadline = .some(nil)
-        case .set(let string): deadline = .some(try parseDate(string, field: "deadline"))
+        case .clear: throw ToolError("deadline cannot be null; a task must be due today or tomorrow.")
+        case .set(let string): deadline = try validDeadline(string)
+        }
+        if args.done == false, task.isLocked(now: now(), calendar: calendar) {
+            throw ToolError("This task is done and its day has passed; it cannot be reopened.")
         }
         if let title { task.title = title }
         if let estimate { task.estimatedSessions = estimate }
