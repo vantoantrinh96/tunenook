@@ -23,6 +23,7 @@ struct MenuBarView: View {
         }
         .padding(16)
         .frame(width: 300)
+        .fitsMenuBarWindow()
     }
 
     private var syncAttentionRow: some View {
@@ -30,13 +31,11 @@ struct MenuBarView: View {
             Label("Sync needs attention", systemImage: "exclamationmark.icloud")
                 .foregroundStyle(.orange)
             Spacer()
-            SettingsLink {
+            OpenSettingsButton(beforeOpening: {
+                UserDefaults.standard.set(SettingsView.syncTab, forKey: SettingsView.tabKey)
+            }) {
                 Text("Open Settings")
             }
-            .simultaneousGesture(TapGesture().onEnded {
-                UserDefaults.standard.set(SettingsView.syncTab, forKey: SettingsView.tabKey)
-                activateApp()
-            })
         }
         .font(.callout)
     }
@@ -56,11 +55,11 @@ struct MenuBarView: View {
             .disabled(!updater.canCheckForUpdates)
             .help("Check for Updates…")
             .accessibilityLabel("Check for Updates…")
-            SettingsLink {
+            OpenSettingsButton {
                 Image(systemName: "gearshape")
             }
-            .simultaneousGesture(TapGesture().onEnded { activateApp() })
             .help("Settings")
+            .accessibilityLabel("Settings")
             Button {
                 NSApp.terminate(nil)
             } label: {
@@ -153,12 +152,16 @@ private struct TaskLine: View {
         HStack(spacing: 8) {
             if let task = engine.currentTask {
                 Button {
+                    // Re-checked here: the popover may have been drawn before midnight.
+                    guard !task.isLocked() else { return }
                     task.setDone(!task.isDone)
                 } label: {
                     Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
                 }
                 .buttonStyle(.borderless)
-                .help(task.isDone ? "Mark as not done" : "Mark task done")
+                .disabled(task.isLocked())
+                .help(task.isLocked() ? "Done tasks from a past day can't be reopened"
+                      : task.isDone ? "Mark as not done" : "Mark task done")
 
                 Text(task.title)
                     .lineLimit(1)

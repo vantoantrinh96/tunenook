@@ -8,29 +8,46 @@ struct TaskListView: View {
     @Environment(\.modelContext) private var context
     @Environment(TimerEngine.self) private var engine
     @State private var editing: TodoTask?
+    @State private var showDone = false
+    /// Start of the current day; moves at midnight so tasks regroup without a relaunch.
+    @State private var today = Calendar.current.startOfDay(for: .now)
 
     var body: some View {
+        let groups = TaskGroups(topic.tasks, now: today)
         VStack(spacing: 0) {
-            NewTaskBar(topic: topic)
+            NewTaskBar(topic: topic, today: today)
             Divider()
             List {
-                Section("To do") {
-                    if topic.openTasks.isEmpty {
-                        Text("Nothing left. Add a task above.")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(topic.openTasks) { task in
-                        row(task)
+                if !groups.overdue.isEmpty {
+                    Section("Overdue (\(groups.overdue.count))") {
+                        ForEach(groups.overdue) { row($0) }
                     }
                 }
-                if !topic.doneTasks.isEmpty {
-                    Section("Done") {
-                        ForEach(topic.doneTasks) { task in
-                            row(task)
+                Section("Today (\(groups.today.count))") {
+                    if groups.today.isEmpty {
+                        Text("Nothing for today. Add a task above.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(groups.today) { row($0) }
+                }
+                Section("Tomorrow (\(groups.tomorrow.count))") {
+                    if groups.tomorrow.isEmpty {
+                        Text("Nothing planned for tomorrow.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(groups.tomorrow) { row($0) }
+                }
+                if !groups.done.isEmpty {
+                    Section {
+                        DisclosureGroup("Done", isExpanded: $showDone) {
+                            ForEach(groups.done) { row($0) }
                         }
                     }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            today = Calendar.current.startOfDay(for: .now)
         }
         .navigationTitle(topic.name)
         .navigationSubtitle(subtitle)
@@ -44,9 +61,19 @@ struct TaskListView: View {
     }
 
     private func row(_ task: TodoTask) -> some View {
-        TaskRow(task: task)
+        TaskRow(task: task, today: today)
             .contextMenu {
                 Button("Edit…") { editing = task }
+                if !task.isDone {
+                    ForEach(DeadlinePreset.allCases) { preset in
+                        if DeadlinePreset.matching(task.deadline, now: today) != preset {
+                            Button("Move to \(preset.title)") {
+                                task.deadline = preset.date(from: .now)
+                                try? context.save()
+                            }
+                        }
+                    }
+                }
                 Button("Delete", role: .destructive) { delete(task) }
             }
     }
@@ -69,13 +96,13 @@ struct TaskListView: View {
 
 private struct NewTaskBar: View {
     let topic: Topic
+    /// Start of the current day, from the list; a new day resets the pick to Today.
+    let today: Date
 
     @Environment(\.modelContext) private var context
     @State private var title = ""
     @State private var estimate = 1
-    @State private var deadline: Date?
-    @State private var pickingDeadline = false
-    @State private var today = Calendar.current.startOfDay(for: .now)
+    @State private var day: DeadlinePreset = .today
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -84,7 +111,8 @@ private struct NewTaskBar: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit(add)
-            DeadlineButton(deadline: $deadline, isPresented: $pickingDeadline, today: today)
+            DeadlinePicker(day: $day)
+                .help("Deadline")
             Stepper(value: $estimate, in: 1...12) {
                 Text("♪ \(estimate)")
                     .monospacedDigit()
@@ -95,11 +123,7 @@ private struct NewTaskBar: View {
                 .disabled(trimmed.isEmpty)
         }
         .padding(12)
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
-            // Left open overnight: relabel the chip, and drop a pick whose day has passed.
-            today = Calendar.current.startOfDay(for: .now)
-            deadline = DeadlinePreset.unexpired(deadline)
-        }
+        .onChange(of: today) { day = .today }
     }
 
     private var trimmed: String {
@@ -108,89 +132,38 @@ private struct NewTaskBar: View {
 
     private func add() {
         guard !trimmed.isEmpty else { return }
-        let task = TodoTask(title: trimmed, estimatedSessions: estimate, topic: topic, deadline: DeadlinePreset.unexpired(deadline))
+        let task = TodoTask(title: trimmed, estimatedSessions: estimate, topic: topic, deadline: day.date(from: .now))
         context.insert(task)
         try? context.save()
         title = ""
         estimate = 1
-        deadline = nil
         focused = true
     }
 }
 
-/// Calendar button on the new-task bar: an icon when empty, a "📅 Tomorrow ✕" chip once set.
-private struct DeadlineButton: View {
-    @Binding var deadline: Date?
-    @Binding var isPresented: Bool
-    /// Start of the current day; changes at midnight so the chip label stays right.
-    let today: Date
+/// Today | Tomorrow: the only deadlines a task can have.
+private struct DeadlinePicker: View {
+    @Binding var day: DeadlinePreset
 
     var body: some View {
-        HStack(spacing: 2) {
-            Button {
-                isPresented = true
-            } label: {
-                if let deadline {
-                    Label(DeadlinePreset.shortLabel(for: deadline, now: today), systemImage: "calendar")
-                } else {
-                    Image(systemName: "calendar")
-                }
-            }
-            .help("Deadline")
-            .popover(isPresented: $isPresented, arrowEdge: .bottom) { picker }
-
-            if deadline != nil {
-                Button {
-                    deadline = nil
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help("Remove deadline")
-            }
+        Picker("Deadline", selection: $day) {
+            ForEach(DeadlinePreset.allCases) { Text($0.title).tag($0) }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .fixedSize()
-    }
-
-    private var picker: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                ForEach(DeadlinePreset.allCases, id: \.self) { preset in
-                    Button(preset.title) {
-                        deadline = preset.date(from: .now)
-                        isPresented = false
-                    }
-                }
-            }
-            DatePicker(
-                "Due",
-                selection: Binding(
-                    get: { deadline ?? today },
-                    set: { deadline = Calendar.current.startOfDay(for: $0) }
-                ),
-                in: today...,
-                displayedComponents: .date
-            )
-            .datePickerStyle(.graphical)
-            .labelsHidden()
-            if deadline != nil {
-                Button("No deadline") {
-                    deadline = nil
-                    isPresented = false
-                }
-            }
-        }
-        .padding(12)
     }
 }
 
 private struct TaskRow: View {
     let task: TodoTask
+    let today: Date
 
     @Environment(TimerEngine.self) private var engine
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var pendingSwitch: TaskSwitch?
+
+    private var isLocked: Bool { task.isLocked(now: today) }
 
     private var isCurrent: Bool {
         engine.currentTask == task && engine.isActive && engine.phase == .focus
@@ -199,6 +172,8 @@ private struct TaskRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Button {
+                // Re-checked here in case the day changed without the list redrawing (e.g. after sleep).
+                guard !task.isLocked() else { return }
                 withAnimation { task.setDone(!task.isDone) }
             } label: {
                 Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
@@ -206,13 +181,16 @@ private struct TaskRow: View {
                     .font(.title3)
             }
             .buttonStyle(.plain)
+            .disabled(isLocked)
+            .help(isLocked ? "Done tasks from a past day can't be reopened" : "")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(task.title)
                     .strikethrough(task.isDone)
                     .foregroundStyle(task.isDone ? .secondary : .primary)
-                if let deadline = task.deadline, !task.isDone {
-                    DueLabel(deadline: deadline)
+                // Today and Tomorrow are already the section titles; only show odd deadlines.
+                if !task.isDone, DeadlinePreset.matching(task.deadline, now: today) == nil {
+                    DueLabel(deadline: task.deadline)
                 }
             }
 
@@ -250,8 +228,7 @@ private struct TaskEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var estimate = 1
-    @State private var hasDeadline = false
-    @State private var deadline = Date.now
+    @State private var day: DeadlinePreset = .today
 
     var body: some View {
         Form {
@@ -260,18 +237,17 @@ private struct TaskEditor: View {
                 LabeledContent("Estimate", value: "♪ \(estimate)")
             }
             LabeledContent("Done so far", value: "♪ \(task.actualSessions)")
-            Toggle("Deadline", isOn: $hasDeadline)
-            if hasDeadline {
-                DatePicker("Due", selection: $deadline, displayedComponents: .date)
+            LabeledContent("Deadline") {
+                DeadlinePicker(day: $day)
             }
+            .disabled(task.isLocked())
         }
         .formStyle(.grouped)
         .frame(width: 360)
         .onAppear {
             title = task.title
             estimate = task.estimatedSessions
-            hasDeadline = task.deadline != nil
-            deadline = task.deadline ?? Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
+            day = DeadlinePreset.matching(task.deadline) ?? .today
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -281,7 +257,7 @@ private struct TaskEditor: View {
                 Button("Save") {
                     task.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     task.estimatedSessions = estimate
-                    task.deadline = hasDeadline ? deadline : nil
+                    if !task.isLocked() { task.deadline = day.date(from: .now) }
                     dismiss()
                 }
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -290,19 +266,29 @@ private struct TaskEditor: View {
     }
 }
 
-/// "Due today", "Due tomorrow", "Due Nov 28"; red once the day has passed.
+/// "Due today", "Due tomorrow", "Due Nov 28"; red once the day has passed or when there is none.
 private struct DueLabel: View {
-    let deadline: Date
+    let deadline: Date?
 
     var body: some View {
         let calendar = Calendar.current
+        if let deadline {
+            label(deadline, calendar)
+        } else {
+            Label("No deadline", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(Color.red)
+        }
+    }
+
+    private func label(_ deadline: Date, _ calendar: Calendar) -> some View {
         let overdue = calendar.startOfDay(for: deadline) < calendar.startOfDay(for: .now)
-        Label(text(calendar), systemImage: overdue ? "exclamationmark.triangle.fill" : "calendar")
+        return Label(text(deadline, calendar), systemImage: overdue ? "exclamationmark.triangle.fill" : "calendar")
             .font(.caption)
             .foregroundStyle(overdue ? Color.red : Color.secondary)
     }
 
-    private func text(_ calendar: Calendar) -> String {
+    private func text(_ deadline: Date, _ calendar: Calendar) -> String {
         if calendar.isDateInToday(deadline) { return "Due today" }
         if calendar.isDateInTomorrow(deadline) { return "Due tomorrow" }
         if calendar.isDateInYesterday(deadline) { return "Overdue · yesterday" }
