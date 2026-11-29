@@ -155,7 +155,7 @@ struct TopicTaskToolsTests {
         let id = try createTask(topic, #"{"title":"Old","deadline":"2027-01-15"}"#)
         let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
         task.deadline = calendar.date(from: DateComponents(year: 2027, month: 1, day: 14))
-        task.setDone(true)
+        task.setDone(true, at: calendar.date(from: DateComponents(year: 2027, month: 1, day: 14, hour: 20))!)
         expectToolError("This task is done and its day has passed; it cannot be reopened.") {
             try call("update_task", #"{"id":"\#(id)","done":false}"#)
         }
@@ -164,6 +164,15 @@ struct TopicTaskToolsTests {
             try call("update_task", #"{"id":"\#(id)","deadline":"2027-01-15"}"#)
         }
         #expect(task.isLocked(now: fixedNow, calendar: calendar))
+    }
+
+    @Test func overdueTaskDoneTodayCanBeReopened() throws {
+        let id = try createTask(try createTopic(), #"{"title":"Late","deadline":"2027-01-15"}"#)
+        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
+        task.deadline = calendar.date(from: DateComponents(year: 2027, month: 1, day: 10))
+        try call("update_task", #"{"id":"\#(id)","done":true}"#)
+        let reopened = try call("update_task", #"{"id":"\#(id)","done":false}"#)
+        #expect(reopened["done"] as? Bool == false)
     }
 
     @Test func topicsNoLongerTakeADeadline() throws {

@@ -40,12 +40,23 @@ import Testing
         #expect(todayTask.bucket(now: afterMidnight, calendar: calendar) == .overdue)
     }
 
-    @Test func lockOnlyDoneAndPastOrNoDeadline() {
-        #expect(task(due: date(2026, 11, 24), done: true).isLocked(now: now, calendar: calendar))
-        #expect(task(due: nil, done: true).isLocked(now: now, calendar: calendar))
-        #expect(!task(due: date(2026, 11, 25), done: true).isLocked(now: now, calendar: calendar))
+    @Test func lockOnlyDoneOnAPastDay() {
+        let yesterday = date(2026, 11, 24, 18)
+        // Done yesterday and due yesterday (or no deadline): locked.
+        #expect(task(due: date(2026, 11, 24), done: true, completed: yesterday).isLocked(now: now, calendar: calendar))
+        #expect(task(due: nil, done: true, completed: yesterday).isLocked(now: now, calendar: calendar))
+        // Done today, even if overdue or without a deadline: can still be undone today.
+        #expect(!task(due: date(2026, 11, 24), done: true, completed: now).isLocked(now: now, calendar: calendar))
+        #expect(!task(due: nil, done: true, completed: now).isLocked(now: now, calendar: calendar))
+        // ...and locks once that day has passed.
+        #expect(task(due: date(2026, 11, 24), done: true, completed: now).isLocked(now: afterMidnight, calendar: calendar))
+        // Due today, done today: open until the day ends.
+        #expect(!task(due: date(2026, 11, 25), done: true, completed: now).isLocked(now: now, calendar: calendar))
+        #expect(task(due: date(2026, 11, 25), done: true, completed: now).isLocked(now: afterMidnight, calendar: calendar))
+        // Done yesterday but due tomorrow: not locked until tomorrow has passed.
+        #expect(!task(due: date(2026, 11, 26), done: true, completed: yesterday).isLocked(now: afterMidnight, calendar: calendar))
+        // Open tasks never lock.
         #expect(!task(due: date(2026, 11, 24)).isLocked(now: now, calendar: calendar))
-        #expect(task(due: date(2026, 11, 25), done: true).isLocked(now: afterMidnight, calendar: calendar))
     }
 
     @Test func groupsAndOrders() {

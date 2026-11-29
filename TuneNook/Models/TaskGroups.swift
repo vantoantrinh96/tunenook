@@ -17,11 +17,13 @@ extension TodoTask {
         return day == today ? .today : .tomorrow
     }
 
-    /// A done task whose day has passed (or that has none) can't be reopened.
+    /// A done task can't be reopened once both its deadline's day and the day it was done have
+    /// passed. Ticking an overdue task can still be undone the same day.
     func isLocked(now: Date = .now, calendar: Calendar = .current) -> Bool {
         guard isDone else { return false }
-        guard let deadline else { return true }
-        return calendar.startOfDay(for: deadline) < calendar.startOfDay(for: now)
+        let lastDay = [deadline, completedAt].compactMap { $0 }.max()
+        guard let lastDay else { return true }
+        return calendar.startOfDay(for: lastDay) < calendar.startOfDay(for: now)
     }
 }
 

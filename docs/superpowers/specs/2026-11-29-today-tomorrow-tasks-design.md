@@ -56,7 +56,8 @@ Tomorrow (1)
 - Task bị khoá (xem dưới): control deadline bị vô hiệu.
 
 ### Khoá task đã xong
-- Bị khoá khi: đã xong **và** deadline trước hôm nay (hoặc không có deadline).
+- Bị khoá khi: đã xong **và** cả ngày deadline lẫn ngày tick xong đều trước hôm nay. Tick nhầm
+  một task Overdue vẫn bỏ tick được trong ngày đó (quyết định sau review, 2026-11-29).
 - Nút tick bị vô hiệu, có tooltip giải thích. MCP `update_task` với `done: false` trên task
   này trả lỗi.
 
@@ -72,7 +73,7 @@ Tomorrow (1)
 
 ## Quyết định của builder (mình chọn, có thể sửa)
 - Nhãn giao diện giữ tiếng Anh như phần còn lại của app (Overdue / Today / Tomorrow / Done).
-- Task đã xong không có deadline cũng bị khoá (coi như đã quá hạn).
+- Task đã xong không có deadline thì khoá theo ngày tick xong.
 - Thứ tự trong nhóm: Today/Tomorrow theo `createdAt`; Overdue theo deadline cũ nhất trước,
   task không deadline xếp cuối.
 - `DeadlinePreset` bỏ `nextWeek`, chỉ còn `today`, `tomorrow`.
