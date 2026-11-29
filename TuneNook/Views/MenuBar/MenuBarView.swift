@@ -31,13 +31,11 @@ struct MenuBarView: View {
             Label("Sync needs attention", systemImage: "exclamationmark.icloud")
                 .foregroundStyle(.orange)
             Spacer()
-            SettingsLink {
+            OpenSettingsButton(beforeOpening: {
+                UserDefaults.standard.set(SettingsView.syncTab, forKey: SettingsView.tabKey)
+            }) {
                 Text("Open Settings")
             }
-            .simultaneousGesture(TapGesture().onEnded {
-                UserDefaults.standard.set(SettingsView.syncTab, forKey: SettingsView.tabKey)
-                activateApp()
-            })
         }
         .font(.callout)
     }
@@ -57,11 +55,11 @@ struct MenuBarView: View {
             .disabled(!updater.canCheckForUpdates)
             .help("Check for Updates…")
             .accessibilityLabel("Check for Updates…")
-            SettingsLink {
+            OpenSettingsButton {
                 Image(systemName: "gearshape")
             }
-            .simultaneousGesture(TapGesture().onEnded { activateApp() })
             .help("Settings")
+            .accessibilityLabel("Settings")
             Button {
                 NSApp.terminate(nil)
             } label: {
