@@ -23,6 +23,7 @@ struct MenuBarView: View {
         }
         .padding(16)
         .frame(width: 300)
+        .fitsMenuBarWindow()
     }
 
     private var syncAttentionRow: some View {
