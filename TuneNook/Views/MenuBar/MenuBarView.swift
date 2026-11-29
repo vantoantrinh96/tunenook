@@ -158,6 +158,7 @@ private struct TaskLine: View {
                     Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
                 }
                 .buttonStyle(.borderless)
+                .disabled(task.isLocked())
                 .help(task.isDone ? "Mark as not done" : "Mark task done")
 
                 Text(task.title)
