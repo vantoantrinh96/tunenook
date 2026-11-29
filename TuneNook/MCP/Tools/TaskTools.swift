@@ -138,8 +138,9 @@ extension TuneNookTools {
         case .clear: throw ToolError("deadline cannot be null; a task must be due today or tomorrow.")
         case .set(let string): deadline = try validDeadline(string)
         }
-        if args.done == false, task.isLocked(now: now(), calendar: calendar) {
-            throw ToolError("This task is done and its day has passed; it cannot be reopened.")
+        if task.isLocked(now: now(), calendar: calendar) {
+            if args.done == false { throw ToolError("This task is done and its day has passed; it cannot be reopened.") }
+            if deadline != nil { throw ToolError("This task is done and its day has passed; its deadline cannot change.") }
         }
         if let title { task.title = title }
         if let estimate { task.estimatedSessions = estimate }

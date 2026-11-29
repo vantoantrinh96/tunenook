@@ -172,6 +172,8 @@ private struct TaskRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Button {
+                // Re-checked here in case the day changed without the list redrawing (e.g. after sleep).
+                guard !task.isLocked() else { return }
                 withAnimation { task.setDone(!task.isDone) }
             } label: {
                 Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")

@@ -160,6 +160,10 @@ struct TopicTaskToolsTests {
             try call("update_task", #"{"id":"\#(id)","done":false}"#)
         }
         #expect(task.isDone)
+        expectToolError("This task is done and its day has passed; its deadline cannot change.") {
+            try call("update_task", #"{"id":"\#(id)","deadline":"2027-01-15"}"#)
+        }
+        #expect(task.isLocked(now: fixedNow, calendar: calendar))
     }
 
     @Test func topicsNoLongerTakeADeadline() throws {

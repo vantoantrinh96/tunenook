@@ -153,13 +153,16 @@ private struct TaskLine: View {
         HStack(spacing: 8) {
             if let task = engine.currentTask {
                 Button {
+                    // Re-checked here: the popover may have been drawn before midnight.
+                    guard !task.isLocked() else { return }
                     task.setDone(!task.isDone)
                 } label: {
                     Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
                 }
                 .buttonStyle(.borderless)
                 .disabled(task.isLocked())
-                .help(task.isDone ? "Mark as not done" : "Mark task done")
+                .help(task.isLocked() ? "Done tasks from a past day can't be reopened"
+                      : task.isDone ? "Mark as not done" : "Mark task done")
 
                 Text(task.title)
                     .lineLimit(1)
