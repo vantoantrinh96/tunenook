@@ -17,6 +17,7 @@ struct TuneNookApp: App {
     @State private var updater: UpdaterController
     @State private var mcpServer: MCPServerController
     @State private var syncController: SyncController
+    @State private var youTubeAccount: YouTubeAccount
 
     init() {
         let container: ModelContainer
@@ -68,6 +69,12 @@ struct TuneNookApp: App {
             engine: engine, radio: radio, notifications: notifications, baselineURL: baselineURL)
         syncController.start()
 
+        let youTubeAccount = YouTubeAccount(
+            client: InnerTubeClient(cookies: InnerTubeClient.live),
+            cookies: InnerTubeClient.live,
+            clearWebsiteData: YouTubeAccount.clearLiveWebsiteData)
+        Task { await youTubeAccount.refresh() }
+
         notifications.requestAuthorization()
         engine.startTicking()
 
@@ -80,6 +87,7 @@ struct TuneNookApp: App {
         _updater = State(initialValue: updater)
         _mcpServer = State(initialValue: mcpServer)
         _syncController = State(initialValue: syncController)
+        _youTubeAccount = State(initialValue: youTubeAccount)
         _engine = State(initialValue: engine)
         _radio = State(initialValue: radio)
         _goalStore = State(initialValue: goalStore)
@@ -121,13 +129,21 @@ struct TuneNookApp: App {
                 .environment(updater)
                 .environment(mcpServer)
                 .environment(syncController)
+                .environment(youTubeAccount)
                 .modelContainer(container)
         }
+
+        Window("Sign in to YouTube Music", id: WindowID.youtubeSignIn) {
+            YouTubeSignInView()
+                .environment(youTubeAccount)
+        }
+        .windowResizability(.contentSize)
     }
 }
 
 enum WindowID {
     static let main = "main"
+    static let youtubeSignIn = "youtube-sign-in"
 }
 
 /// Brings a window of an `LSUIElement` app to the front.
