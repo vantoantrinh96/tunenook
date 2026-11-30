@@ -68,16 +68,57 @@ struct PlayerStatusReducerTests {
 
     @Test func watchdogFailsAStillLoadingRequest() {
         let request = PlaybackRequest(id: 3, item: Self.song, previousVideoID: nil)
-        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .loading)
-            == .failed(YouTubeMusicPlayer.loadFailedMessage))
+        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .loading, lastRejected: nil)
+            == .init(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage)))
     }
 
     @Test func watchdogLeavesAReadyOrNewerRequestAlone() {
         let request = PlaybackRequest(id: 3, item: Self.song, previousVideoID: nil)
-        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .ready) == .ready)
+        let playing = Self.state("new", time: 50)
+        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .ready, lastRejected: playing)
+            == .init(accept: false, status: .ready))
         let newer = PlaybackRequest(id: 4, item: Self.song, previousVideoID: nil)
-        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: newer, status: .loading) == .loading)
-        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: nil, status: .idle) == .idle)
+        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: newer, status: .loading, lastRejected: playing)
+            == .init(accept: false, status: .loading))
+        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: nil, status: .idle, lastRejected: playing)
+            == .init(accept: false, status: .idle))
+    }
+
+    @Test func playlistRestartingThePreviousSongIsAccepted() {
+        let request = PlaybackRequest(id: 1, item: Self.playlist, previousVideoID: "old", previousTime: 95)
+        let result = PlayerStatusReducer.receive(Self.state("old", time: 0.5), request: request, status: .loading)
+        #expect(result == .init(accept: true, status: .ready))
+    }
+
+    @Test func playlistIgnoresThePreviousSongCarryingOn() {
+        let request = PlaybackRequest(id: 1, item: Self.playlist, previousVideoID: "old", previousTime: 95)
+        let result = PlayerStatusReducer.receive(Self.state("old", time: 96), request: request, status: .loading)
+        #expect(!result.accept)
+    }
+
+    @Test func watchdogTakesARejectedStateThatKeptPlaying() {
+        // The page stayed on the same song and kept playing it.
+        let request = PlaybackRequest(id: 3, item: Self.playlist, previousVideoID: "old", previousTime: 95)
+        let rejected = Self.state("old", time: 120)
+        let result = PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .loading, lastRejected: rejected)
+        #expect(result == .init(accept: true, status: .ready))
+    }
+
+    @Test func watchdogFailsWhenTheRejectedStateIsntPlaying() {
+        let request = PlaybackRequest(id: 3, item: Self.playlist, previousVideoID: "old", previousTime: 95)
+        let paused = Self.state("old", time: 120, playing: false)
+        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .loading, lastRejected: paused)
+            == .init(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage)))
+        let stuck = Self.state("old", time: 95)
+        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .loading, lastRejected: stuck)
+            == .init(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage)))
+    }
+
+    @Test func watchdogDoesntTakeAnotherSongForASongRequest() {
+        let request = PlaybackRequest(id: 3, item: Self.song, previousVideoID: "old", previousTime: 95)
+        let other = Self.state("old", time: 120)
+        #expect(PlayerStatusReducer.loadTimedOut(requestID: 3, current: request, status: .loading, lastRejected: other)
+            == .init(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage)))
     }
 
     @Test func playingWithoutTimeMovingIsAStall() {

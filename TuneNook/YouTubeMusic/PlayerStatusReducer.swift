@@ -7,6 +7,9 @@ struct PlaybackRequest: Equatable, Sendable {
     /// The song the page was on when the request started. Its state can still arrive while the
     /// new item loads.
     let previousVideoID: String?
+    /// Where the page was in that song. A state for it from before this point is the old
+    /// playback carrying on; one near the top is the song starting again.
+    var previousTime: Double = 0
 }
 
 /// Decides which page states the player takes and when its status changes.
@@ -23,12 +26,20 @@ enum PlayerStatusReducer {
         return Result(accept: true, status: incoming.duration > 0 ? .ready : .loading)
     }
 
-    /// The load watchdog fired for `requestID`: a request that is still loading has failed.
+    /// The load watchdog fired for `requestID`: a request that is still loading has failed,
+    /// unless the page stayed on the previous song and kept playing it. Then `lastRejected`, the
+    /// last state `receive` turned down, is what is playing (`accept`).
     static func loadTimedOut(
-        requestID: Int, current: PlaybackRequest?, status: YouTubeMusicPlayer.Status
-    ) -> YouTubeMusicPlayer.Status {
-        guard current?.id == requestID, status == .loading else { return status }
-        return .failed(YouTubeMusicPlayer.loadFailedMessage)
+        requestID: Int, current: PlaybackRequest?, status: YouTubeMusicPlayer.Status, lastRejected: PlayerState?
+    ) -> Result {
+        guard let current, current.id == requestID, status == .loading else { return Result(accept: false, status: status) }
+        if let lastRejected, let reported = lastRejected.videoID,
+           reported == current.previousVideoID,
+           current.item.videoID == nil || current.item.videoID == reported,
+           lastRejected.isPlaying, lastRejected.currentTime > current.previousTime {
+            return Result(accept: true, status: lastRejected.duration > 0 ? .ready : .loading)
+        }
+        return Result(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage))
     }
 
     /// Whether playback that reports playing hasn't moved past `startTime`.
@@ -36,11 +47,11 @@ enum PlayerStatusReducer {
         now.isPlaying && now.currentTime - startTime < 1
     }
 
-    /// While loading, a state from another song than the one asked for, or for a playlist,
-    /// from the song that was on before it.
+    /// While loading: a state from another song than the one asked for, or the previous song
+    /// carrying on from where it was.
     private static func isStale(_ incoming: PlayerState, for request: PlaybackRequest) -> Bool {
         guard let reported = incoming.videoID else { return false }
-        if let wanted = request.item.videoID { return reported != wanted }
-        return reported == request.previousVideoID
+        if let wanted = request.item.videoID, reported != wanted { return true }
+        return reported == request.previousVideoID && incoming.currentTime >= request.previousTime - 1
     }
 }

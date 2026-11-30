@@ -24,6 +24,11 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     @ObservationIgnored private var nextRequestID = 0
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var stallCheck: Task<Void, Never>?
+    /// The last state the page reported, accepted or not. Survives `startLoading()`, so a request
+    /// made while another loads still knows which song the page is on.
+    @ObservationIgnored private var lastPageState: PlayerState?
+    /// The last state `PlayerStatusReducer.receive` turned down for the current request.
+    @ObservationIgnored private var lastRejected: PlayerState?
     /// Whether the current request already fell back to a full page load after a stall.
     @ObservationIgnored private var reloadedAfterStall = false
     @ObservationIgnored private let loadTimeout: Duration
@@ -48,7 +53,9 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     func play(_ item: YTMItem) {
         onWillPlay?()
         nextRequestID += 1
-        let request = PlaybackRequest(id: nextRequestID, item: item, previousVideoID: state.videoID)
+        let request = PlaybackRequest(
+            id: nextRequestID, item: item,
+            previousVideoID: lastPageState?.videoID, previousTime: lastPageState?.currentTime ?? 0)
         self.request = request
         reloadedAfterStall = false
         startLoading()
@@ -112,14 +119,22 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     fileprivate func receive(_ body: Any) {
         guard let newState = PlayerState(message: body) else { return }
+        if newState.videoID != nil { lastPageState = newState }
         let result = PlayerStatusReducer.receive(newState, request: request, status: status)
-        guard result.accept else { return }
-        state = newState
-        if status == .loading, result.status == .ready {
-            watchdog?.cancel()
-            startStallCheck(from: newState.currentTime)
+        guard result.accept else {
+            if request != nil { lastRejected = newState }
+            return
         }
-        status = result.status
+        apply(newState, status: result.status)
+    }
+
+    private func apply(_ newState: PlayerState, status newStatus: Status) {
+        state = newState
+        if status == .loading, newStatus == .ready {
+            watchdog?.cancel()
+            startStallCheck(from: newState)
+        }
+        status = newStatus
     }
 
     fileprivate func pageFinishedLoading() {
@@ -140,28 +155,39 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         cancelTimers()
         state = PlayerState()
         status = .loading
+        lastRejected = nil
         guard let id = request?.id else { return }
         watchdog = Task { [weak self, loadTimeout] in
             try? await Task.sleep(for: loadTimeout)
             guard !Task.isCancelled, let self else { return }
-            self.status = PlayerStatusReducer.loadTimedOut(requestID: id, current: self.request, status: self.status)
+            let result = PlayerStatusReducer.loadTimedOut(
+                requestID: id, current: self.request, status: self.status, lastRejected: self.lastRejected)
+            if result.accept, let rejected = self.lastRejected {
+                self.apply(rejected, status: result.status)
+            } else {
+                self.status = result.status
+            }
         }
     }
 
     /// Right after a request turns ready, reloads the page once if time doesn't move.
-    private func startStallCheck(from startTime: Double) {
+    private func startStallCheck(from readyState: PlayerState) {
         guard !reloadedAfterStall, let request else { return }
+        let startTime = readyState.currentTime
         stallCheck?.cancel()
         stallCheck = Task { [weak self, stallTimeout] in
             try? await Task.sleep(for: stallTimeout)
             guard !Task.isCancelled, let self, self.request?.id == request.id,
                   self.status == .ready,
+                  // After next() or previous() a still clock belongs to another song.
+                  self.state.videoID == readyState.videoID,
                   PlayerStatusReducer.isStalled(startTime: startTime, now: self.state),
                   let webView = self.webView
             else { return }
             self.reloadedAfterStall = true
             // A fresh page: nothing from the stalled one is stale.
             self.request = PlaybackRequest(id: request.id, item: request.item, previousVideoID: nil)
+            self.lastPageState = nil
             self.startLoading()
             self.load(request.item, in: webView)
         }
