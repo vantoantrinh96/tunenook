@@ -5,6 +5,7 @@ struct ChooseMusicView: View {
     @Environment(MusicSearchModel.self) private var search
     @Environment(YouTubeMusicPlayer.self) private var player
     @Environment(MusicSources.self) private var sources
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         @Bindable var search = search
@@ -48,6 +49,8 @@ struct ChooseMusicView: View {
     private func choose(_ item: YTMItem) {
         player.play(item)
         sources.shown = .youtube
+        // The menu bar shows what's playing; closing confirms the pick.
+        dismissWindow(id: WindowID.chooseMusic)
     }
 }
 

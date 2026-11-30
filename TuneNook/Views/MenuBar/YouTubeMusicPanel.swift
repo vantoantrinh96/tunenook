@@ -4,6 +4,7 @@ import SwiftUI
 struct YouTubeMusicPanel: View {
     @Environment(YouTubeMusicPlayer.self) private var player
     @Environment(YouTubeAccount.self) private var account
+    @Environment(MusicSearchModel.self) private var search
     @Environment(\.openWindow) private var openWindow
     @State private var scrubbing: Double?
 
@@ -18,9 +19,8 @@ struct YouTubeMusicPanel: View {
             }
             if player.current == nil {
                 if account.state != .expired {
-                    Text("Pick something to play")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    quickPicks
+                    searchField
                 }
             } else {
                 nowPlaying
@@ -30,13 +30,114 @@ struct YouTubeMusicPanel: View {
                         .foregroundStyle(.red)
                         .lineLimit(2)
                 }
+                switchRow
             }
-            Button("Choose music") {
-                openWindow(id: WindowID.chooseMusic)
-                activateApp()
+        }
+    }
+
+    // MARK: - Nothing playing
+
+    @ViewBuilder
+    private var quickPicks: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Quick picks for focus")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if search.suggestionsLoad != .loading {
+                Button("Refresh") { Task { await search.loadSuggestions() } }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
             }
-            .buttonStyle(.borderless)
-            .font(.callout)
+        }
+        let picks = QuickPicks.picks(from: search.suggestions, excluding: nil)
+        if picks.isEmpty {
+            Group {
+                switch search.suggestionsLoad {
+                case .failed:
+                    Button("Couldn't load suggestions. Try again") { Task { await search.loadSuggestions() } }
+                        .buttonStyle(.borderless)
+                case .loaded:
+                    Text("No suggestions right now.").foregroundStyle(.secondary)
+                case .idle, .loading:
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, minHeight: 60)
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(picks.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Spacer(minLength: 8) }
+                    Button { player.play(item) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Cover(url: item.thumbnailURL, size: Self.pickSize, playBadge: true)
+                            Text(item.title).font(.caption).lineLimit(1)
+                            Text(kindLabel(item)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .frame(width: Self.pickSize, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Play \(item.title)")
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    /// Three covers across the 268pt the popover leaves for content.
+    private static let pickSize: CGFloat = 80
+    private static let switchSize: CGFloat = 40
+
+    private var searchField: some View {
+        SearchFieldButton(action: openChooseMusic)
+            .padding(.top, 4)
+    }
+
+    // MARK: - Playing
+
+    /// The playing cover, ringed, then other suggestions that play at once, then search.
+    private var switchRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Switch to")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 7) {
+                Cover(url: player.state.artworkURL ?? player.current?.thumbnailURL, size: Self.switchSize, playBadge: false)
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.orange, lineWidth: 2).padding(-3))
+                    .padding(3)
+                    .help("Playing now")
+                ForEach(QuickPicks.picks(from: search.suggestions, excluding: player.current)) { item in
+                    Button { player.play(item) } label: { Cover(url: item.thumbnailURL, size: Self.switchSize, playBadge: true) }
+                        .buttonStyle(.plain)
+                        .help("Play \(item.title)")
+                }
+                Button(action: openChooseMusic) {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(.quaternary.opacity(0.5))
+                        .overlay(Image(systemName: "magnifyingglass").foregroundStyle(.secondary))
+                        .frame(width: Self.switchSize, height: Self.switchSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Search or browse")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func openChooseMusic() {
+        openWindow(id: WindowID.chooseMusic)
+        activateApp()
+    }
+
+    private func kindLabel(_ item: YTMItem) -> String {
+        switch item.kind {
+        case .playlist: String(localized: "Playlist")
+        case .song: item.durationText ?? String(localized: "Song")
+        case .video: item.durationText ?? String(localized: "Video")
         }
     }
 
@@ -51,11 +152,11 @@ struct YouTubeMusicPanel: View {
             } placeholder: {
                 Color.secondary.opacity(0.2)
             }
-            .frame(width: 36, height: 36)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .frame(width: 52, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.callout).lineLimit(1)
+                Text(title).font(.callout.weight(.medium)).lineLimit(1)
                 Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
@@ -105,5 +206,72 @@ struct YouTubeMusicPanel: View {
     static func clock(_ seconds: Double) -> String {
         let total = Int(max(0, seconds))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// A square cover; `playBadge` marks it as something a click plays.
+private struct Cover: View {
+    let url: URL?
+    let size: CGFloat
+    let playBadge: Bool
+
+    var body: some View {
+        AsyncImage(url: url) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Color.secondary.opacity(0.2)
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .overlay(alignment: .bottomTrailing) {
+            if playBadge {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(.white)
+                    .frame(width: 16, height: 16)
+                    .background(.black.opacity(0.55), in: Circle())
+                    .padding(3)
+            }
+        }
+    }
+}
+
+/// Which suggestions the menu bar offers: the first few, without the one playing.
+enum QuickPicks {
+    static let count = 3
+
+    static func picks(from suggestions: [YTMItem], excluding playing: YTMItem?) -> [YTMItem] {
+        Array(suggestions.filter { $0.id != playing?.id }.prefix(count))
+    }
+}
+
+/// Looks like a search field; opens the Choose music window, where typing happens.
+private struct SearchFieldButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                Text("Search songs, artists…")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.forward.app")
+                    .foregroundStyle(.tertiary)
+                    .opacity(hovering ? 1 : 0)
+            }
+            .font(.callout)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(Color(nsColor: .textBackgroundColor).opacity(hovering ? 1 : 0.7),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: .separatorColor)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Search YouTube Music")
     }
 }
