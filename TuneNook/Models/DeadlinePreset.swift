@@ -29,4 +29,12 @@ enum DeadlinePreset: CaseIterable, Identifiable {
         guard let deadline else { return nil }
         return allCases.first { calendar.isDate(deadline, inSameDayAs: $0.date(from: now, calendar: calendar)) }
     }
+
+    /// What saving the Edit sheet writes: the picked day when it differs from the task's current
+    /// one, or nil to leave the deadline alone (nothing picked, or the same day).
+    static func deadlineAfterEdit(original: Date?, picked: DeadlinePreset?, now: Date = .now,
+                                  calendar: Calendar = .current) -> Date? {
+        guard let picked, picked != matching(original, now: now, calendar: calendar) else { return nil }
+        return picked.date(from: now, calendar: calendar)
+    }
 }

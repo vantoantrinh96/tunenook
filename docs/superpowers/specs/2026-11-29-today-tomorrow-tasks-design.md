@@ -40,7 +40,7 @@ Tomorrow (1)
 - Tiêu đề nhóm có số task: "Overdue (2)", "Today (3)", "Tomorrow (1)". Done không có số.
 - Overdue ẩn khi rỗng. Today/Tomorrow luôn hiện; rỗng thì một dòng gợi ý mờ.
 - **Done** thu gọn mặc định (bấm để mở), task mới xong lên đầu.
-- Qua nửa đêm danh sách tự xếp lại (nghe `NSCalendarDayChanged`, như `NewTaskBar` đang làm).
+- Qua nửa đêm hoặc khi đổi múi giờ, danh sách tự xếp lại (`NSCalendarDayChanged`, `NSSystemTimeZoneDidChange`).
 - Logic xếp nhóm và luật khoá là hàm thuần để unit test.
 
 ### Thanh thêm task
@@ -51,8 +51,9 @@ Tomorrow (1)
 - Sau khi Add, giữ nguyên lựa chọn ngày (để ghi liền nhiều việc cho ngày mai); qua nửa đêm reset về Today.
 
 ### Sheet Edit
-- Deadline là control Today | Tomorrow (bỏ toggle và lịch). Task cũ quá hạn/không deadline mở
-  ra thì chọn sẵn Today; bấm Save sẽ gán ngày đã chọn.
+- Deadline là control Today | Tomorrow (bỏ toggle và lịch). Task quá hạn/không deadline mở ra
+  thì chưa chọn ngày nào ("Pick a day to move it"); Save chỉ đổi deadline khi người dùng chọn
+  một ngày khác ngày hiện tại (sửa sau review, 2026-11-29).
 - Task bị khoá (xem dưới): control deadline bị vô hiệu.
 
 ### Khoá task đã xong
@@ -67,6 +68,8 @@ Tomorrow (1)
 
 ### MCP
 - `create_task`: `deadline` bắt buộc, phải là hôm nay hoặc ngày mai.
+- Timestamp ISO được tính theo ngày ghi trong chính nó (theo offset của nó); lỗi ghi rõ hai ngày hợp lệ.
+- `list_tasks` trả thêm `group` (overdue/today/tomorrow/done) và `locked`.
 - `update_task`: `deadline: null` bị từ chối; deadline mới phải là hôm nay/ngày mai;
   bỏ tick task bị khoá bị từ chối.
 - Cập nhật mô tả trong `MCPToolCatalog`.

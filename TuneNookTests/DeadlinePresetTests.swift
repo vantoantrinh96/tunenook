@@ -31,6 +31,21 @@ import Testing
         #expect(DeadlinePreset.matching(nil, now: now, calendar: calendar) == nil)
     }
 
+    @Test func editKeepsDeadlineUnlessAnotherDayIsPicked() {
+        let now = date(2026, 11, 25, 15)
+        let overdue = date(2026, 11, 20)
+        // Overdue task, nothing picked: keep the old deadline (still overdue).
+        #expect(DeadlinePreset.deadlineAfterEdit(original: overdue, picked: nil, now: now, calendar: calendar) == nil)
+        // Picking Today moves it.
+        #expect(DeadlinePreset.deadlineAfterEdit(original: overdue, picked: .today, now: now, calendar: calendar) == date(2026, 11, 25))
+        // Same day as before: nothing to write.
+        #expect(DeadlinePreset.deadlineAfterEdit(original: date(2026, 11, 26), picked: .tomorrow, now: now, calendar: calendar) == nil)
+        // Switching Today -> Tomorrow writes tomorrow.
+        #expect(DeadlinePreset.deadlineAfterEdit(original: date(2026, 11, 25), picked: .tomorrow, now: now, calendar: calendar) == date(2026, 11, 26))
+        // No deadline and Tomorrow picked.
+        #expect(DeadlinePreset.deadlineAfterEdit(original: nil, picked: .tomorrow, now: now, calendar: calendar) == date(2026, 11, 26))
+    }
+
     @Test func titles() {
         #expect(DeadlinePreset.allCases.map(\.title) == ["Today", "Tomorrow"])
     }

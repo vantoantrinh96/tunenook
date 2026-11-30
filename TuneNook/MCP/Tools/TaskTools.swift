@@ -12,9 +12,14 @@ struct TaskDTO: Encodable {
     let createdAt: Date
     let completedAt: Date?
     let deadline: Date?
+    /// The task list section: overdue, today, tomorrow or done.
+    let group: String
+    /// Done on a day that has passed: can't be reopened or moved.
+    let locked: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, title, topicId, topicName, estimatedSessions, actualSessions, done, createdAt, completedAt, deadline
+        case group, locked
     }
 
     func encode(to encoder: Encoder) throws {
@@ -29,6 +34,8 @@ struct TaskDTO: Encodable {
         try c.encode(createdAt, forKey: .createdAt)
         try c.encode(completedAt, forKey: .completedAt)
         try c.encode(deadline, forKey: .deadline)
+        try c.encode(group, forKey: .group)
+        try c.encode(locked, forKey: .locked)
     }
 }
 
@@ -80,7 +87,17 @@ extension TuneNookTools {
                 topicId: task.topic.map { EntityID.encode($0.persistentModelID) }, topicName: task.topic?.name,
                 estimatedSessions: task.estimatedSessions, actualSessions: task.actualSessions,
                 done: task.isDone, createdAt: task.createdAt, completedAt: task.completedAt,
-                deadline: task.deadline)
+                deadline: task.deadline, group: Self.groupName(task.bucket(now: now(), calendar: calendar)),
+                locked: task.isLocked(now: now(), calendar: calendar))
+    }
+
+    static func groupName(_ bucket: TaskBucket?) -> String {
+        switch bucket {
+        case .overdue: "overdue"
+        case .today: "today"
+        case .tomorrow: "tomorrow"
+        case nil: "done"
+        }
     }
 
     func validEstimate(_ value: Int) throws -> Int {
@@ -88,13 +105,24 @@ extension TuneNookTools {
         return value
     }
 
-    /// A deadline from an agent: parsed, moved to the start of its day, and only today or tomorrow.
+    /// A deadline from an agent, as the start of its day: only today or tomorrow. A timestamp counts
+    /// as the date written in it (its own offset), not that instant's date here.
     func validDeadline(_ string: String) throws -> Date {
-        let day = calendar.startOfDay(for: try parseDate(string, field: "deadline"))
+        _ = try parseDate(string, field: "deadline")
+        let dateOnly = string.count > 10 ? String(string.prefix(10)) : string
+        let day = calendar.startOfDay(for: try parseDate(dateOnly, field: "deadline"))
         guard DeadlinePreset.matching(day, now: now(), calendar: calendar) != nil else {
-            throw ToolError("deadline must be today or tomorrow.")
+            let today = dayString(DeadlinePreset.today.date(from: now(), calendar: calendar))
+            let tomorrow = dayString(DeadlinePreset.tomorrow.date(from: now(), calendar: calendar))
+            throw ToolError("deadline must be today (\(today)) or tomorrow (\(tomorrow)).")
         }
         return day
+    }
+
+    /// `YYYY-MM-DD` in the tools' calendar.
+    private func dayString(_ date: Date) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     func listTasks(_ args: ListTasksArgs) throws -> TaskList {

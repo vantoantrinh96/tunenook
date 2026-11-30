@@ -46,7 +46,13 @@ struct TaskListView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+        .onReceive(
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+                .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
+                .receive(on: RunLoop.main)
+        ) { _ in
+            // A new day or a new time zone: regroup the tasks.
+            NSTimeZone.resetSystemTimeZone()
             today = Calendar.current.startOfDay(for: .now)
         }
         .navigationTitle(topic.name)
@@ -228,7 +234,9 @@ private struct TaskEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var estimate = 1
-    @State private var day: DeadlinePreset = .today
+    /// Nil while the task's deadline is neither today nor tomorrow (overdue, none, legacy):
+    /// saving then keeps it unless a day is picked.
+    @State private var day: DeadlinePreset?
 
     var body: some View {
         Form {
@@ -238,7 +246,19 @@ private struct TaskEditor: View {
             }
             LabeledContent("Done so far", value: "♪ \(task.actualSessions)")
             LabeledContent("Deadline") {
-                DeadlinePicker(day: $day)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Picker("Deadline", selection: $day) {
+                        ForEach(DeadlinePreset.allCases) { Text($0.title).tag(Optional($0)) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    if day == nil, !task.isLocked() {
+                        Text("Pick a day to move it")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .disabled(task.isLocked())
         }
@@ -247,7 +267,7 @@ private struct TaskEditor: View {
         .onAppear {
             title = task.title
             estimate = task.estimatedSessions
-            day = DeadlinePreset.matching(task.deadline) ?? .today
+            day = DeadlinePreset.matching(task.deadline)
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -257,7 +277,9 @@ private struct TaskEditor: View {
                 Button("Save") {
                     task.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     task.estimatedSessions = estimate
-                    if !task.isLocked() { task.deadline = day.date(from: .now) }
+                    if !task.isLocked(), let deadline = DeadlinePreset.deadlineAfterEdit(original: task.deadline, picked: day) {
+                        task.deadline = deadline
+                    }
                     dismiss()
                 }
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

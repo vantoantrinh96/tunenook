@@ -125,7 +125,7 @@ struct TopicTaskToolsTests {
         let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
         #expect(task.deadline == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
         expectToolError { try call("update_task", #"{"id":"\#(id)","deadline":"soon"}"#) }
-        expectToolError("deadline must be today or tomorrow.") {
+        expectToolError("deadline must be today (2027-01-15) or tomorrow (2027-01-16).") {
             try call("update_task", #"{"id":"\#(id)","deadline":"2027-01-20"}"#)
         }
     }
@@ -136,7 +136,7 @@ struct TopicTaskToolsTests {
             try call("create_task", #"{"title":"x","topic_id":"\#(topic)"}"#)
         }
         for day in ["2027-01-14", "2027-01-17"] {
-            expectToolError("deadline must be today or tomorrow.") {
+            expectToolError("deadline must be today (2027-01-15) or tomorrow (2027-01-16).") {
                 try call("create_task", #"{"title":"x","topic_id":"\#(topic)","deadline":"\#(day)"}"#)
             }
         }
@@ -148,6 +148,41 @@ struct TopicTaskToolsTests {
         try createTask(topic, #"{"title":"Late","deadline":"2027-01-16T23:30:00+07:00"}"#)
         let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
         #expect(task.deadline == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
+    }
+
+    @Test func timestampUsesItsOwnDate() throws {
+        let topic = try createTopic()
+        // 23:30 UTC on the 16th is the 17th in Asia/Ho_Chi_Minh, but the agent meant the 16th.
+        try createTask(topic, #"{"title":"Utc","deadline":"2027-01-16T23:30:00Z"}"#)
+        // 20:00 at -05:00 on the 15th is the 16th here, but the agent meant the 15th.
+        try createTask(topic, #"{"title":"West","deadline":"2027-01-15T20:00:00-05:00"}"#)
+        let byTitle = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<TodoTask>()).map { ($0.title, $0.deadline) })
+        #expect(byTitle["Utc"] == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
+        #expect(byTitle["West"] == calendar.date(from: DateComponents(year: 2027, month: 1, day: 15)))
+        expectToolError { try call("create_task", #"{"title":"x","topic_id":"\#(topic)","deadline":"2027-01-16Tnope"}"#) }
+    }
+
+    @Test func listTasksReportsGroupAndLock() throws {
+        let topic = try createTopic()
+        try createTask(topic, #"{"title":"today","deadline":"2027-01-15"}"#)
+        try createTask(topic, #"{"title":"tomorrow","deadline":"2027-01-16"}"#)
+        let lateID = try createTask(topic, #"{"title":"late","deadline":"2027-01-15"}"#)
+        let oldID = try createTask(topic, #"{"title":"old","deadline":"2027-01-15"}"#)
+        let tasks = try context.fetch(FetchDescriptor<TodoTask>())
+        let late = try #require(tasks.first { $0.title == "late" })
+        late.deadline = calendar.date(from: DateComponents(year: 2027, month: 1, day: 10))
+        let old = try #require(tasks.first { $0.title == "old" })
+        old.deadline = late.deadline
+        old.setDone(true, at: calendar.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9))!)
+        _ = (lateID, oldID)
+        let listed = try #require(try call("list_tasks", #"{"status":"all"}"#)["tasks"] as? [[String: Any]])
+        let info = Dictionary(uniqueKeysWithValues: listed.map { ($0["title"] as! String, ($0["group"] as? String, $0["locked"] as? Bool)) })
+        #expect(info["today"]?.0 == "today")
+        #expect(info["tomorrow"]?.0 == "tomorrow")
+        #expect(info["late"]?.0 == "overdue")
+        #expect(info["old"]?.0 == "done")
+        #expect(info["old"]?.1 == true)
+        #expect(info["today"]?.1 == false)
     }
 
     @Test func cannotReopenLockedTask() throws {
