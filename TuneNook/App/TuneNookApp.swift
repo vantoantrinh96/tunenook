@@ -18,6 +18,7 @@ struct TuneNookApp: App {
     @State private var mcpServer: MCPServerController
     @State private var syncController: SyncController
     @State private var youTubeAccount: YouTubeAccount
+    @State private var musicSources: MusicSources
 
     init() {
         let container: ModelContainer
@@ -32,6 +33,9 @@ struct TuneNookApp: App {
         let notifications = NotificationService()
         let goalStore = GoalStore()
         let rewards = RewardStore()
+        // Task 5 supplies the YouTube side.
+        let musicSources = MusicSources(stopRadio: { [weak radio] in radio?.stop() }, pauseYouTube: {})
+        radio.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.radio) }
         let coordinator = SessionCoordinator(
             context: container.mainContext,
             engine: engine,
@@ -39,7 +43,7 @@ struct TuneNookApp: App {
             rewards: rewards,
             notifications: notifications,
             celebrations: CelebrationCenter(),
-            music: MusicDirector(radio: radio)
+            music: MusicDirector(radio: radio, youtube: nil)
         )
         coordinator.attach()
 
@@ -89,6 +93,7 @@ struct TuneNookApp: App {
         _syncController = State(initialValue: syncController)
         _youTubeAccount = State(initialValue: youTubeAccount)
         _engine = State(initialValue: engine)
+        _musicSources = State(initialValue: musicSources)
         _radio = State(initialValue: radio)
         _goalStore = State(initialValue: goalStore)
         _rewards = State(initialValue: rewards)
@@ -99,6 +104,7 @@ struct TuneNookApp: App {
             MenuBarView()
                 .environment(engine)
                 .environment(radio)
+                .environment(musicSources)
                 .environment(goalStore)
                 .environment(rewards)
                 .environment(updater)
@@ -113,6 +119,7 @@ struct TuneNookApp: App {
             MainView()
                 .environment(engine)
                 .environment(radio)
+                .environment(musicSources)
                 .environment(goalStore)
                 .environment(rewards)
                 .modelContainer(container)
@@ -122,6 +129,7 @@ struct TuneNookApp: App {
         Settings {
             SettingsView()
                 .environment(radio)
+                .environment(musicSources)
                 .environment(goalStore)
                 .environment(rewards)
                 .environment(launchAtLogin)
