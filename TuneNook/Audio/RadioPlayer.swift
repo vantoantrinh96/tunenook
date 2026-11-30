@@ -27,6 +27,8 @@ final class RadioPlayer {
         }
     }
 
+    /// Called when the radio is about to come on from off. Not for fades or station switches while on.
+    @ObservationIgnored var onWillPlay: (() -> Void)?
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
@@ -80,6 +82,7 @@ final class RadioPlayer {
             fade(to: volume)
             return
         }
+        if !isOn { onWillPlay?() }
         fadeTask?.cancel()
         self.volume = volume
         player.volume = volume

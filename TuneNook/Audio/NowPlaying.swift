@@ -1,48 +1,86 @@
+import Foundation
 import MediaPlayer
 import Observation
 
-/// Shows the radio in Control Center and lets the media keys (and AirPods) play, pause and change station.
+/// Shows the playing source (radio or YouTube Music) in Control Center and lets the media keys
+/// (and AirPods) play, pause, skip and scrub it.
 @MainActor
 final class NowPlayingController {
     private let radio: RadioPlayer
-    /// Stay out of Now Playing until the radio is first played, so TuneNook doesn't take
+    private let youtube: YouTubeMusicPlayer
+    private let sources: MusicSources
+    /// Stay out of Now Playing until a source is first played, so TuneNook doesn't take
     /// the media keys from other apps at launch.
     private var claimed = false
 
-    init(radio: RadioPlayer) {
+    init(radio: RadioPlayer, youtube: YouTubeMusicPlayer, sources: MusicSources) {
         self.radio = radio
+        self.youtube = youtube
+        self.sources = sources
     }
 
     func start() {
         // Handlers are @Sendable so they never assume the main actor, whichever thread calls them.
         let commands = MPRemoteCommandCenter.shared()
         commands.togglePlayPauseCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.toggle() } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.toggle()
+                case .youtube: me.youtube.togglePlayPause()
+                }
+            } ?? .commandFailed
         }
         commands.playCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { if !$0.isOn { $0.play() } } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: if !me.radio.isOn { me.radio.play() }
+                case .youtube: me.youtube.resume()
+                }
+            } ?? .commandFailed
         }
         commands.pauseCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.stop() } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.stop()
+                case .youtube: me.youtube.pause()
+                }
+            } ?? .commandFailed
         }
         commands.nextTrackCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.selectStation(offset: 1) } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.selectStation(offset: 1)
+                case .youtube: me.youtube.next()
+                }
+            } ?? .commandFailed
         }
         commands.previousTrackCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.selectStation(offset: -1) } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.selectStation(offset: -1)
+                case .youtube: me.youtube.previous()
+                }
+            } ?? .commandFailed
+        }
+        commands.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = event.positionTime
+            return self?.perform { me in
+                if NowPlayingInfo.seekEnabled(active: me.sources.active) { me.youtube.seek(to: position) }
+            } ?? .commandFailed
         }
         track()
     }
 
-    private nonisolated func perform(_ action: @escaping @MainActor (RadioPlayer) -> Void) -> MPRemoteCommandHandlerStatus {
+    private nonisolated func perform(_ action: @escaping @MainActor (NowPlayingController) -> Void) -> MPRemoteCommandHandlerStatus {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            action(self.radio)
+            action(self)
         }
         return .success
     }
 
-    /// Re-runs whenever the radio's state or station changes.
+    /// Re-runs whenever the radio, the YouTube player or the active source changes.
     private func track() {
         withObservationTracking {
             update()
@@ -53,16 +91,30 @@ final class NowPlayingController {
 
     private func update() {
         let center = MPNowPlayingInfoCenter.default()
-        let isOn = radio.isOn
+        let active = sources.active
+        let radioOn = radio.isOn
         let station = radio.currentStation
-        if isOn { claimed = true }
-        guard claimed, let station else { return }
-        center.nowPlayingInfo = [
-            MPMediaItemPropertyTitle: station.name,
-            MPMediaItemPropertyArtist: "\(station.source) · TuneNook",
-            MPNowPlayingInfoPropertyIsLiveStream: true,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-        ]
-        center.playbackState = isOn ? .playing : .paused
+        let state = youtube.state
+        if radioOn || state.isPlaying { claimed = true }
+        guard claimed else { return }
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = NowPlayingInfo.seekEnabled(active: active)
+        switch active {
+        case .youtube:
+            guard NowPlayingInfo.youtubeHasContent(current: youtube.current, state: state) else {
+                // Nothing loaded (signed out, or switched with no song yet): don't keep old info.
+                center.nowPlayingInfo = nil
+                center.playbackState = .stopped
+                return
+            }
+            // WebKit's card for the hidden page is the YouTube entry: it shows the song, and its
+            // buttons and the media keys reach the player through PlayerBridgeScript. Any entry
+            // here, even state only, would sit next to it or hide it.
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
+        case .radio:
+            guard let station else { return }
+            center.nowPlayingInfo = NowPlayingInfo.radio(station)
+            center.playbackState = radioOn ? .playing : .paused
+        }
     }
 }

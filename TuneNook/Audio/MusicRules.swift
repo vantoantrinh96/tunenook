@@ -99,20 +99,87 @@ extension MusicRules {
     }
 }
 
-/// Applies the music rules to the radio as timer events come in.
+/// What the director should do to YouTube Music.
+enum YouTubeMusicCommand: Equatable, Sendable {
+    case leaveAlone
+    case pause
+    /// Pause until the timer resumes.
+    case suspend
+    case resume
+}
+
+/// YouTube Music always pauses when a break starts, and never starts on its own.
+enum YouTubeMusicRules {
+    /// - Parameters:
+    ///   - playing: whether YouTube Music is playing.
+    ///   - suspended: whether the timer paused it, so resuming should bring it back.
+    static func command(for moment: MusicMoment, playing: Bool, suspended: Bool) -> YouTubeMusicCommand {
+        switch moment {
+        case .focus:
+            return suspended ? .resume : .leaveAlone
+        case .breakTime:
+            // A break resumed from a pause arrives suspended; a break that starts arrives playing.
+            if suspended { return .resume }
+            return playing ? .pause : .leaveAlone
+        case .focusReady:
+            // A paused break was skipped: the timer is idle, so the music stays off.
+            return suspended ? .pause : .leaveAlone
+        case .paused:
+            return playing ? .suspend : .leaveAlone
+        case .stopped:
+            return playing || suspended ? .pause : .leaveAlone
+        }
+    }
+}
+
+/// Applies the music rules to the radio and YouTube Music as timer events come in.
 @MainActor
 final class MusicDirector {
     private let radio: RadioPlayer
     private let rules: () -> MusicRules
     /// True while the timer is paused and pausing turned the music off.
     private(set) var suspended = false
+    private let youtube: YouTubePlayback?
+    /// Like `suspended`, for YouTube Music.
+    private(set) var youtubeSuspended = false
 
-    init(radio: RadioPlayer, rules: @escaping () -> MusicRules = { MusicRules.load() }) {
+    init(radio: RadioPlayer, youtube: YouTubePlayback? = nil, rules: @escaping () -> MusicRules = { MusicRules.load() }) {
         self.radio = radio
+        self.youtube = youtube
         self.rules = rules
     }
 
+    /// A source is starting. The other one was replaced, so a timer pause no longer owes it a resume.
+    func sourceWillPlay(_ source: MusicSource) {
+        switch source {
+        case .radio: youtubeSuspended = false
+        case .youtube: suspended = false
+        }
+    }
+
     func handle(_ moment: MusicMoment) {
+        handleRadio(moment)
+        handleYouTube(moment)
+    }
+
+    private func handleYouTube(_ moment: MusicMoment) {
+        guard let youtube else { return }
+        switch YouTubeMusicRules.command(for: moment, playing: youtube.isPlaying, suspended: youtubeSuspended) {
+        case .leaveAlone:
+            break
+        case .pause:
+            youtubeSuspended = false
+            youtube.pause()
+        case .suspend:
+            youtubeSuspended = true
+            youtube.pause()
+        case .resume:
+            youtubeSuspended = false
+            youtube.resume()
+        }
+    }
+
+    private func handleRadio(_ moment: MusicMoment) {
         var rules = rules()
         // Until a break station is picked, use the first one that isn't the focus station.
         if !radio.stations.contains(where: { $0.id == rules.breakStationID }) {

@@ -1,0 +1,217 @@
+// Adapted from Kaset (https://github.com/sozercan/kaset), MIT License, Copyright (c) Sertac Ozercan.
+
+import Foundation
+
+/// JavaScript run in the hidden YouTube Music page. The only place that knows the page's
+/// DOM selectors and internals.
+enum PlayerBridgeScript {
+    static let handlerName = "tunenook"
+
+    /// Posts `{type: "state", …}` to `handlerName` on media events and every second while playing.
+    /// Inject at document end, main frame only.
+    static let observer = """
+    (function() {
+        if (window.__tunenookObserver) return;
+        window.__tunenookObserver = true;
+        const handler = window.webkit && window.webkit.messageHandlers
+            && window.webkit.messageHandlers.\(handlerName);
+        if (!handler) return;
+
+        \(playerBarJS)
+
+        function playerData() {
+            try {
+                const player = document.querySelector('ytmusic-player');
+                const api = (player && player.playerApi) || document.getElementById('movie_player');
+                return api && typeof api.getVideoData === 'function' ? api.getVideoData() : null;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function text(el) {
+            return el ? el.textContent.trim() : '';
+        }
+
+        // WebKit's Now Playing card shows the page's media-session metadata; set it here so
+        // the card always names the song, whatever the page itself does.
+        let lastMetadata = '';
+        function syncMetadata(title, artist, artwork) {
+            if (!title || !navigator.mediaSession || typeof MediaMetadata === 'undefined') return;
+            const key = [title, artist, artwork].join('\\n');
+            if (key === lastMetadata) return;
+            lastMetadata = key;
+            try {
+                navigator.mediaSession.metadata = new MediaMetadata({
+                    title: title, artist: artist, artwork: artwork ? [{ src: artwork }] : []
+                });
+            } catch (_) {}
+        }
+
+        function post() {
+            const video = document.querySelector('video');
+            const data = playerData();
+            const bar = __tunenookPlayerBar();
+            const thumb = __tunenookPlayerBarElement('thumbnail', bar);
+            const byline = text(__tunenookPlayerBarElement('byline', bar)).split(' \\u2022 ')[0];
+            const title = (data && typeof data.title === 'string' && data.title.trim())
+                || text(__tunenookPlayerBarElement('title', bar));
+            const artist = (data && typeof data.author === 'string' && data.author.trim()) || byline;
+            const artwork = thumb && (thumb.getAttribute('src') || '').trim() ? thumb.src : '';
+            syncMetadata(title || '', artist || '', artwork.startsWith('http') ? artwork : '');
+            handler.postMessage({
+                type: 'state',
+                isPlaying: !!video && !video.paused && !video.ended,
+                currentTime: video ? video.currentTime : 0,
+                duration: video ? video.duration : 0,
+                title: title || '',
+                artist: artist || '',
+                artworkURL: artwork.startsWith('http') ? artwork : '',
+                videoId: (data && (data.video_id || data.videoId)) || ''
+            });
+        }
+
+        // Media events don't bubble, so listen in the capture phase: this also covers
+        // a <video> element the page replaces.
+        ['play', 'pause', 'loadedmetadata', 'ended'].forEach(function(name) {
+            document.addEventListener(name, function(event) {
+                if (event.target instanceof HTMLMediaElement) post();
+            }, true);
+        });
+        setInterval(function() {
+            const video = document.querySelector('video');
+            if (video && !video.paused && !video.ended) post();
+        }, 1000);
+    })();
+    """
+
+    /// WebKit always shows its own Now Playing card for the page, so that card is TuneNook's
+    /// YouTube entry: the page keeps its title and artwork, but its buttons post `{type: "remote"}`
+    /// to `handlerName` instead of running YouTube's handlers, so they obey TuneNook's timer rules.
+    /// Inject at document start, main frame only.
+    static let mediaSessionOverride = """
+    (function() {
+        const session = navigator.mediaSession;
+        const handler = window.webkit && window.webkit.messageHandlers
+            && window.webkit.messageHandlers.\(handlerName);
+        if (!session || !handler) return;
+        const original = session.setActionHandler.bind(session);
+        function remote(action) {
+            return function() { handler.postMessage({ type: 'remote', action: action }); };
+        }
+        // WebKit works out the card's buttons per media element, so this runs again as the
+        // page's <video> loads and plays. Clearing the seek actions first is what turns the
+        // card's ±15 s buttons into previous and next.
+        function apply() {
+            try {
+                original('play', remote('play'));
+                original('pause', remote('pause'));
+                original('seekforward', null);
+                original('seekbackward', null);
+                original('nexttrack', remote('nexttrack'));
+                original('previoustrack', remote('previoustrack'));
+            } catch (_) {}
+        }
+        // The page may not replace them.
+        session.setActionHandler = function() {};
+        apply();
+        ['playing', 'loadedmetadata', 'loadeddata', 'canplay', 'seeked'].forEach(function(name) {
+            document.addEventListener(name, function(event) {
+                if (event.target instanceof HTMLMediaElement) apply();
+            }, true);
+        });
+    })();
+    """
+
+    static func play() -> String {
+        videoCommand("video.play().catch(function() {});")
+    }
+
+    static func pause() -> String {
+        videoCommand("video.pause();")
+    }
+
+    static func next() -> String {
+        clickPlayerBarButton("next")
+    }
+
+    static func previous() -> String {
+        clickPlayerBarButton("previous")
+    }
+
+    static func seek(_ seconds: Double) -> String {
+        let target = seconds.isFinite ? max(0, seconds) : 0
+        return videoCommand("video.currentTime = \(target);")
+    }
+
+    /// Starts a song or playlist with the page's own router, without reloading the page.
+    /// Evaluates to false when the router isn't there, so the caller can load the watch URL instead.
+    static func navigate(videoID: String?, playlistID: String?) -> String {
+        var endpoint: [String: String] = [:]
+        if let videoID { endpoint["videoId"] = videoID }
+        if let playlistID { endpoint["playlistId"] = playlistID }
+        let json = (try? JSONSerialization.data(withJSONObject: ["watchEndpoint": endpoint], options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "null"
+        return """
+        (function() {
+            const command = \(json);
+            if (!command || Object.keys(command.watchEndpoint).length === 0) return false;
+            const app = document.querySelector('ytmusic-app');
+            const controller = app && (app.polymerController || app.inst);
+            try {
+                if (app && typeof app.resolveCommand === 'function') {
+                    app.resolveCommand(command);
+                    return true;
+                }
+                if (controller && typeof controller.handleNavigationEndpoint === 'function') {
+                    controller.handleNavigationEndpoint(command);
+                    return true;
+                }
+            } catch (_) {}
+            return false;
+        })();
+        """
+    }
+
+    // MARK: - Page internals
+
+    private static let playerBarJS = """
+    const __tunenookPlayerBarSelectors = {
+        title: '.ytmusic-player-bar.title, .ytmusicTrackInfoTitle',
+        byline: '.ytmusic-player-bar.byline, .ytmusicTrackInfoByline',
+        thumbnail: '.ytmusic-player-bar .thumbnail img, ytmusic-player-bar .image, img.ytmusicTrackInfoThumbnail',
+        next: '.next-button.ytmusic-player-bar, .ytmusicPlayerControlsNextButton button',
+        previous: '.previous-button.ytmusic-player-bar, .ytmusicPlayerControlsPreviousButton button'
+    };
+    function __tunenookPlayerBar() {
+        return document.querySelector('[slot="player-bar"]') || document.querySelector('ytmusic-player-bar');
+    }
+    function __tunenookPlayerBarElement(name, bar) {
+        return bar ? bar.querySelector(__tunenookPlayerBarSelectors[name]) : null;
+    }
+    """
+
+    /// Runs `body` with `video` bound to the page's `<video>`. Evaluates to whether there was one.
+    private static func videoCommand(_ body: String) -> String {
+        """
+        (function() {
+            const video = document.querySelector('video');
+            if (!video) return false;
+            \(body)
+            return true;
+        })();
+        """
+    }
+
+    private static func clickPlayerBarButton(_ name: String) -> String {
+        """
+        (function() {
+            \(playerBarJS)
+            const button = __tunenookPlayerBarElement('\(name)', __tunenookPlayerBar());
+            if (!button) return false;
+            button.click();
+            return true;
+        })();
+        """
+    }
+}

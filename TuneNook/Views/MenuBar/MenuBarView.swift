@@ -15,7 +15,7 @@ struct MenuBarView: View {
             }
             TimerPanel()
             Divider()
-            RadioPanel()
+            MusicPanel()
             Divider()
             TodaySummary()
             Divider()
@@ -205,6 +205,70 @@ private struct TaskLine: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(engine.isTaskLocked ? "Switch task (resets the timer)" : "Choose a task")
+    }
+}
+
+// MARK: - Music
+
+/// Radio, or a Radio / YouTube Music switch once an account is signed in.
+private struct MusicPanel: View {
+    @Environment(YouTubeAccount.self) private var account
+    @Environment(MusicSources.self) private var sources
+
+    var body: some View {
+        @Bindable var sources = sources
+        if account.isSignedIn || account.state == .expired {
+            VStack(alignment: .leading, spacing: 10) {
+                SourceSwitch(selection: $sources.shown)
+                switch sources.shown {
+                case .radio: RadioPanel()
+                case .youtube: YouTubeMusicPanel()
+                }
+            }
+        } else {
+            RadioPanel()
+        }
+    }
+}
+
+/// Radio or YouTube Music, as two halves that fill the popover's width. A segmented Picker
+/// keeps its intrinsic width on macOS.
+private struct SourceSwitch: View {
+    @Binding var selection: MusicSource
+    @Namespace private var highlight
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment("Radio", .radio)
+            segment("YouTube Music", .youtube)
+        }
+        .padding(2)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Source")
+    }
+
+    private func segment(_ title: LocalizedStringKey, _ source: MusicSource) -> some View {
+        let selected = selection == source
+        return Button {
+            withAnimation(.snappy(duration: 0.2)) { selection = source }
+        } label: {
+            Text(title)
+                .font(.callout.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(Color.accentColor)
+                            .matchedGeometryEffect(id: "selected", in: highlight)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

@@ -65,7 +65,7 @@ private struct GeneralSettingsTab: View {
             } header: {
                 Text("General")
             } footer: {
-                Text("The shortcut works from any app. Media keys and AirPods play, pause and change the radio station.")
+                Text("The shortcut works from any app. Media keys and AirPods control the music that is playing.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -201,11 +201,14 @@ private struct GoalSettingsTab: View {
 
 private struct MusicSettingsTab: View {
     @Environment(RadioPlayer.self) private var radio
+    @Environment(YouTubeAccount.self) private var account
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(MusicRules.Key.breakAction) private var breakAction = MusicRules.BreakAction.lowerVolume
     @AppStorage(MusicRules.Key.breakStationID) private var breakStationID = ""
 
     var body: some View {
         Form {
+            youTubeMusicSection
             Section {
                 Picker("When a break starts", selection: $breakAction) {
                     ForEach(MusicRules.BreakAction.allCases, id: \.self) { action in
@@ -222,7 +225,7 @@ private struct MusicSettingsTab: View {
             } header: {
                 Text("Smart rules")
             } footer: {
-                Text("Pausing the timer pauses the music and resuming brings it back. Stopping the timer stops the music. Music never starts by itself: press play in the menu bar when you want it.")
+                Text("Pausing the timer pauses the music and resuming brings it back. Stopping the timer stops the music. Music never starts by itself: press play in the menu bar when you want it. YouTube Music always stops when a break starts.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -236,6 +239,47 @@ private struct MusicSettingsTab: View {
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var youTubeMusicSection: some View {
+        Section("YouTube Music") {
+            switch account.state {
+            case .signedOut:
+                Text("Sign in to play music from YouTube Music.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                signInButton
+            case .checking:
+                ProgressView().controlSize(.small)
+            case .signedIn(let info):
+                HStack(spacing: 8) {
+                    if let photo = info?.photoURL {
+                        AsyncImage(url: photo) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.secondary.opacity(0.2)
+                        }
+                        .frame(width: 24, height: 24)
+                        .clipShape(Circle())
+                    }
+                    Text(info?.name ?? "Signed in")
+                    Spacer()
+                    Button("Sign Out") { Task { await account.signOut() } }
+                }
+            case .expired:
+                Text("Your session expired.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                signInButton
+            }
+        }
+    }
+
+    private var signInButton: some View {
+        Button("Sign in to YouTube Music") {
+            openWindow(id: WindowID.youtubeSignIn)
+            activateApp()
+        }
     }
 
     /// Defaults to a calm station other than the focus one.

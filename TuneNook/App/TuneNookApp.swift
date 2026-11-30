@@ -17,6 +17,10 @@ struct TuneNookApp: App {
     @State private var updater: UpdaterController
     @State private var mcpServer: MCPServerController
     @State private var syncController: SyncController
+    @State private var youTubeAccount: YouTubeAccount
+    @State private var musicSources: MusicSources
+    @State private var youTubePlayer: YouTubeMusicPlayer
+    @State private var musicSearch: MusicSearchModel
 
     init() {
         let container: ModelContainer
@@ -31,6 +35,17 @@ struct TuneNookApp: App {
         let notifications = NotificationService()
         let goalStore = GoalStore()
         let rewards = RewardStore()
+        let youTubePlayer = YouTubeMusicPlayer()
+        // The director doesn't exist yet, so the closure reaches it through a box.
+        let directorBox = DirectorBox()
+        let musicSources = MusicSources(
+            stopRadio: { [weak radio] in radio?.stop() },
+            pauseYouTube: { [weak youTubePlayer] in youTubePlayer?.pause() },
+            onWillPlay: { directorBox.director?.sourceWillPlay($0) })
+        radio.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.radio) }
+        youTubePlayer.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.youtube) }
+        let director = MusicDirector(radio: radio, youtube: youTubePlayer)
+        directorBox.director = director
         let coordinator = SessionCoordinator(
             context: container.mainContext,
             engine: engine,
@@ -38,14 +53,14 @@ struct TuneNookApp: App {
             rewards: rewards,
             notifications: notifications,
             celebrations: CelebrationCenter(),
-            music: MusicDirector(radio: radio)
+            music: director
         )
         coordinator.attach()
 
         let awayMonitor = AwayMonitor(engine: engine, notifications: notifications)
         awayMonitor.start()
         notifications.onResumeRequested = { [weak engine] in engine?.resume() }
-        let nowPlaying = NowPlayingController(radio: radio)
+        let nowPlaying = NowPlayingController(radio: radio, youtube: youTubePlayer, sources: musicSources)
         nowPlaying.start()
         let updater = UpdaterController(engine: engine, notifications: notifications)
         let hotKeys = HotKeyCenter { [weak engine] in engine?.toggle() }
@@ -68,6 +83,28 @@ struct TuneNookApp: App {
             engine: engine, radio: radio, notifications: notifications, baselineURL: baselineURL)
         syncController.start()
 
+        let youTubeAccount = YouTubeAccount(
+            client: InnerTubeClient(cookies: InnerTubeClient.live),
+            cookies: InnerTubeClient.live,
+            clearWebsiteData: YouTubeAccount.clearLiveWebsiteData)
+        let musicSearch = MusicSearchModel(
+            search: { [client = youTubeAccount.client] query, filter throws(InnerTubeError) in
+                try await client.search(query, filter: filter)
+            },
+            onError: { [weak youTubeAccount] in youTubeAccount?.report($0) })
+        youTubeAccount.onSignedOut = { [weak youTubePlayer, weak musicSources, weak musicSearch] in
+            youTubePlayer?.stop()
+            musicSources?.resetToRadio()
+            musicSearch?.clear()
+        }
+        youTubeAccount.onSignedIn = { [weak musicSearch] in
+            Task { await musicSearch?.loadSuggestions() }
+        }
+        Task {
+            await youTubeAccount.refresh()
+            if youTubeAccount.isSignedIn { await musicSearch.loadSuggestions() }
+        }
+
         notifications.requestAuthorization()
         engine.startTicking()
 
@@ -80,7 +117,11 @@ struct TuneNookApp: App {
         _updater = State(initialValue: updater)
         _mcpServer = State(initialValue: mcpServer)
         _syncController = State(initialValue: syncController)
+        _youTubeAccount = State(initialValue: youTubeAccount)
         _engine = State(initialValue: engine)
+        _musicSources = State(initialValue: musicSources)
+        _youTubePlayer = State(initialValue: youTubePlayer)
+        _musicSearch = State(initialValue: musicSearch)
         _radio = State(initialValue: radio)
         _goalStore = State(initialValue: goalStore)
         _rewards = State(initialValue: rewards)
@@ -91,6 +132,10 @@ struct TuneNookApp: App {
             MenuBarView()
                 .environment(engine)
                 .environment(radio)
+                .environment(musicSources)
+                .environment(youTubeAccount)
+                .environment(youTubePlayer)
+                .environment(musicSearch)
                 .environment(goalStore)
                 .environment(rewards)
                 .environment(updater)
@@ -105,6 +150,7 @@ struct TuneNookApp: App {
             MainView()
                 .environment(engine)
                 .environment(radio)
+                .environment(musicSources)
                 .environment(goalStore)
                 .environment(rewards)
                 .modelContainer(container)
@@ -114,6 +160,7 @@ struct TuneNookApp: App {
         Settings {
             SettingsView()
                 .environment(radio)
+                .environment(musicSources)
                 .environment(goalStore)
                 .environment(rewards)
                 .environment(launchAtLogin)
@@ -121,13 +168,35 @@ struct TuneNookApp: App {
                 .environment(updater)
                 .environment(mcpServer)
                 .environment(syncController)
+                .environment(youTubeAccount)
                 .modelContainer(container)
         }
+
+        Window("Sign in to YouTube Music", id: WindowID.youtubeSignIn) {
+            YouTubeSignInView()
+                .environment(youTubeAccount)
+        }
+        .windowResizability(.contentSize)
+
+        Window("Choose music", id: WindowID.chooseMusic) {
+            ChooseMusicView()
+                .environment(musicSearch)
+                .environment(youTubePlayer)
+                .environment(musicSources)
+        }
+        .defaultSize(width: 420, height: 520)
     }
+}
+
+@MainActor
+private final class DirectorBox {
+    var director: MusicDirector?
 }
 
 enum WindowID {
     static let main = "main"
+    static let youtubeSignIn = "youtube-sign-in"
+    static let chooseMusic = "choose-music"
 }
 
 /// Brings a window of an `LSUIElement` app to the front.
