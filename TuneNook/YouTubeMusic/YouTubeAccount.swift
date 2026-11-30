@@ -19,6 +19,8 @@ final class YouTubeAccount {
     /// later sign-in is recognised by SAPISID changing.
     private var knownSapisid: String?
     private var expiredSapisid: String?
+    /// Whether the sign-in page already re-checked this expired session.
+    private var recheckedExpiry = false
     private let cookies: InnerTubeClient.CookieSource
     private let clearWebsiteData: @MainActor () async -> Void
 
@@ -49,9 +51,11 @@ final class YouTubeAccount {
             state = .signedIn(try await client.account())
         } catch .authExpired {
             expire()
+            return
         } catch {
             state = .signedIn(nil)
         }
+        recheckedExpiry = false
     }
 
     func cookiesChanged() async {
@@ -61,11 +65,22 @@ final class YouTubeAccount {
         if isSignedIn { onSignedIn?() }
     }
 
+    /// The sign-in web view finished loading `url`. When Google signs an expired session back in
+    /// without changing SAPISID, no cookie change gets past `cookiesChanged`, so landing on
+    /// YouTube Music re-checks the session, once per expiry.
+    func signInPageFinished(at url: URL?) async {
+        guard state == .expired, !recheckedExpiry, url?.host == "music.youtube.com" else { return }
+        recheckedExpiry = true
+        await refresh()
+        if isSignedIn { onSignedIn?() }
+    }
+
     func signOut() async {
         onSignedOut?()
         await clearWebsiteData()
         knownSapisid = nil
         expiredSapisid = nil
+        recheckedExpiry = false
         state = .signedOut
     }
 

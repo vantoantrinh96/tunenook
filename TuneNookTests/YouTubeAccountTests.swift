@@ -149,4 +149,57 @@ struct YouTubeAccountTests {
         account.report(.transport)
         #expect(account.state == .expired)
     }
+
+    /// An account that expires on the first request and works on later ones, with the same SAPISID.
+    private func expiringOnce() -> (YouTubeAccount, Box<Int>, Box<Int>) {
+        let status = Box(401)
+        let calls = Box(0)
+        let cookies = Box<[HTTPCookie]>([sapisid])
+        let body = fixture("ytm-account-menu")
+        let client = InnerTubeClient(
+            cookies: { cookies.value },
+            transport: { request in
+                calls.value += 1
+                let code = status.value
+                return (code == 200 ? body : Data(),
+                        HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!)
+            })
+        return (YouTubeAccount(client: client, cookies: { cookies.value }, clearWebsiteData: {}), status, calls)
+    }
+
+    @Test func silentReloginWithSameSapisidSignsInFromTheMusicPage() async {
+        let (account, status, _) = expiringOnce()
+        var signedInCalls = 0
+        account.onSignedIn = { signedInCalls += 1 }
+        await account.refresh()
+        #expect(account.state == .expired)
+
+        status.value = 200
+        await account.signInPageFinished(at: URL(string: "https://music.youtube.com/"))
+        #expect(account.isSignedIn)
+        #expect(signedInCalls == 1)
+    }
+
+    @Test func signInPageRetriesOnlyOncePerExpiry() async {
+        let (account, _, calls) = expiringOnce()
+        await account.refresh()
+        let before = calls.value
+        await account.signInPageFinished(at: URL(string: "https://music.youtube.com/"))
+        #expect(calls.value == before + 1)
+        #expect(account.state == .expired)
+        await account.signInPageFinished(at: URL(string: "https://music.youtube.com/library"))
+        #expect(calls.value == before + 1)
+    }
+
+    @Test func signInPageIgnoresOtherPagesAndOtherStates() async {
+        let (account, _, calls) = expiringOnce()
+        await account.signInPageFinished(at: URL(string: "https://music.youtube.com/"))
+        #expect(calls.value == 0)
+        #expect(account.state == .signedOut)
+        await account.refresh()
+        let before = calls.value
+        await account.signInPageFinished(at: URL(string: "https://accounts.google.com/ServiceLogin"))
+        #expect(calls.value == before)
+        #expect(account.state == .expired)
+    }
 }

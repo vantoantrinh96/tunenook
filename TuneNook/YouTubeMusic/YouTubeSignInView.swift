@@ -27,6 +27,7 @@ private struct SignInWebView: NSViewRepresentable {
         configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.customUserAgent = InnerTubeClient.userAgent
+        webView.navigationDelegate = context.coordinator
         configuration.websiteDataStore.httpCookieStore.add(context.coordinator)
         webView.load(URLRequest(url: Self.url))
         return webView
@@ -39,12 +40,17 @@ private struct SignInWebView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKHTTPCookieStoreObserver {
+    final class Coordinator: NSObject, WKHTTPCookieStoreObserver, WKNavigationDelegate {
         let account: YouTubeAccount
         init(account: YouTubeAccount) { self.account = account }
 
         nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
             Task { @MainActor in await account.cookiesChanged() }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            let url = webView.url
+            Task { await account.signInPageFinished(at: url) }
         }
     }
 }
