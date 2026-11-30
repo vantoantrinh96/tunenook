@@ -19,6 +19,7 @@ struct TuneNookApp: App {
     @State private var syncController: SyncController
     @State private var youTubeAccount: YouTubeAccount
     @State private var musicSources: MusicSources
+    @State private var youTubePlayer: YouTubeMusicPlayer
 
     init() {
         let container: ModelContainer
@@ -33,15 +34,16 @@ struct TuneNookApp: App {
         let notifications = NotificationService()
         let goalStore = GoalStore()
         let rewards = RewardStore()
-        // Task 5 supplies the YouTube side.
+        let youTubePlayer = YouTubeMusicPlayer()
         // The director doesn't exist yet, so the closure reaches it through a box.
         let directorBox = DirectorBox()
         let musicSources = MusicSources(
             stopRadio: { [weak radio] in radio?.stop() },
-            pauseYouTube: {},
+            pauseYouTube: { [weak youTubePlayer] in youTubePlayer?.pause() },
             onWillPlay: { directorBox.director?.sourceWillPlay($0) })
         radio.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.radio) }
-        let director = MusicDirector(radio: radio, youtube: nil)
+        youTubePlayer.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.youtube) }
+        let director = MusicDirector(radio: radio, youtube: youTubePlayer)
         directorBox.director = director
         let coordinator = SessionCoordinator(
             context: container.mainContext,
@@ -84,6 +86,10 @@ struct TuneNookApp: App {
             client: InnerTubeClient(cookies: InnerTubeClient.live),
             cookies: InnerTubeClient.live,
             clearWebsiteData: YouTubeAccount.clearLiveWebsiteData)
+        youTubeAccount.onSignedOut = { [weak youTubePlayer, weak musicSources] in
+            youTubePlayer?.stop()
+            musicSources?.shown = .radio
+        }
         Task { await youTubeAccount.refresh() }
 
         notifications.requestAuthorization()
@@ -101,6 +107,7 @@ struct TuneNookApp: App {
         _youTubeAccount = State(initialValue: youTubeAccount)
         _engine = State(initialValue: engine)
         _musicSources = State(initialValue: musicSources)
+        _youTubePlayer = State(initialValue: youTubePlayer)
         _radio = State(initialValue: radio)
         _goalStore = State(initialValue: goalStore)
         _rewards = State(initialValue: rewards)
