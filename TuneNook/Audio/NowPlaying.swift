@@ -99,8 +99,8 @@ final class NowPlayingController {
         let station = radio.currentStation
         let state = youtube.state
         if radioOn || state.isPlaying { claimed = true }
-        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = NowPlayingInfo.seekEnabled(active: active)
         guard claimed else { return }
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = NowPlayingInfo.seekEnabled(active: active)
         switch active {
         case .youtube:
             guard NowPlayingInfo.youtubeHasContent(current: youtube.current, state: state) else {
