@@ -94,7 +94,7 @@ struct TuneNookApp: App {
             onError: { [weak youTubeAccount] in youTubeAccount?.report($0) })
         youTubeAccount.onSignedOut = { [weak youTubePlayer, weak musicSources, weak musicSearch] in
             youTubePlayer?.stop()
-            musicSources?.shown = .radio
+            musicSources?.resetToRadio()
             musicSearch?.clear()
         }
         youTubeAccount.onSignedIn = { [weak musicSearch] in

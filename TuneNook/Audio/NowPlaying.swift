@@ -103,7 +103,12 @@ final class NowPlayingController {
         guard claimed else { return }
         switch active {
         case .youtube:
-            guard youtube.current != nil || !state.title.isEmpty else { return }
+            guard NowPlayingInfo.youtubeHasContent(current: youtube.current, state: state) else {
+                // Nothing loaded (signed out, or switched with no song yet): don't keep old info.
+                center.nowPlayingInfo = nil
+                center.playbackState = .stopped
+                return
+            }
             loadArtwork(for: state.artworkURL)
             center.nowPlayingInfo = NowPlayingInfo.youtube(state, artwork: artwork)
             center.playbackState = state.isPlaying ? .playing : .paused

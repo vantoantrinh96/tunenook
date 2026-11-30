@@ -54,4 +54,10 @@ final class MusicSources {
         case .radio: pauseYouTube()
         }
     }
+
+    /// After sign-out: the radio is the source again, so the media keys and Control Center follow it.
+    func resetToRadio() {
+        active = .radio
+        shown = .radio
+    }
 }

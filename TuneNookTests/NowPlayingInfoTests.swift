@@ -46,6 +46,13 @@ struct NowPlayingInfoTests {
         #expect(!NowPlayingInfo.seekEnabled(active: .radio))
     }
 
+    @Test func youTubeWithNothingLoadedShowsNothing() {
+        let item = YTMItem(kind: .song, title: "Song", subtitle: "", durationText: nil, thumbnailURL: nil, videoID: "v", playlistID: nil)
+        #expect(!NowPlayingInfo.youtubeHasContent(current: nil, state: PlayerState()))
+        #expect(NowPlayingInfo.youtubeHasContent(current: item, state: PlayerState()))
+        #expect(NowPlayingInfo.youtubeHasContent(current: nil, state: state(playing: false)))
+    }
+
     @Test func artworkDrawsOffTheMainThread() async throws {
         let image = NSImage(size: NSSize(width: 4, height: 4))
         image.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 4, height: 4).fill(); image.unlockFocus()

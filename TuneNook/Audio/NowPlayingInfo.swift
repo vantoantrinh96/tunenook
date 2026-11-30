@@ -24,6 +24,11 @@ enum NowPlayingInfo {
         ]
     }
 
+    /// Whether YouTube has anything to show: a requested item or a song the page reported.
+    static func youtubeHasContent(current: YTMItem?, state: PlayerState) -> Bool {
+        current != nil || !state.title.isEmpty
+    }
+
     /// Scrubbing in Control Center only makes sense for a song, not a live station.
     static func seekEnabled(active: MusicSource) -> Bool { active == .youtube }
 }
