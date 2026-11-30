@@ -20,6 +20,7 @@ struct TuneNookApp: App {
     @State private var youTubeAccount: YouTubeAccount
     @State private var musicSources: MusicSources
     @State private var youTubePlayer: YouTubeMusicPlayer
+    @State private var musicSearch: MusicSearchModel
 
     init() {
         let container: ModelContainer
@@ -86,11 +87,23 @@ struct TuneNookApp: App {
             client: InnerTubeClient(cookies: InnerTubeClient.live),
             cookies: InnerTubeClient.live,
             clearWebsiteData: YouTubeAccount.clearLiveWebsiteData)
-        youTubeAccount.onSignedOut = { [weak youTubePlayer, weak musicSources] in
+        let musicSearch = MusicSearchModel(
+            search: { [client = youTubeAccount.client] query, filter throws(InnerTubeError) in
+                try await client.search(query, filter: filter)
+            },
+            onError: { [weak youTubeAccount] in youTubeAccount?.report($0) })
+        youTubeAccount.onSignedOut = { [weak youTubePlayer, weak musicSources, weak musicSearch] in
             youTubePlayer?.stop()
             musicSources?.shown = .radio
+            musicSearch?.clear()
         }
-        Task { await youTubeAccount.refresh() }
+        youTubeAccount.onSignedIn = { [weak musicSearch] in
+            Task { await musicSearch?.loadSuggestions() }
+        }
+        Task {
+            await youTubeAccount.refresh()
+            if youTubeAccount.isSignedIn { await musicSearch.loadSuggestions() }
+        }
 
         notifications.requestAuthorization()
         engine.startTicking()
@@ -108,6 +121,7 @@ struct TuneNookApp: App {
         _engine = State(initialValue: engine)
         _musicSources = State(initialValue: musicSources)
         _youTubePlayer = State(initialValue: youTubePlayer)
+        _musicSearch = State(initialValue: musicSearch)
         _radio = State(initialValue: radio)
         _goalStore = State(initialValue: goalStore)
         _rewards = State(initialValue: rewards)
@@ -119,6 +133,9 @@ struct TuneNookApp: App {
                 .environment(engine)
                 .environment(radio)
                 .environment(musicSources)
+                .environment(youTubeAccount)
+                .environment(youTubePlayer)
+                .environment(musicSearch)
                 .environment(goalStore)
                 .environment(rewards)
                 .environment(updater)
@@ -160,6 +177,15 @@ struct TuneNookApp: App {
                 .environment(youTubeAccount)
         }
         .windowResizability(.contentSize)
+
+        Window("Choose music", id: WindowID.chooseMusic) {
+            ChooseMusicView()
+                .environment(musicSearch)
+                .environment(youTubePlayer)
+                .environment(youTubeAccount)
+                .environment(musicSources)
+        }
+        .defaultSize(width: 420, height: 520)
     }
 }
 
@@ -171,6 +197,7 @@ private final class DirectorBox {
 enum WindowID {
     static let main = "main"
     static let youtubeSignIn = "youtube-sign-in"
+    static let chooseMusic = "choose-music"
 }
 
 /// Brings a window of an `LSUIElement` app to the front.

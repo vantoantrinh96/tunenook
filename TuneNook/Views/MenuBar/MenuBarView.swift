@@ -15,7 +15,7 @@ struct MenuBarView: View {
             }
             TimerPanel()
             Divider()
-            RadioPanel()
+            MusicPanel()
             Divider()
             TodaySummary()
             Divider()
@@ -205,6 +205,34 @@ private struct TaskLine: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(engine.isTaskLocked ? "Switch task (resets the timer)" : "Choose a task")
+    }
+}
+
+// MARK: - Music
+
+/// Radio, or a Radio / YouTube Music switch once an account is signed in.
+private struct MusicPanel: View {
+    @Environment(YouTubeAccount.self) private var account
+    @Environment(MusicSources.self) private var sources
+
+    var body: some View {
+        @Bindable var sources = sources
+        if account.isSignedIn || account.state == .expired {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Source", selection: $sources.shown) {
+                    Text("Radio").tag(MusicSource.radio)
+                    Text("YouTube Music").tag(MusicSource.youtube)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                switch sources.shown {
+                case .radio: RadioPanel()
+                case .youtube: YouTubeMusicPanel()
+                }
+            }
+        } else {
+            RadioPanel()
+        }
     }
 }
 
