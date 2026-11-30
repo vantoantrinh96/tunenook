@@ -13,8 +13,10 @@ enum SearchResultsParser {
             .flatMap { dig($0, "tabRenderer", "content", "sectionListRenderer", "contents") as? [Any] } ?? []
         var items: [YTMItem] = []
         for section in sections {
-            guard let shelf = dig(section, "musicShelfRenderer", "contents") as? [Any] else { continue }
-            for entry in shelf {
+            // Filtered searches group results in one shelf; unfiltered ones put each result in its own item section.
+            guard let entries = (dig(section, "musicShelfRenderer", "contents") ?? dig(section, "itemSectionRenderer", "contents")) as? [Any]
+            else { continue }
+            for entry in entries {
                 if let renderer = dig(entry, "musicResponsiveListItemRenderer"), let item = item(from: renderer) {
                     items.append(item)
                 }
