@@ -22,7 +22,7 @@ final class InnerTubeClient: Sendable {
     typealias CookieSource = @Sendable () async -> [HTTPCookie]
 
     static let clientVersion = "1.20261124.13.00"
-    private static let userAgent =
+    static let userAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
 
     private let cookies: CookieSource

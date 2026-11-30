@@ -26,15 +26,17 @@ struct YouTubeAccountTests {
     private func make(
         signedIn: Bool = true,
         status: Int = 200,
-        log: Box<[String]> = Box([])
+        log: Box<[String]> = Box([]),
+        calls: Box<Int> = Box(0)
     ) -> (YouTubeAccount, Box<[HTTPCookie]>, Box<[String]>) {
         let cookies = Box<[HTTPCookie]>(signedIn ? [sapisid] : [])
         let body = fixture("ytm-account-menu")
         let client = InnerTubeClient(
             cookies: { cookies.value },
             transport: { request in
-                (status == 200 ? body : Data(),
-                 HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+                calls.value += 1
+                return (status == 200 ? body : Data(),
+                        HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
             })
         let account = YouTubeAccount(client: client, cookies: { cookies.value }, clearWebsiteData: { log.value.append("clear") })
         return (account, cookies, log)
@@ -59,6 +61,55 @@ struct YouTubeAccountTests {
         let (account, _, _) = make(status: 401)
         await account.refresh()
         #expect(account.state == .expired)
+    }
+
+    @Test func forbiddenBecomesExpired() async {
+        let (account, _, _) = make(status: 403)
+        await account.refresh()
+        #expect(account.state == .expired)
+    }
+
+    @Test func expiredSessionWaitsForNewSapisid() async {
+        let calls = Box(0)
+        let (account, cookies, _) = make(status: 401, calls: calls)
+        await account.refresh()
+        #expect(account.state == .expired)
+        var signedInCalls = 0
+        account.onSignedIn = { signedInCalls += 1 }
+
+        let before = calls.value
+        await account.cookiesChanged()
+        #expect(calls.value == before)
+        #expect(account.state == .expired)
+        #expect(signedInCalls == 0)
+    }
+
+    @Test func newSapisidAfterExpirySignsInOnce() async {
+        let status = Box(401)
+        let calls = Box(0)
+        let cookies = Box<[HTTPCookie]>([sapisid])
+        let body = fixture("ytm-account-menu")
+        let client = InnerTubeClient(
+            cookies: { cookies.value },
+            transport: { request in
+                calls.value += 1
+                let code = status.value
+                return (code == 200 ? body : Data(),
+                        HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!)
+            })
+        let account = YouTubeAccount(client: client, cookies: { cookies.value }, clearWebsiteData: {})
+        var signedInCalls = 0
+        account.onSignedIn = { signedInCalls += 1 }
+        await account.refresh()
+        #expect(account.state == .expired)
+
+        status.value = 200
+        cookies.value = [HTTPCookie(properties: [.name: "SAPISID", .value: "new", .domain: ".youtube.com", .path: "/"])!]
+        await account.cookiesChanged()
+        await account.cookiesChanged()
+        guard case .signedIn(let info) = account.state else { Issue.record("not signed in"); return }
+        #expect(info?.name == "Test User")
+        #expect(signedInCalls == 1)
     }
 
     @Test func accountFailureStillSignedIn() async {

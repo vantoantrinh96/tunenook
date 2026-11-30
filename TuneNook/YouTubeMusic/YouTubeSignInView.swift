@@ -26,6 +26,7 @@ private struct SignInWebView: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.customUserAgent = InnerTubeClient.userAgent
         configuration.websiteDataStore.httpCookieStore.add(context.coordinator)
         webView.load(URLRequest(url: Self.url))
         return webView

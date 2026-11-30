@@ -15,6 +15,10 @@ final class YouTubeAccount {
     var onSignedIn: (() -> Void)?
     var onSignedOut: (() -> Void)?
 
+    /// The SAPISID last used for a request. When the session expires this is the stale value, so a
+    /// later sign-in is recognised by SAPISID changing.
+    private var knownSapisid: String?
+    private var expiredSapisid: String?
     private let cookies: InnerTubeClient.CookieSource
     private let clearWebsiteData: @MainActor () async -> Void
 
@@ -34,15 +38,17 @@ final class YouTubeAccount {
     }
 
     func refresh() async {
-        guard InnerTubeAuth.sapisid(in: await cookies()) != nil else {
+        guard let sapisid = InnerTubeAuth.sapisid(in: await cookies()) else {
+            knownSapisid = nil
             state = .signedOut
             return
         }
+        knownSapisid = sapisid
         state = .checking
         do {
             state = .signedIn(try await client.account())
         } catch .authExpired {
-            state = .expired
+            expire()
         } catch {
             state = .signedIn(nil)
         }
@@ -50,7 +56,7 @@ final class YouTubeAccount {
 
     func cookiesChanged() async {
         guard !isSignedIn, state != .checking else { return }
-        guard InnerTubeAuth.sapisid(in: await cookies()) != nil else { return }
+        guard let current = InnerTubeAuth.sapisid(in: await cookies()), current != expiredSapisid else { return }
         await refresh()
         if isSignedIn { onSignedIn?() }
     }
@@ -58,11 +64,18 @@ final class YouTubeAccount {
     func signOut() async {
         onSignedOut?()
         await clearWebsiteData()
+        knownSapisid = nil
+        expiredSapisid = nil
         state = .signedOut
     }
 
     func report(_ error: InnerTubeError) {
-        if error == .authExpired { state = .expired }
+        if error == .authExpired { expire() }
+    }
+
+    private func expire() {
+        expiredSapisid = knownSapisid
+        state = .expired
     }
 
     /// Removes Google and YouTube site data from the default store.
