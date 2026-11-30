@@ -1,3 +1,4 @@
+import AppKit
 import MediaPlayer
 import Testing
 @testable import TuneNook
@@ -44,4 +45,27 @@ struct NowPlayingInfoTests {
         #expect(NowPlayingInfo.seekEnabled(active: .youtube))
         #expect(!NowPlayingInfo.seekEnabled(active: .radio))
     }
+
+    @Test func artworkDrawsOffTheMainThread() async throws {
+        let image = NSImage(size: NSSize(width: 4, height: 4))
+        image.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 4, height: 4).fill(); image.unlockFocus()
+        let tiff = try #require(image.tiffRepresentation)
+        let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        let art = try #require(NowPlayingController.artwork(from: png))
+        // MPNowPlayingInfoCenter asks for the image on a background queue.
+        let box = ArtworkBox(art)
+        let drawn = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: box.art.image(at: CGSize(width: 4, height: 4)) != nil) }
+        }
+        #expect(drawn)
+    }
+
+    @Test func undecodableArtworkIsNil() {
+        #expect(NowPlayingController.artwork(from: Data("not an image".utf8)) == nil)
+    }
+}
+
+private struct ArtworkBox: @unchecked Sendable {
+    let art: MPMediaItemArtwork
+    init(_ art: MPMediaItemArtwork) { self.art = art }
 }
