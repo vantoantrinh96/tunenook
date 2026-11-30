@@ -30,12 +30,15 @@ final class MusicSources {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let stopRadio: () -> Void
     @ObservationIgnored private let pauseYouTube: () -> Void
+    @ObservationIgnored private let onWillPlay: (MusicSource) -> Void
 
     init(
         defaults: UserDefaults = .standard,
         stopRadio: @escaping () -> Void,
-        pauseYouTube: @escaping () -> Void
+        pauseYouTube: @escaping () -> Void,
+        onWillPlay: @escaping (MusicSource) -> Void = { _ in }
     ) {
+        self.onWillPlay = onWillPlay
         self.defaults = defaults
         self.stopRadio = stopRadio
         self.pauseYouTube = pauseYouTube
@@ -45,6 +48,7 @@ final class MusicSources {
     /// Call right before a source starts playing: the other one goes quiet.
     func willPlay(_ source: MusicSource) {
         active = source
+        onWillPlay(source)
         switch source {
         case .youtube: stopRadio()
         case .radio: pauseYouTube()

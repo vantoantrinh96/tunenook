@@ -63,4 +63,42 @@ struct YouTubeMusicRulesTests {
         radio.play(stationID: "missing", volume: 1)
         #expect(count == 1)
     }
+
+    @MainActor @Test func replacedYouTubeIsNotResumed() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube)
+        director.handle(.paused)
+        director.sourceWillPlay(.radio)
+        director.handle(.focus)
+        #expect(youtube.resumes == 0)
+    }
+
+    @MainActor @Test func replacedRadioIsNotResumed() {
+        let station = RadioStation(id: "a", name: "A", subtitle: "", symbol: "", url: URL(string: "http://127.0.0.1:9/none")!, source: "")
+        let radio = RadioPlayer(stations: [station])
+        let director = MusicDirector(radio: radio, youtube: FakeYouTube(playing: false))
+        radio.play(stationID: "a", volume: 1)
+        director.handle(.paused)
+        #expect(director.suspended)
+        director.sourceWillPlay(.youtube)
+        #expect(!director.suspended)
+        director.handle(.focus)
+        #expect(!radio.isOn)
+    }
+
+    @MainActor @Test func breakPauseIsOneShotAndResumeFollowsTimerPause() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube)
+        director.handle(.breakTime)
+        director.handle(.breakTime)
+        #expect(youtube.pauses == 1)
+        #expect(youtube.resumes == 0)
+
+        let other = FakeYouTube(playing: true)
+        let second = MusicDirector(radio: RadioPlayer(stations: []), youtube: other)
+        second.handle(.paused)
+        second.handle(.breakTime)
+        #expect(other.pauses == 1)
+        #expect(other.resumes == 1)
+    }
 }

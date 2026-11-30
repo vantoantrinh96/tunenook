@@ -149,6 +149,14 @@ final class MusicDirector {
         self.rules = rules
     }
 
+    /// A source is starting. The other one was replaced, so a timer pause no longer owes it a resume.
+    func sourceWillPlay(_ source: MusicSource) {
+        switch source {
+        case .radio: youtubeSuspended = false
+        case .youtube: suspended = false
+        }
+    }
+
     func handle(_ moment: MusicMoment) {
         handleRadio(moment)
         handleYouTube(moment)

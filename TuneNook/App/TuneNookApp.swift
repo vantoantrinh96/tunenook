@@ -34,8 +34,15 @@ struct TuneNookApp: App {
         let goalStore = GoalStore()
         let rewards = RewardStore()
         // Task 5 supplies the YouTube side.
-        let musicSources = MusicSources(stopRadio: { [weak radio] in radio?.stop() }, pauseYouTube: {})
+        // The director doesn't exist yet, so the closure reaches it through a box.
+        let directorBox = DirectorBox()
+        let musicSources = MusicSources(
+            stopRadio: { [weak radio] in radio?.stop() },
+            pauseYouTube: {},
+            onWillPlay: { directorBox.director?.sourceWillPlay($0) })
         radio.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.radio) }
+        let director = MusicDirector(radio: radio, youtube: nil)
+        directorBox.director = director
         let coordinator = SessionCoordinator(
             context: container.mainContext,
             engine: engine,
@@ -43,7 +50,7 @@ struct TuneNookApp: App {
             rewards: rewards,
             notifications: notifications,
             celebrations: CelebrationCenter(),
-            music: MusicDirector(radio: radio, youtube: nil)
+            music: director
         )
         coordinator.attach()
 
@@ -147,6 +154,11 @@ struct TuneNookApp: App {
         }
         .windowResizability(.contentSize)
     }
+}
+
+@MainActor
+private final class DirectorBox {
+    var director: MusicDirector?
 }
 
 enum WindowID {
