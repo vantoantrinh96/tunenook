@@ -65,7 +65,7 @@ private struct GeneralSettingsTab: View {
             } header: {
                 Text("General")
             } footer: {
-                Text("The shortcut works from any app. Media keys and AirPods play, pause and change the radio station.")
+                Text("The shortcut works from any app. Media keys and AirPods control the music that is playing.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

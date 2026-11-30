@@ -1,48 +1,89 @@
+import AppKit
 import MediaPlayer
 import Observation
 
-/// Shows the radio in Control Center and lets the media keys (and AirPods) play, pause and change station.
+/// Shows the playing source (radio or YouTube Music) in Control Center and lets the media keys
+/// (and AirPods) play, pause, skip and scrub it.
 @MainActor
 final class NowPlayingController {
     private let radio: RadioPlayer
-    /// Stay out of Now Playing until the radio is first played, so TuneNook doesn't take
+    private let youtube: YouTubeMusicPlayer
+    private let sources: MusicSources
+    /// Stay out of Now Playing until a source is first played, so TuneNook doesn't take
     /// the media keys from other apps at launch.
     private var claimed = false
+    /// Artwork is fetched once per URL and reused until the song changes.
+    private var artworkURL: URL?
+    private var artwork: MPMediaItemArtwork?
 
-    init(radio: RadioPlayer) {
+    init(radio: RadioPlayer, youtube: YouTubeMusicPlayer, sources: MusicSources) {
         self.radio = radio
+        self.youtube = youtube
+        self.sources = sources
     }
 
     func start() {
         // Handlers are @Sendable so they never assume the main actor, whichever thread calls them.
         let commands = MPRemoteCommandCenter.shared()
         commands.togglePlayPauseCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.toggle() } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.toggle()
+                case .youtube: me.youtube.togglePlayPause()
+                }
+            } ?? .commandFailed
         }
         commands.playCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { if !$0.isOn { $0.play() } } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: if !me.radio.isOn { me.radio.play() }
+                case .youtube: me.youtube.resume()
+                }
+            } ?? .commandFailed
         }
         commands.pauseCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.stop() } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.stop()
+                case .youtube: me.youtube.pause()
+                }
+            } ?? .commandFailed
         }
         commands.nextTrackCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.selectStation(offset: 1) } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.selectStation(offset: 1)
+                case .youtube: me.youtube.next()
+                }
+            } ?? .commandFailed
         }
         commands.previousTrackCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { $0.selectStation(offset: -1) } ?? .commandFailed
+            self?.perform { me in
+                switch me.sources.active {
+                case .radio: me.radio.selectStation(offset: -1)
+                case .youtube: me.youtube.previous()
+                }
+            } ?? .commandFailed
+        }
+        commands.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = event.positionTime
+            return self?.perform { me in
+                if NowPlayingInfo.seekEnabled(active: me.sources.active) { me.youtube.seek(to: position) }
+            } ?? .commandFailed
         }
         track()
     }
 
-    private nonisolated func perform(_ action: @escaping @MainActor (RadioPlayer) -> Void) -> MPRemoteCommandHandlerStatus {
+    private nonisolated func perform(_ action: @escaping @MainActor (NowPlayingController) -> Void) -> MPRemoteCommandHandlerStatus {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            action(self.radio)
+            action(self)
         }
         return .success
     }
 
-    /// Re-runs whenever the radio's state or station changes.
+    /// Re-runs whenever the radio, the YouTube player or the active source changes.
     private func track() {
         withObservationTracking {
             update()
@@ -53,16 +94,46 @@ final class NowPlayingController {
 
     private func update() {
         let center = MPNowPlayingInfoCenter.default()
-        let isOn = radio.isOn
+        let active = sources.active
+        let radioOn = radio.isOn
         let station = radio.currentStation
-        if isOn { claimed = true }
-        guard claimed, let station else { return }
-        center.nowPlayingInfo = [
-            MPMediaItemPropertyTitle: station.name,
-            MPMediaItemPropertyArtist: "\(station.source) · TuneNook",
-            MPNowPlayingInfoPropertyIsLiveStream: true,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-        ]
-        center.playbackState = isOn ? .playing : .paused
+        let state = youtube.state
+        if radioOn || state.isPlaying { claimed = true }
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = NowPlayingInfo.seekEnabled(active: active)
+        guard claimed else { return }
+        switch active {
+        case .youtube:
+            guard youtube.current != nil || !state.title.isEmpty else { return }
+            loadArtwork(for: state.artworkURL)
+            center.nowPlayingInfo = NowPlayingInfo.youtube(state, artwork: artwork)
+            center.playbackState = state.isPlaying ? .playing : .paused
+        case .radio:
+            guard let station else { return }
+            center.nowPlayingInfo = NowPlayingInfo.radio(station)
+            center.playbackState = radioOn ? .playing : .paused
+        }
+    }
+
+    /// Fetches the cover once per URL, off the main actor, then refreshes the info.
+    private func loadArtwork(for url: URL?) {
+        guard url != artworkURL else { return }
+        artworkURL = url
+        artwork = nil
+        guard let url else { return }
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = NSImage(data: data) else { return }
+            let art = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            await MainActor.run {
+                guard let self, self.artworkURL == url else { return }
+                self.artwork = art
+                self.refreshInfo()
+            }
+        }
+    }
+
+    private func refreshInfo() {
+        guard sources.active == .youtube, claimed else { return }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = NowPlayingInfo.youtube(youtube.state, artwork: artwork)
     }
 }

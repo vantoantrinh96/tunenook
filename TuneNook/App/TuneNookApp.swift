@@ -60,7 +60,7 @@ struct TuneNookApp: App {
         let awayMonitor = AwayMonitor(engine: engine, notifications: notifications)
         awayMonitor.start()
         notifications.onResumeRequested = { [weak engine] in engine?.resume() }
-        let nowPlaying = NowPlayingController(radio: radio)
+        let nowPlaying = NowPlayingController(radio: radio, youtube: youTubePlayer, sources: musicSources)
         nowPlaying.start()
         let updater = UpdaterController(engine: engine, notifications: notifications)
         let hotKeys = HotKeyCenter { [weak engine] in engine?.toggle() }
