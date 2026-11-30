@@ -32,3 +32,20 @@ struct PlayerState: Equatable, Sendable {
         return number
     }
 }
+
+/// A button pressed on WebKit's Now Playing card for the hidden page, posted by
+/// `PlayerBridgeScript.mediaSessionOverride`.
+enum PageRemoteAction: Equatable, Sendable {
+    case play, pause, next, previous
+
+    init?(message body: Any) {
+        guard let dict = body as? [String: Any], dict["type"] as? String == "remote" else { return nil }
+        switch dict["action"] as? String {
+        case "play": self = .play
+        case "pause": self = .pause
+        case "nexttrack": self = .next
+        case "previoustrack": self = .previous
+        default: return nil
+        }
+    }
+}

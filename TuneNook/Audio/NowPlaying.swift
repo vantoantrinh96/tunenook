@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import MediaPlayer
 import Observation
 
@@ -12,9 +12,6 @@ final class NowPlayingController {
     /// Stay out of Now Playing until a source is first played, so TuneNook doesn't take
     /// the media keys from other apps at launch.
     private var claimed = false
-    /// Artwork is fetched once per URL and reused until the song changes.
-    private var artworkURL: URL?
-    private var artwork: MPMediaItemArtwork?
 
     init(radio: RadioPlayer, youtube: YouTubeMusicPlayer, sources: MusicSources) {
         self.radio = radio
@@ -109,52 +106,15 @@ final class NowPlayingController {
                 center.playbackState = .stopped
                 return
             }
-            loadArtwork(for: state.artworkURL)
-            center.nowPlayingInfo = NowPlayingInfo.youtube(state, artwork: artwork)
-            center.playbackState = state.isPlaying ? .playing : .paused
+            // WebKit's card for the hidden page is the YouTube entry: it shows the song, and its
+            // buttons and the media keys reach the player through PlayerBridgeScript. Any entry
+            // here, even state only, would sit next to it or hide it.
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
         case .radio:
             guard let station else { return }
             center.nowPlayingInfo = NowPlayingInfo.radio(station)
             center.playbackState = radioOn ? .playing : .paused
         }
     }
-
-    /// Fetches the cover once per URL, off the main actor, then refreshes the info.
-    private func loadArtwork(for url: URL?) {
-        guard url != artworkURL else { return }
-        artworkURL = url
-        artwork = nil
-        guard let url else { return }
-        Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let art = await Self.decodeArtwork(data) else { return }
-            guard let self, self.artworkURL == url else { return }
-            self.artwork = art.value
-            self.refreshInfo()
-        }
-    }
-
-    /// Decodes the cover off the main actor.
-    @concurrent private nonisolated static func decodeArtwork(_ data: Data) async -> Unchecked<MPMediaItemArtwork>? {
-        artwork(from: data).map(Unchecked.init)
-    }
-
-    /// Nonisolated so the image handler doesn't inherit the main actor: MPNowPlayingInfoCenter
-    /// calls it on a background queue, and a main-actor closure would trap there.
-    nonisolated static func artwork(from data: Data) -> MPMediaItemArtwork? {
-        guard let image = NSImage(data: data) else { return nil }
-        let box = Unchecked(image)
-        return MPMediaItemArtwork(boundsSize: image.size) { _ in box.value }
-    }
-
-    private func refreshInfo() {
-        guard sources.active == .youtube, claimed else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = NowPlayingInfo.youtube(youtube.state, artwork: artwork)
-    }
-}
-
-/// Carries a value the system only reads (an image, an artwork) across isolation domains.
-private struct Unchecked<Value>: @unchecked Sendable {
-    let value: Value
-    init(_ value: Value) { self.value = value }
 }

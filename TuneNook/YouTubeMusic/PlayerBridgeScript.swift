@@ -33,6 +33,21 @@ enum PlayerBridgeScript {
             return el ? el.textContent.trim() : '';
         }
 
+        // WebKit's Now Playing card shows the page's media-session metadata; set it here so
+        // the card always names the song, whatever the page itself does.
+        let lastMetadata = '';
+        function syncMetadata(title, artist, artwork) {
+            if (!title || !navigator.mediaSession || typeof MediaMetadata === 'undefined') return;
+            const key = [title, artist, artwork].join('\\n');
+            if (key === lastMetadata) return;
+            lastMetadata = key;
+            try {
+                navigator.mediaSession.metadata = new MediaMetadata({
+                    title: title, artist: artist, artwork: artwork ? [{ src: artwork }] : []
+                });
+            } catch (_) {}
+        }
+
         function post() {
             const video = document.querySelector('video');
             const data = playerData();
@@ -43,6 +58,7 @@ enum PlayerBridgeScript {
                 || text(__tunenookPlayerBarElement('title', bar));
             const artist = (data && typeof data.author === 'string' && data.author.trim()) || byline;
             const artwork = thumb && (thumb.getAttribute('src') || '').trim() ? thumb.src : '';
+            syncMetadata(title || '', artist || '', artwork.startsWith('http') ? artwork : '');
             handler.postMessage({
                 type: 'state',
                 isPlaying: !!video && !video.paused && !video.ended,
@@ -69,20 +85,41 @@ enum PlayerBridgeScript {
     })();
     """
 
-    /// Leaves Now Playing to TuneNook: the page can't register media keys or set metadata.
-    /// Inject at document start.
-    static let disableMediaSession = """
+    /// WebKit always shows its own Now Playing card for the page, so that card is TuneNook's
+    /// YouTube entry: the page keeps its title and artwork, but its buttons post `{type: "remote"}`
+    /// to `handlerName` instead of running YouTube's handlers, so they obey TuneNook's timer rules.
+    /// Inject at document start, main frame only.
+    static let mediaSessionOverride = """
     (function() {
         const session = navigator.mediaSession;
-        if (!session) return;
-        try {
-            session.setActionHandler = function() {};
-            Object.defineProperty(session, 'metadata', {
-                configurable: true,
-                get: function() { return null; },
-                set: function(_) {}
-            });
-        } catch (_) {}
+        const handler = window.webkit && window.webkit.messageHandlers
+            && window.webkit.messageHandlers.\(handlerName);
+        if (!session || !handler) return;
+        const original = session.setActionHandler.bind(session);
+        function remote(action) {
+            return function() { handler.postMessage({ type: 'remote', action: action }); };
+        }
+        // WebKit works out the card's buttons per media element, so this runs again as the
+        // page's <video> loads and plays. Clearing the seek actions first is what turns the
+        // card's ±15 s buttons into previous and next.
+        function apply() {
+            try {
+                original('play', remote('play'));
+                original('pause', remote('pause'));
+                original('seekforward', null);
+                original('seekbackward', null);
+                original('nexttrack', remote('nexttrack'));
+                original('previoustrack', remote('previoustrack'));
+            } catch (_) {}
+        }
+        // The page may not replace them.
+        session.setActionHandler = function() {};
+        apply();
+        ['playing', 'loadedmetadata', 'loadeddata', 'canplay', 'seeked'].forEach(function(name) {
+            document.addEventListener(name, function(event) {
+                if (event.target instanceof HTMLMediaElement) apply();
+            }, true);
+        });
     })();
     """
 

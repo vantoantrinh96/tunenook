@@ -133,6 +133,10 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     // MARK: - Page events
 
     fileprivate func receive(_ body: Any) {
+        if let action = PageRemoteAction(message: body) {
+            perform(action)
+            return
+        }
         guard let message = PlayerState(message: body) else { return }
         let held = PlayerStatusReducer.holdPaused(message, wantsPaused: wantsPaused)
         if held.repause { run(PlayerBridgeScript.pause()) }
@@ -144,6 +148,16 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         apply(newState, status: result.status)
+    }
+
+    /// A button on WebKit's Now Playing card, handled like the same button in TuneNook.
+    private func perform(_ action: PageRemoteAction) {
+        switch action {
+        case .play: resume()
+        case .pause: pause()
+        case .next: next()
+        case .previous: previous()
+        }
     }
 
     private func apply(_ newState: PlayerState, status newStatus: Status) {
@@ -234,7 +248,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let content = configuration.userContentController
         content.addUserScript(WKUserScript(
-            source: PlayerBridgeScript.disableMediaSession, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: PlayerBridgeScript.mediaSessionOverride, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(
             source: PlayerBridgeScript.observer, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         content.add(bridge, name: PlayerBridgeScript.handlerName)
