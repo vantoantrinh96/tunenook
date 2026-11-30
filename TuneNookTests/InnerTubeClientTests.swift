@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 @testable import TuneNook
 
@@ -101,4 +102,38 @@ struct InnerTubeClientTests {
             == YTMAccount(name: "Test User", photoURL: URL(string: "https://example.com/photo.jpg")))
         #expect(AccountMenuParser.parse(Data("{}".utf8)) == nil)
     }
+
+    @Test func redirectsAreNotFollowed() async throws {
+        // Following a redirect would send the Cookie and Authorization headers to another host.
+        let paths = PathLog()
+        var started: (LoopbackHTTPServer, UInt16)?
+        for _ in 0..<20 where started == nil {
+            let port = UInt16.random(in: 49152...65000)
+            let server = LoopbackHTTPServer(port: port, idleTimeout: 10) { request in
+                paths.append(request.path ?? "")
+                return .error(statusCode: 302, .invalidRequest("moved"), extraHeaders: ["Location": "http://127.0.0.1:\(port)/elsewhere"])
+            }
+            do { try await server.start(); started = (server, port) } catch LoopbackHTTPServer.StartError.portInUse { continue }
+        }
+        let (server, port) = try #require(started)
+        defer { server.stop() }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/youtubei")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data("{}".utf8)
+        let (_, response) = try await InnerTubeClient.urlSession(request)
+        #expect(response.statusCode == 302)
+        #expect(paths.all == ["/youtubei"])
+    }
+
+    @Test func redirectStatusIsAnHTTPError() async {
+        let c = client(cookies: signedIn) { request in (Data(), self.response(request, 302)) }
+        await #expect(throws: InnerTubeError.http(302)) { try await c.search("lofi", filter: nil) }
+    }
+}
+
+private final class PathLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String] = []
+    func append(_ path: String) { lock.lock(); paths.append(path); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return paths }
 }

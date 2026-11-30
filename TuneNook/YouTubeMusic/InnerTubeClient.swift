@@ -39,8 +39,11 @@ final class InnerTubeClient: Sendable {
         self.now = now
     }
 
+    /// Refuses redirects, so the Cookie and Authorization headers only ever go to music.youtube.com.
+    private static let session = URLSession(configuration: .default, delegate: NoRedirects(), delegateQueue: nil)
+
     static let urlSession: Transport = { request in
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return (data, http)
     }
@@ -107,5 +110,15 @@ final class InnerTubeClient: Sendable {
         case 401, 403: throw .authExpired
         default: throw .http(response.statusCode)
         }
+    }
+}
+
+/// A redirect comes back as its own 3xx response instead of being followed.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
