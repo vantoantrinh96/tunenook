@@ -182,7 +182,6 @@ struct TuneNookApp: App {
             ChooseMusicView()
                 .environment(musicSearch)
                 .environment(youTubePlayer)
-                .environment(youTubeAccount)
                 .environment(musicSources)
         }
         .defaultSize(width: 420, height: 520)

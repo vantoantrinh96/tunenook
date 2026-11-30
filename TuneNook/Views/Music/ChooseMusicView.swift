@@ -13,9 +13,11 @@ struct ChooseMusicView: View {
                 .textFieldStyle(.roundedBorder)
 
             if search.showsSuggestions {
-                section(title: "Suggestions for focus", items: search.suggestions, load: search.suggestionsLoad)
+                Text("Suggestions for focus")
+                    .font(.headline)
+                section(items: search.suggestions, load: search.suggestionsLoad)
             } else {
-                section(title: "Results", items: search.results, load: search.resultsLoad)
+                section(items: search.results, load: search.resultsLoad)
             }
         }
         .padding(16)
@@ -23,16 +25,10 @@ struct ChooseMusicView: View {
     }
 
     @ViewBuilder
-    private func section(title: String, items: [YTMItem], load: MusicSearchModel.Load) -> some View {
-        Text(title)
-            .font(.headline)
+    private func section(items: [YTMItem], load: MusicSearchModel.Load) -> some View {
         if load == .failed && search.showsSuggestions {
-            VStack(spacing: 8) {
-                Text("Couldn't load suggestions.")
-                    .foregroundStyle(.secondary)
-                Button("Try again") { Task { await search.loadSuggestions() } }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button("Try again") { Task { await search.loadSuggestions() } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if load == .loading && items.isEmpty {
             ProgressView()
                 .controlSize(.small)
