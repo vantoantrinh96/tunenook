@@ -121,6 +121,18 @@ struct PlayerStatusReducerTests {
             == .init(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage)))
     }
 
+    @Test func songRequestForThePlayingSongIsAccepted() {
+        let song = YTMItem(
+            kind: .song, title: "A", subtitle: "", durationText: nil, thumbnailURL: nil, videoID: "a", playlistID: nil)
+        let request = PlaybackRequest(id: 1, item: song, previousVideoID: "a", previousTime: 95)
+        let result = PlayerStatusReducer.receive(Self.state("a", time: 96), request: request, status: .loading)
+        #expect(result == .init(accept: true, status: .ready))
+    }
+
+    @Test func timeJumpingBackIsNotAStall() {
+        #expect(!PlayerStatusReducer.isStalled(startTime: 95, now: Self.state("new", time: 0.5)))
+    }
+
     @Test func playingWithoutTimeMovingIsAStall() {
         #expect(PlayerStatusReducer.isStalled(startTime: 0, now: Self.state("new", time: 0.2)))
         #expect(!PlayerStatusReducer.isStalled(startTime: 0, now: Self.state("new", time: 9)))

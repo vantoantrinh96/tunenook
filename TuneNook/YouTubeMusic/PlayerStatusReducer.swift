@@ -42,16 +42,18 @@ enum PlayerStatusReducer {
         return Result(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage))
     }
 
-    /// Whether playback that reports playing hasn't moved past `startTime`.
+    /// Whether playback that reports playing hasn't moved past `startTime`. A jump back (a
+    /// restart, a seek back, `previous()`) isn't a stall.
     static func isStalled(startTime: Double, now: PlayerState) -> Bool {
-        now.isPlaying && now.currentTime - startTime < 1
+        let moved = now.currentTime - startTime
+        return now.isPlaying && moved >= 0 && moved < 1
     }
 
-    /// While loading: a state from another song than the one asked for, or the previous song
-    /// carrying on from where it was.
+    /// While loading: for a song, a state from any other song; for a playlist, the previous
+    /// song carrying on from where it was.
     private static func isStale(_ incoming: PlayerState, for request: PlaybackRequest) -> Bool {
         guard let reported = incoming.videoID else { return false }
-        if let wanted = request.item.videoID, reported != wanted { return true }
+        if let wanted = request.item.videoID { return reported != wanted }
         return reported == request.previousVideoID && incoming.currentTime >= request.previousTime - 1
     }
 }
