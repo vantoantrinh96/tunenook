@@ -9,15 +9,19 @@ struct YouTubeMusicPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if case .expired = account.state {
+            // An expiry mid-song keeps the controls, so the song can still be paused or skipped.
+            if account.state == .expired {
                 Text("Your session expired.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 OpenSettingsButton { Text("Sign in again in Settings") }
-            } else if player.current == nil {
-                Text("Pick something to play")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            }
+            if player.current == nil {
+                if account.state != .expired {
+                    Text("Pick something to play")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 nowPlaying
                 if case .failed(let message) = player.status {
