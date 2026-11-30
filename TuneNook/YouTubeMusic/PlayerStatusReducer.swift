@@ -42,6 +42,15 @@ enum PlayerStatusReducer {
         return Result(accept: false, status: .failed(YouTubeMusicPlayer.loadFailedMessage))
     }
 
+    /// While the user wants YouTube paused, a state that reports playing (a page or route that
+    /// autoplayed after `pause()`) is recorded as paused and the pause script runs again.
+    static func holdPaused(_ incoming: PlayerState, wantsPaused: Bool) -> (state: PlayerState, repause: Bool) {
+        guard wantsPaused, incoming.isPlaying else { return (incoming, false) }
+        var held = incoming
+        held.isPlaying = false
+        return (held, true)
+    }
+
     /// Whether playback that reports playing hasn't moved past `startTime`. A jump back (a
     /// restart, a seek back, `previous()`) isn't a stall.
     static func isStalled(startTime: Double, now: PlayerState) -> Bool {

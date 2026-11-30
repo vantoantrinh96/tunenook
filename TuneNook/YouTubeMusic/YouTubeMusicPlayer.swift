@@ -38,6 +38,9 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     @ObservationIgnored private var window: NSWindow?
     @ObservationIgnored private var bridge: Bridge?
     @ObservationIgnored private var pageLoaded = false
+    /// Set by `pause()` and `stop()`, cleared when the user plays again. While set, the page may
+    /// not sound: a page that autoplays once it loads is paused again.
+    @ObservationIgnored private var wantsPaused = false
 
     nonisolated static let loadFailedMessage = "Couldn't load YouTube Music"
 
@@ -52,6 +55,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     func play(_ item: YTMItem) {
         onWillPlay?()
+        wantsPaused = false
         nextRequestID += 1
         let request = PlaybackRequest(
             id: nextRequestID, item: item,
@@ -75,10 +79,12 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     func resume() {
         guard current != nil, webView != nil else { return }
         onWillPlay?()
+        wantsPaused = false
         run(PlayerBridgeScript.play())
     }
 
     func pause() {
+        wantsPaused = true
         guard webView != nil else { return }
         // The page confirms with a state message; meanwhile the timer rules see it paused.
         state.isPlaying = false
@@ -93,12 +99,14 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         guard current != nil else { return }
         // The page starts playing when it skips, even from paused.
         onWillPlay?()
+        wantsPaused = false
         run(PlayerBridgeScript.next())
     }
 
     func previous() {
         guard current != nil else { return }
         onWillPlay?()
+        wantsPaused = false
         run(PlayerBridgeScript.previous())
     }
 
@@ -106,19 +114,29 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         run(PlayerBridgeScript.seek(seconds))
     }
 
-    /// Pauses and forgets what was playing. Used when the account signs out.
+    /// Pauses, forgets what was playing and unloads the page, so nothing can autoplay and the
+    /// hidden page doesn't stay signed in. Used when the account signs out.
     func stop() {
         pause()
         request = nil
         cancelTimers()
         state = PlayerState()
         status = .idle
+        lastPageState = nil
+        lastRejected = nil
+        if let webView {
+            pageLoaded = false
+            webView.load(URLRequest(url: URL(string: "about:blank")!))
+        }
     }
 
     // MARK: - Page events
 
     fileprivate func receive(_ body: Any) {
-        guard let newState = PlayerState(message: body) else { return }
+        guard let message = PlayerState(message: body) else { return }
+        let held = PlayerStatusReducer.holdPaused(message, wantsPaused: wantsPaused)
+        if held.repause { run(PlayerBridgeScript.pause()) }
+        let newState = held.state
         if newState.videoID != nil { lastPageState = newState }
         let result = PlayerStatusReducer.receive(newState, request: request, status: status)
         guard result.accept else {

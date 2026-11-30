@@ -138,4 +138,25 @@ struct PlayerStatusReducerTests {
         #expect(!PlayerStatusReducer.isStalled(startTime: 0, now: Self.state("new", time: 9)))
         #expect(!PlayerStatusReducer.isStalled(startTime: 0, now: Self.state("new", time: 0, playing: false)))
     }
+
+    @Test func playingStateIsHeldPausedWhilePauseIsWanted() {
+        // A page or route that autoplays after pause() must not sound.
+        let held = PlayerStatusReducer.holdPaused(Self.state("new", time: 3), wantsPaused: true)
+        #expect(held.repause)
+        #expect(!held.state.isPlaying)
+        #expect(held.state.videoID == "new")
+        #expect(held.state.currentTime == 3)
+    }
+
+    @Test func pausedStateNeedsNoRepause() {
+        let held = PlayerStatusReducer.holdPaused(Self.state("new", playing: false), wantsPaused: true)
+        #expect(!held.repause)
+        #expect(held.state == Self.state("new", playing: false))
+    }
+
+    @Test func playingStateIsKeptWhenPlayIsWanted() {
+        let held = PlayerStatusReducer.holdPaused(Self.state("new"), wantsPaused: false)
+        #expect(!held.repause)
+        #expect(held.state.isPlaying)
+    }
 }
