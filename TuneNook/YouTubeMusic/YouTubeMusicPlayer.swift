@@ -15,32 +15,50 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     private(set) var status: Status = .idle
     private(set) var state = PlayerState()
     /// The song or playlist last asked to play.
-    private(set) var current: YTMItem?
+    var current: YTMItem? { request?.item }
     var isPlaying: Bool { state.isPlaying }
-    /// Called right before playback starts, by `play(_:)` and `resume()`.
+    /// Called right before playback may start: by `play(_:)`, `resume()`, `next()` and `previous()`.
     @ObservationIgnored var onWillPlay: (() -> Void)?
+
+    private var request: PlaybackRequest?
+    @ObservationIgnored private var nextRequestID = 0
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    @ObservationIgnored private var stallCheck: Task<Void, Never>?
+    /// Whether the current request already fell back to a full page load after a stall.
+    @ObservationIgnored private var reloadedAfterStall = false
+    @ObservationIgnored private let loadTimeout: Duration
+    @ObservationIgnored private let stallTimeout: Duration
 
     @ObservationIgnored private var webView: WKWebView?
     @ObservationIgnored private var window: NSWindow?
     @ObservationIgnored private var bridge: Bridge?
     @ObservationIgnored private var pageLoaded = false
 
-    static let loadFailedMessage = "Couldn't load YouTube Music"
+    nonisolated static let loadFailedMessage = "Couldn't load YouTube Music"
 
-    init() {}
+    /// - Parameters:
+    ///   - loadTimeout: how long `.loading` may last before it becomes `.failed`.
+    ///   - stallTimeout: how long playback may report playing without time moving before the
+    ///     page is reloaded, once per request.
+    init(loadTimeout: Duration = .seconds(25), stallTimeout: Duration = .seconds(10)) {
+        self.loadTimeout = loadTimeout
+        self.stallTimeout = stallTimeout
+    }
 
     func play(_ item: YTMItem) {
         onWillPlay?()
-        current = item
-        state = PlayerState()
-        status = .loading
+        nextRequestID += 1
+        let request = PlaybackRequest(id: nextRequestID, item: item, previousVideoID: state.videoID)
+        self.request = request
+        reloadedAfterStall = false
+        startLoading()
         let webView = webView ?? makeWebView()
         guard pageLoaded, webView.url?.host == "music.youtube.com" else {
             load(item, in: webView)
             return
         }
         webView.evaluateJavaScript(PlayerBridgeScript.navigate(videoID: item.videoID, playlistID: item.playlistID)) { [weak self] result, error in
-            guard let self, self.current == item else { return }
+            guard let self, self.request?.id == request.id else { return }
             if error != nil || (result as? Bool) != true {
                 self.load(item, in: webView)
             }
@@ -65,10 +83,15 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     }
 
     func next() {
+        guard current != nil else { return }
+        // The page starts playing when it skips, even from paused.
+        onWillPlay?()
         run(PlayerBridgeScript.next())
     }
 
     func previous() {
+        guard current != nil else { return }
+        onWillPlay?()
         run(PlayerBridgeScript.previous())
     }
 
@@ -79,7 +102,8 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     /// Pauses and forgets what was playing. Used when the account signs out.
     func stop() {
         pause()
-        current = nil
+        request = nil
+        cancelTimers()
         state = PlayerState()
         status = .idle
     }
@@ -87,11 +111,15 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     // MARK: - Page events
 
     fileprivate func receive(_ body: Any) {
-        guard current != nil, let newState = PlayerState(message: body) else { return }
+        guard let newState = PlayerState(message: body) else { return }
+        let result = PlayerStatusReducer.receive(newState, request: request, status: status)
+        guard result.accept else { return }
         state = newState
-        if status == .loading, newState.duration > 0, isCurrentVideo(newState) {
-            status = .ready
+        if status == .loading, result.status == .ready {
+            watchdog?.cancel()
+            startStallCheck(from: newState.currentTime)
         }
+        status = result.status
     }
 
     fileprivate func pageFinishedLoading() {
@@ -101,13 +129,47 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     fileprivate func pageFailedToLoad(_ error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
         guard current != nil else { return }
+        cancelTimers()
         status = .failed(Self.loadFailedMessage)
     }
 
-    /// A state for the previous song can arrive while the asked-for one loads.
-    private func isCurrentVideo(_ newState: PlayerState) -> Bool {
-        guard let wanted = current?.videoID, let reported = newState.videoID else { return true }
-        return wanted == reported
+    // MARK: - Watchdogs
+
+    /// Resets the state and fails the request if it is still loading after `loadTimeout`.
+    private func startLoading() {
+        cancelTimers()
+        state = PlayerState()
+        status = .loading
+        guard let id = request?.id else { return }
+        watchdog = Task { [weak self, loadTimeout] in
+            try? await Task.sleep(for: loadTimeout)
+            guard !Task.isCancelled, let self else { return }
+            self.status = PlayerStatusReducer.loadTimedOut(requestID: id, current: self.request, status: self.status)
+        }
+    }
+
+    /// Right after a request turns ready, reloads the page once if time doesn't move.
+    private func startStallCheck(from startTime: Double) {
+        guard !reloadedAfterStall, let request else { return }
+        stallCheck?.cancel()
+        stallCheck = Task { [weak self, stallTimeout] in
+            try? await Task.sleep(for: stallTimeout)
+            guard !Task.isCancelled, let self, self.request?.id == request.id,
+                  self.status == .ready,
+                  PlayerStatusReducer.isStalled(startTime: startTime, now: self.state),
+                  let webView = self.webView
+            else { return }
+            self.reloadedAfterStall = true
+            // A fresh page: nothing from the stalled one is stale.
+            self.request = PlaybackRequest(id: request.id, item: request.item, previousVideoID: nil)
+            self.startLoading()
+            self.load(request.item, in: webView)
+        }
+    }
+
+    private func cancelTimers() {
+        watchdog?.cancel()
+        stallCheck?.cancel()
     }
 
     // MARK: - Web view
