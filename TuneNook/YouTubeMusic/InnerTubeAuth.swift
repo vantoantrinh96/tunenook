@@ -6,7 +6,10 @@ enum InnerTubeAuth {
     static let origin = "https://music.youtube.com"
 
     private static func youTubeCookies(_ cookies: [HTTPCookie]) -> [HTTPCookie] {
-        cookies.filter { $0.domain.hasSuffix("youtube.com") }
+        cookies.filter {
+            let domain = $0.domain.hasPrefix(".") ? String($0.domain.dropFirst()) : $0.domain
+            return domain == "youtube.com" || domain.hasSuffix(".youtube.com")
+        }
     }
 
     static func sapisid(in cookies: [HTTPCookie]) -> String? {

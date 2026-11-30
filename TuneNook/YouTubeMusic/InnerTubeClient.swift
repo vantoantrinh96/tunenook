@@ -80,6 +80,7 @@ final class InnerTubeClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = payload
+        request.httpShouldHandleCookies = false
         let timestamp = Int(now().timeIntervalSince1970)
         request.setValue(InnerTubeAuth.cookieHeader(cookies), forHTTPHeaderField: "Cookie")
         request.setValue(InnerTubeAuth.authorization(sapisid: sapisid, timestamp: timestamp), forHTTPHeaderField: "Authorization")

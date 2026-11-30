@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Testing
 @testable import TuneNook
@@ -16,10 +15,6 @@ struct InnerTubeClientTests {
     private func fixture(_ name: String) -> Data {
         let url = Bundle(for: FixtureToken.self).url(forResource: name, withExtension: "json")!
         return try! Data(contentsOf: url)
-    }
-
-    private func sha1Hex(_ s: String) -> String {
-        Insecure.SHA1.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func cookie(_ name: String, _ value: String, _ domain: String) -> HTTPCookie {
@@ -40,8 +35,20 @@ struct InnerTubeClientTests {
     }
 
     @Test func authorizationMatchesKnownHash() {
+        // printf '1700000000 abc/DEF https://music.youtube.com' | shasum -a 1
         #expect(InnerTubeAuth.authorization(sapisid: "abc/DEF", timestamp: 1_700_000_000)
-            == "SAPISIDHASH 1700000000_" + sha1Hex("1700000000 abc/DEF https://music.youtube.com"))
+            == "SAPISIDHASH 1700000000_e01d02cf367d3d97a8bb84d4164d4f89ec596c0a")
+    }
+
+    @Test func ignoresLookalikeDomains() {
+        let c = [cookie("SAPISID", "evil", ".notyoutube.com")]
+        #expect(InnerTubeAuth.sapisid(in: c) == nil)
+        #expect(InnerTubeAuth.cookieHeader(c).isEmpty)
+    }
+
+    @Test func prefersSapisidOverSecure3P() {
+        let c = [cookie("__Secure-3PAPISID", "three", ".youtube.com"), cookie("SAPISID", "one", ".youtube.com")]
+        #expect(InnerTubeAuth.sapisid(in: c) == "one")
     }
 
     @Test func picksSapisidFromYouTubeOnly() {
@@ -60,6 +67,7 @@ struct InnerTubeClientTests {
         #expect((body["context"] as? [String: Any]).flatMap { $0["client"] as? [String: Any] }?["clientName"] as? String == "WEB_REMIX")
         #expect(body["query"] as? String == "lofi")
         #expect(body["params"] == nil)
+        #expect(request.httpShouldHandleCookies == false)
     }
 
     @Test func signedOutSkipsNetwork() async {
