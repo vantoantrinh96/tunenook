@@ -17,6 +17,8 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     /// The song or playlist last asked to play.
     var current: YTMItem? { request?.item }
     var isPlaying: Bool { state.isPlaying }
+    /// Set by the timer rules: lower during a break. Applies on top of the page's own volume.
+    private(set) var volume: Float = 1
     /// Called right before playback may start: by `play(_:)`, `resume()`, `next()` and `previous()`.
     @ObservationIgnored var onWillPlay: (() -> Void)?
 
@@ -108,6 +110,15 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         onWillPlay?()
         wantsPaused = false
         run(PlayerBridgeScript.previous())
+    }
+
+    func setVolume(_ volume: Float) {
+        guard volume != self.volume else { return }
+        self.volume = volume
+        guard let webView else { return }
+        // Pages loaded from now on start at this volume; the current one changes now.
+        installUserScripts(in: webView.configuration.userContentController)
+        run(PlayerBridgeScript.setVolume(volume))
     }
 
     func seek(to seconds: Double) {
@@ -241,16 +252,23 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         webView?.evaluateJavaScript(script, completionHandler: nil)
     }
 
+    private func installUserScripts(in content: WKUserContentController) {
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(
+            source: PlayerBridgeScript.volumeOverride(volume), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(WKUserScript(
+            source: PlayerBridgeScript.mediaSessionOverride, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(WKUserScript(
+            source: PlayerBridgeScript.observer, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    }
+
     private func makeWebView() -> WKWebView {
         let bridge = Bridge(player: self)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let content = configuration.userContentController
-        content.addUserScript(WKUserScript(
-            source: PlayerBridgeScript.mediaSessionOverride, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        content.addUserScript(WKUserScript(
-            source: PlayerBridgeScript.observer, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        installUserScripts(in: content)
         content.add(bridge, name: PlayerBridgeScript.handlerName)
 
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)

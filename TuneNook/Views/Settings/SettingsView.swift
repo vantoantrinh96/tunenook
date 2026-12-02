@@ -225,7 +225,7 @@ private struct MusicSettingsTab: View {
             } header: {
                 Text("Smart rules")
             } footer: {
-                Text("Pausing the timer pauses the music and resuming brings it back. Stopping the timer stops the music. Music never starts by itself: press play in the menu bar when you want it. YouTube Music always stops when a break starts.")
+                Text("Pausing the timer pauses the music and resuming brings it back. Stopping the timer stops the music. Music never starts by itself: press play in the menu bar when you want it. YouTube Music follows this too, but pauses instead of switching station.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

@@ -14,13 +14,13 @@
 - **Topics & tasks**: group to-dos by topic, estimate focus sessions per task and track actual against estimate.
 - **Focus cycle**: focus, short break and a long break every N sessions (Pomodoro-style by default), all configurable. Breaks can start automatically.
 - **Focus Radio**: one-click internet radio from [SomaFM](https://somafm.com).
-- **YouTube Music**: sign in under Settings → Music, then pick from 5 lofi suggestions for focus or search songs and playlists. It always stops when a break starts. YouTube Music Premium is needed for no ads. It is unofficial and may break when YouTube changes. The player approach is adapted from [Kaset](https://github.com/sozercan/kaset) (MIT).
+- **YouTube Music**: sign in under Settings → Music, then pick from 5 lofi suggestions for focus or search songs and playlists. At breaks it follows the break music setting, but pauses instead of switching station. YouTube Music Premium is needed for no ads. It is unofficial and may break when YouTube changes. The player approach is adapted from [Kaset](https://github.com/sozercan/kaset) (MIT).
 - **Notifications** when a phase ends. They are scheduled ahead of time, so they fire even when the app is idle.
 - **Daily goal & streaks** (v0.2): set a daily target in focus minutes or sessions. Meeting it grows your streak, and every 7-day streak earns a freeze (max 2) that covers a missed day. You can set when a new day starts, for night owls.
 - **Progress page** (v0.2): today's ring, current and best streak, freezes, last 7 days, a GitHub-style heatmap of focus history and deadline pacing per task (sessions per day needed).
 - **Celebrations** (v0.3): confetti when you reach your daily goal, hit a streak milestone (3, 7, 14, 30… days) or unlock an icon. Set it to off, milestones only or every session. It respects Reduce Motion.
 - **Unlockable menu bar icons** (v0.3): 10 icons earned by sessions finished, best streak and goal days. Pick one in Settings → Rewards or on the Progress page.
-- **Smart music rules** (v0.3): on a break, keep playing, lower the volume, stop or switch to a break station. Pausing the timer pauses the music and resuming continues it; stopping the timer stops it. YouTube Music always stops at breaks. Music never starts by itself; you press play.
+- **Smart music rules** (v0.3): on a break, keep playing, lower the volume, stop or switch to a break station. Pausing the timer pauses the music and resuming continues it; stopping the timer stops it. YouTube Music follows the same setting, but pauses instead of switching station. Music never starts by itself; you press play.
 - **Open at login**: one switch in Settings → General, using the system login items.
 - **Global shortcut**: start or pause from any app, ⌃⌥P by default. You can record another shortcut in Settings or turn it off. It needs no Accessibility permission.
 - **Auto-pause when away**: focus pauses when the Mac locks or sleeps, and optionally after 2–15 idle minutes. Idle time isn't counted, and a notification with **Resume Focus** greets you when you're back.
