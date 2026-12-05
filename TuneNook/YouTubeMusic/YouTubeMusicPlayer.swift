@@ -36,6 +36,9 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     @ObservationIgnored private let loadTimeout: Duration
     @ObservationIgnored private let stallTimeout: Duration
 
+    @ObservationIgnored private var airPlayMenuTask: Task<Void, Never>?
+    /// WebKit's AirPlay menu while it is open.
+    @ObservationIgnored private weak var airPlayMenu: NSWindow?
     @ObservationIgnored private var webView: WKWebView?
     @ObservationIgnored private var window: NSWindow?
     @ObservationIgnored private var bridge: Bridge?
@@ -121,6 +124,66 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         run(PlayerBridgeScript.setVolume(volume))
     }
 
+    /// Opens the AirPlay menu at `anchor`, a rect in screen coordinates such as the button that
+    /// asked. Only the YouTube Music page plays on the device the user picks.
+    func showAirPlayPicker(at anchor: NSRect) {
+        guard current != nil, let webView, let window else { return }
+        // WebKit opens the menu where it last saw the mouse in the web view. The hidden window
+        // never gets real mouse events, so it moves to put a point of the web view just under
+        // the button and the web view is told the mouse is there. The window stays transparent
+        // and lets clicks through. The point is halfway down because WebKit flips its y on the
+        // way to the menu, and the middle stays put either way.
+        let height = window.frame.height
+        let point = NSPoint(x: 50, y: height / 2)
+        window.setFrame(
+            NSRect(x: anchor.midX - point.x, y: anchor.minY - 4 - (height - point.y),
+                   width: window.frame.width, height: height),
+            display: false)
+        NSApp.activate()
+        airPlayMenuTask?.cancel()
+        airPlayMenu = nil
+        airPlayMenuTask = Task { [weak self] in
+            // WebKit only presents the menu for a view it already counts as visible, which it
+            // learns a moment after the window moves on screen.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            // A drag is the mouse event WebKit takes from a window that isn't key; the page only
+            // sees a mousemove, no click.
+            if let move = NSEvent.mouseEvent(
+                with: .leftMouseDragged, location: NSPoint(x: point.x, y: height - point.y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                webView.mouseDragged(with: move)
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+            _ = try? await webView.evaluateJavaScript(PlayerBridgeScript.showAirPlayPicker())
+            // The menu is a popover window of this app. The menu bar panel sits at the pop-up menu
+            // level, so the menu goes one above it once it is up.
+            for _ in 0..<10 where self.airPlayMenu == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+                self.airPlayMenu = NSApp.windows.first {
+                    $0.isVisible && $0 !== window && String(describing: type(of: $0)).contains("Popover")
+                }
+            }
+            if let menu = self.airPlayMenu {
+                menu.level = Self.airPlayMenuLevel
+                menu.orderFrontRegardless()
+                // Moving the window would move an open menu, so it goes back once the menu closes.
+                while !Task.isCancelled, menu.isVisible {
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            guard !Task.isCancelled else { return }
+            self.airPlayMenu = nil
+            window.setFrame(Self.offscreenFrame, display: false)
+        }
+    }
+
+    /// Closes the AirPlay menu once a device is picked; WebKit leaves it open.
+    private func closeAirPlayMenu() {
+        airPlayMenu?.orderOut(nil)
+    }
+
     func seek(to seconds: Double) {
         run(PlayerBridgeScript.seek(seconds))
     }
@@ -149,6 +212,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         guard let message = PlayerState(message: body) else { return }
+        if message.isAirPlaying != lastPageState?.isAirPlaying ?? false { closeAirPlayMenu() }
         let held = PlayerStatusReducer.holdPaused(message, wantsPaused: wantsPaused)
         if held.repause { run(PlayerBridgeScript.pause()) }
         let newState = held.state
@@ -262,6 +326,9 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             source: PlayerBridgeScript.observer, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
 
+    private static let airPlayMenuLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+    private static let offscreenFrame = NSRect(x: -10_000, y: -10_000, width: 800, height: 600)
+
     private func makeWebView() -> WKWebView {
         let bridge = Bridge(player: self)
         let configuration = WKWebViewConfiguration()
@@ -271,13 +338,12 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         installUserScripts(in: content)
         content.add(bridge, name: PlayerBridgeScript.handlerName)
 
-        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        let webView = WKWebView(frame: frame, configuration: configuration)
+        let webView = WKWebView(frame: NSRect(origin: .zero, size: Self.offscreenFrame.size), configuration: configuration)
         webView.customUserAgent = InnerTubeClient.userAgent
         webView.navigationDelegate = bridge
 
         let window = HiddenWindow(
-            contentRect: frame.offsetBy(dx: -10_000, dy: -10_000),
+            contentRect: Self.offscreenFrame,
             styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.alphaValue = 0

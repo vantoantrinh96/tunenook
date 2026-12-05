@@ -9,6 +9,8 @@ struct PlayerState: Equatable, Sendable {
     var artist = ""
     var artworkURL: URL?
     var videoID: String?
+    /// Whether the page's video is playing on an AirPlay device.
+    var isAirPlaying = false
 
     init() {}
 
@@ -25,6 +27,7 @@ struct PlayerState: Equatable, Sendable {
         artist = dict["artist"] as? String ?? ""
         artworkURL = (dict["artworkURL"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
         videoID = (dict["videoId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        isAirPlaying = dict["airPlay"] as? Bool ?? false
     }
 
     private static func finite(_ value: Any?) -> Double {

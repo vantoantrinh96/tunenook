@@ -128,6 +128,12 @@ struct YouTubeMusicPanel: View {
         .padding(.top, 4)
     }
 
+    /// The menu opens at the pointer, which is on the button that was clicked.
+    private func showAirPlay() {
+        let point = NSEvent.mouseLocation
+        player.showAirPlayPicker(at: NSRect(x: point.x - 12, y: point.y - 12, width: 24, height: 24))
+    }
+
     private func openChooseMusic() {
         openWindow(id: WindowID.chooseMusic)
         activateApp()
@@ -199,6 +205,13 @@ struct YouTubeMusicPanel: View {
             Button(action: player.next) { Image(systemName: "forward.fill") }
                 .help("Next")
             Spacer()
+        }
+        .overlay(alignment: .trailing) {
+            Button(action: showAirPlay) {
+                Image(systemName: "airplayaudio")
+                    .foregroundStyle(player.state.isAirPlaying ? Color.accentColor : Color.secondary)
+            }
+            .help("AirPlay")
         }
         .buttonStyle(.borderless)
     }

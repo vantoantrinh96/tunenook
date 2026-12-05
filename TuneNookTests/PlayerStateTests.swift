@@ -13,6 +13,7 @@ struct PlayerStateTests {
             "artist": "Some Artist",
             "artworkURL": "https://lh3.googleusercontent.com/art.jpg",
             "videoId": "abc123",
+            "airPlay": true,
         ]
         let state = try #require(PlayerState(message: body))
         #expect(state.isPlaying)
@@ -22,6 +23,12 @@ struct PlayerStateTests {
         #expect(state.artist == "Some Artist")
         #expect(state.artworkURL == URL(string: "https://lh3.googleusercontent.com/art.jpg"))
         #expect(state.videoID == "abc123")
+        #expect(state.isAirPlaying)
+    }
+
+    @Test func missingAirPlayMeansThisMac() throws {
+        let state = try #require(PlayerState(message: ["type": "state", "isPlaying": true]))
+        #expect(!state.isAirPlaying)
     }
 
     @Test func otherMessageTypesAreIgnored() {

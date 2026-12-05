@@ -67,13 +67,14 @@ enum PlayerBridgeScript {
                 title: title || '',
                 artist: artist || '',
                 artworkURL: artwork.startsWith('http') ? artwork : '',
-                videoId: (data && (data.video_id || data.videoId)) || ''
+                videoId: (data && (data.video_id || data.videoId)) || '',
+                airPlay: !!video && !!video.webkitCurrentPlaybackTargetIsWireless
             });
         }
 
         // Media events don't bubble, so listen in the capture phase: this also covers
         // a <video> element the page replaces.
-        ['play', 'pause', 'loadedmetadata', 'ended'].forEach(function(name) {
+        ['play', 'pause', 'loadedmetadata', 'ended', 'webkitcurrentplaybacktargetiswirelesschanged'].forEach(function(name) {
             document.addEventListener(name, function(event) {
                 if (event.target instanceof HTMLMediaElement) post();
             }, true);
@@ -178,6 +179,15 @@ enum PlayerBridgeScript {
 
     private static func clampedVolume(_ volume: Float) -> Float {
         volume.isFinite ? min(1, max(0, volume)) : 1
+    }
+
+    /// Opens WebKit's AirPlay menu for the page's `<video>`. WebKit opens it at the last place it
+    /// saw the mouse in the web view, so the caller moves the mouse there first.
+    static func showAirPlayPicker() -> String {
+        videoCommand("""
+            if (typeof video.webkitShowPlaybackTargetPicker !== 'function') return false;
+            video.webkitShowPlaybackTargetPicker();
+            """)
     }
 
     static func play() -> String {
