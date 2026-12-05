@@ -207,11 +207,14 @@ struct YouTubeMusicPanel: View {
             Spacer()
         }
         .overlay(alignment: .trailing) {
-            Button(action: showAirPlay) {
-                Image(systemName: "airplayaudio")
-                    .foregroundStyle(player.state.isAirPlaying ? Color.accentColor : Color.secondary)
+            // Only when there is a device to pick, or one is playing.
+            if player.isAirPlayAvailable || player.state.isAirPlaying {
+                Button(action: showAirPlay) {
+                    Image(systemName: "airplayaudio")
+                        .foregroundStyle(player.state.isAirPlaying ? Color.accentColor : Color.secondary)
+                }
+                .help("AirPlay")
             }
-            .help("AirPlay")
         }
         .buttonStyle(.borderless)
     }

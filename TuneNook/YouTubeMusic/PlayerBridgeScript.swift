@@ -48,6 +48,8 @@ enum PlayerBridgeScript {
             } catch (_) {}
         }
 
+        let airPlayAvailable = false;
+
         function post() {
             const video = document.querySelector('video');
             const data = playerData();
@@ -68,7 +70,8 @@ enum PlayerBridgeScript {
                 artist: artist || '',
                 artworkURL: artwork.startsWith('http') ? artwork : '',
                 videoId: (data && (data.video_id || data.videoId)) || '',
-                airPlay: !!video && !!video.webkitCurrentPlaybackTargetIsWireless
+                airPlay: !!video && !!video.webkitCurrentPlaybackTargetIsWireless,
+                airPlayAvailable: airPlayAvailable
             });
         }
 
@@ -83,6 +86,23 @@ enum PlayerBridgeScript {
             const video = document.querySelector('video');
             if (video && !video.paused && !video.ended) post();
         }, 1000);
+
+        // WebKit only looks for AirPlay devices for a media element with this listener on the
+        // element itself, so each <video> gets one as it shows up.
+        function watchAirPlay(video) {
+            if (video.__tunenookAirPlay) return;
+            video.__tunenookAirPlay = true;
+            video.addEventListener('webkitplaybacktargetavailabilitychanged', function(event) {
+                airPlayAvailable = event.availability === 'available';
+                post();
+            });
+        }
+        ['loadstart', 'play'].forEach(function(name) {
+            document.addEventListener(name, function(event) {
+                if (event.target instanceof HTMLVideoElement) watchAirPlay(event.target);
+            }, true);
+        });
+        document.querySelectorAll('video').forEach(watchAirPlay);
     })();
     """
 

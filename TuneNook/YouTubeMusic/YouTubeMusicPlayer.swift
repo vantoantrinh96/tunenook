@@ -17,6 +17,8 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     /// The song or playlist last asked to play.
     var current: YTMItem? { request?.item }
     var isPlaying: Bool { state.isPlaying }
+    /// Whether the page sees an AirPlay device to play on. Kept across songs, unlike `state`.
+    private(set) var isAirPlayAvailable = false
     /// Set by the timer rules: lower during a break. Applies on top of the page's own volume.
     private(set) var volume: Float = 1
     /// Called right before playback may start: by `play(_:)`, `resume()`, `next()` and `previous()`.
@@ -213,6 +215,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         }
         guard let message = PlayerState(message: body) else { return }
         if message.isAirPlaying != lastPageState?.isAirPlaying ?? false { closeAirPlayMenu() }
+        if message.isAirPlayAvailable != isAirPlayAvailable { isAirPlayAvailable = message.isAirPlayAvailable }
         let held = PlayerStatusReducer.holdPaused(message, wantsPaused: wantsPaused)
         if held.repause { run(PlayerBridgeScript.pause()) }
         let newState = held.state
