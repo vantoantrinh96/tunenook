@@ -7,36 +7,95 @@ private final class FakeYouTube: YouTubePlayback {
     var isPlaying: Bool
     var pauses = 0
     var resumes = 0
+    var volume: Float = 1
     init(playing: Bool) { isPlaying = playing }
     func resume() { resumes += 1; isPlaying = true }
     func pause() { pauses += 1; isPlaying = false }
+    func setVolume(_ volume: Float) { self.volume = volume }
 }
 
 struct YouTubeMusicRulesTests {
-    @Test func breakStartPauses() { #expect(YouTubeMusicRules.command(for: .breakTime, playing: true, suspended: false) == .pause) }
-    @Test func breakResumeResumes() { #expect(YouTubeMusicRules.command(for: .breakTime, playing: false, suspended: true) == .resume) }
+    let low = MusicRules.breakVolume
+
+    func command(
+        _ moment: MusicMoment, playing: Bool, suspended: Bool = false,
+        _ action: MusicRules.BreakAction = .lowerVolume
+    ) -> YouTubeMusicCommand {
+        YouTubeMusicRules.command(for: moment, playing: playing, suspended: suspended, breakAction: action)
+    }
+
+    @Test func breakFollowsTheBreakSetting() {
+        #expect(command(.breakTime, playing: true) == .setVolume(low))
+        #expect(command(.breakTime, playing: true, .keepPlaying) == .setVolume(1))
+        #expect(command(.breakTime, playing: true, .stop) == .pause)
+        // YouTube Music has no break station, so it pauses.
+        #expect(command(.breakTime, playing: true, .switchStation) == .pause)
+    }
+    @Test func focusRestoresFullVolume() {
+        #expect(command(.focus, playing: true) == .setVolume(1))
+        #expect(command(.focusReady, playing: true) == .setVolume(1))
+    }
+    @Test func breakResumeResumesUnderTheBreakSetting() {
+        #expect(command(.breakTime, playing: false, suspended: true) == .resume(volume: low))
+        #expect(command(.breakTime, playing: false, suspended: true, .keepPlaying) == .resume(volume: 1))
+        #expect(command(.breakTime, playing: false, suspended: true, .stop) == .resume(volume: 1))
+    }
     @Test func neverStartsMusic() {
-        for m in [MusicMoment.focus, .breakTime, .focusReady, .paused, .stopped] {
-            #expect(YouTubeMusicRules.command(for: m, playing: false, suspended: false) == .leaveAlone)
+        for action in MusicRules.BreakAction.allCases {
+            for m in [MusicMoment.focus, .breakTime, .focusReady, .paused, .stopped] {
+                #expect(command(m, playing: false, action) == .leaveAlone)
+            }
         }
     }
     @Test func timerPauseAndResume() {
-        #expect(YouTubeMusicRules.command(for: .paused, playing: true, suspended: false) == .suspend)
-        #expect(YouTubeMusicRules.command(for: .focus, playing: false, suspended: true) == .resume)
+        #expect(command(.paused, playing: true) == .suspend)
+        #expect(command(.focus, playing: false, suspended: true) == .resume(volume: 1))
     }
     @Test func stopAndSkippedPausedBreakStayOff() {
-        #expect(YouTubeMusicRules.command(for: .stopped, playing: true, suspended: false) == .pause)
-        #expect(YouTubeMusicRules.command(for: .focusReady, playing: false, suspended: true) == .pause)
+        #expect(command(.stopped, playing: true) == .pause)
+        #expect(command(.focusReady, playing: false, suspended: true) == .pause)
     }
 
-    @MainActor @Test func directorPausesYouTubeAtBreakAndIgnoresRadioRule() {
+    @MainActor @Test func directorPausesYouTubeAtBreakWhenTheRuleStops() {
         let youtube = FakeYouTube(playing: true)
         let radio = RadioPlayer(stations: [])
-        let director = MusicDirector(radio: radio, youtube: youtube, rules: { MusicRules(breakAction: .keepPlaying) })
+        let director = MusicDirector(radio: radio, youtube: youtube, rules: { MusicRules(breakAction: .stop) })
         director.handle(.breakTime)
         #expect(youtube.pauses == 1)
         #expect(youtube.resumes == 0)
         #expect(!radio.isOn)
+    }
+
+    @MainActor @Test func directorLowersYouTubeAtBreakAndRestoresItAtFocus() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        director.handle(.breakTime)
+        #expect(youtube.isPlaying)
+        #expect(youtube.pauses == 0)
+        #expect(youtube.volume == MusicRules.breakVolume)
+        director.handle(.focus)
+        #expect(youtube.volume == 1)
+    }
+
+    @MainActor @Test func timerPauseInLoweredBreakComesBackLowered() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        director.handle(.breakTime)
+        director.handle(.paused)
+        #expect(!youtube.isPlaying)
+        #expect(director.youtubeSuspended)
+        director.handle(.breakTime)
+        #expect(youtube.isPlaying)
+        #expect(youtube.volume == MusicRules.breakVolume)
+    }
+
+    @MainActor @Test func stoppingInLoweredBreakRestoresFullVolume() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        director.handle(.breakTime)
+        director.handle(.stopped)
+        #expect(!youtube.isPlaying)
+        #expect(youtube.volume == 1)
     }
 
     @MainActor @Test func directorSuspendsAndResumesYouTubeWithTheTimer() {
@@ -88,14 +147,14 @@ struct YouTubeMusicRulesTests {
 
     @MainActor @Test func breakPauseIsOneShotAndResumeFollowsTimerPause() {
         let youtube = FakeYouTube(playing: true)
-        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules(breakAction: .stop) })
         director.handle(.breakTime)
         director.handle(.breakTime)
         #expect(youtube.pauses == 1)
         #expect(youtube.resumes == 0)
 
         let other = FakeYouTube(playing: true)
-        let second = MusicDirector(radio: RadioPlayer(stations: []), youtube: other)
+        let second = MusicDirector(radio: RadioPlayer(stations: []), youtube: other, rules: { MusicRules(breakAction: .stop) })
         second.handle(.paused)
         second.handle(.breakTime)
         #expect(other.pauses == 1)

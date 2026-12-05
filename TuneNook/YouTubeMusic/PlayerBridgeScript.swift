@@ -48,6 +48,8 @@ enum PlayerBridgeScript {
             } catch (_) {}
         }
 
+        let airPlayAvailable = false;
+
         function post() {
             const video = document.querySelector('video');
             const data = playerData();
@@ -67,13 +69,15 @@ enum PlayerBridgeScript {
                 title: title || '',
                 artist: artist || '',
                 artworkURL: artwork.startsWith('http') ? artwork : '',
-                videoId: (data && (data.video_id || data.videoId)) || ''
+                videoId: (data && (data.video_id || data.videoId)) || '',
+                airPlay: !!video && !!video.webkitCurrentPlaybackTargetIsWireless,
+                airPlayAvailable: airPlayAvailable
             });
         }
 
         // Media events don't bubble, so listen in the capture phase: this also covers
         // a <video> element the page replaces.
-        ['play', 'pause', 'loadedmetadata', 'ended'].forEach(function(name) {
+        ['play', 'pause', 'loadedmetadata', 'ended', 'webkitcurrentplaybacktargetiswirelesschanged'].forEach(function(name) {
             document.addEventListener(name, function(event) {
                 if (event.target instanceof HTMLMediaElement) post();
             }, true);
@@ -82,6 +86,23 @@ enum PlayerBridgeScript {
             const video = document.querySelector('video');
             if (video && !video.paused && !video.ended) post();
         }, 1000);
+
+        // WebKit only looks for AirPlay devices for a media element with this listener on the
+        // element itself, so each <video> gets one as it shows up.
+        function watchAirPlay(video) {
+            if (video.__tunenookAirPlay) return;
+            video.__tunenookAirPlay = true;
+            video.addEventListener('webkitplaybacktargetavailabilitychanged', function(event) {
+                airPlayAvailable = event.availability === 'available';
+                post();
+            });
+        }
+        ['loadstart', 'play'].forEach(function(name) {
+            document.addEventListener(name, function(event) {
+                if (event.target instanceof HTMLVideoElement) watchAirPlay(event.target);
+            }, true);
+        });
+        document.querySelectorAll('video').forEach(watchAirPlay);
     })();
     """
 
@@ -122,6 +143,72 @@ enum PlayerBridgeScript {
         });
     })();
     """
+
+    /// Scales every media element's volume by a factor, on top of the page's own volume, which the
+    /// page still reads back unchanged. Starts at `volume`; `setVolume(_:)` changes it later.
+    /// Inject at document start, main frame only, before the page creates its `<video>`.
+    static func volumeOverride(_ volume: Float) -> String {
+        """
+        (function() {
+            if (window.__tunenookSetVolume) return;
+            const native = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+            if (!native || !native.get || !native.set) return;
+            let factor = \(clampedVolume(volume));
+            const pageVolumes = new WeakMap();
+            function pageVolume(el) {
+                return pageVolumes.has(el) ? pageVolumes.get(el) : native.get.call(el);
+            }
+            function apply(el) {
+                const value = pageVolume(el);
+                pageVolumes.set(el, value);
+                native.set.call(el, Math.min(1, Math.max(0, value * factor)));
+            }
+            Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+                configurable: true,
+                enumerable: native.enumerable,
+                get: function() { return pageVolume(this); },
+                set: function(value) {
+                    // The native setter rejects values outside 0…1, as the page expects.
+                    native.set.call(this, value);
+                    pageVolumes.set(this, native.get.call(this));
+                    apply(this);
+                }
+            });
+            window.__tunenookSetVolume = function(value) {
+                factor = value;
+                document.querySelectorAll('video, audio').forEach(apply);
+            };
+            ['loadstart', 'play'].forEach(function(name) {
+                document.addEventListener(name, function(event) {
+                    if (event.target instanceof HTMLMediaElement) apply(event.target);
+                }, true);
+            });
+        })();
+        """
+    }
+
+    static func setVolume(_ volume: Float) -> String {
+        """
+        (function() {
+            if (typeof window.__tunenookSetVolume !== 'function') return false;
+            window.__tunenookSetVolume(\(clampedVolume(volume)));
+            return true;
+        })();
+        """
+    }
+
+    private static func clampedVolume(_ volume: Float) -> Float {
+        volume.isFinite ? min(1, max(0, volume)) : 1
+    }
+
+    /// Opens WebKit's AirPlay menu for the page's `<video>`. WebKit opens it at the last place it
+    /// saw the mouse in the web view, so the caller moves the mouse there first.
+    static func showAirPlayPicker() -> String {
+        videoCommand("""
+            if (typeof video.webkitShowPlaybackTargetPicker !== 'function') return false;
+            video.webkitShowPlaybackTargetPicker();
+            """)
+    }
 
     static func play() -> String {
         videoCommand("video.play().catch(function() {});")

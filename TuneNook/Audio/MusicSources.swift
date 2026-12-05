@@ -1,12 +1,14 @@
 import Foundation
 import Observation
 
-/// A source of music the timer rules can pause. Task 5's YouTube player conforms.
+/// A source of music the timer rules can pause and turn down. The YouTube Music player conforms.
 @MainActor
 protocol YouTubePlayback: AnyObject {
     var isPlaying: Bool { get }
     func resume()
     func pause()
+    /// 0…1, on top of the page's own volume. Lasts until changed, across songs and page loads.
+    func setVolume(_ volume: Float)
 }
 
 enum MusicSource: String, Sendable {

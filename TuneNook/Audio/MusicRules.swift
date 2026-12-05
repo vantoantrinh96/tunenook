@@ -102,28 +102,45 @@ extension MusicRules {
 /// What the director should do to YouTube Music.
 enum YouTubeMusicCommand: Equatable, Sendable {
     case leaveAlone
+    /// Pause and go back to full volume, so the next play by hand isn't quiet.
     case pause
     /// Pause until the timer resumes.
     case suspend
-    case resume
+    case resume(volume: Float)
+    /// Keep playing at this volume.
+    case setVolume(Float)
 }
 
-/// YouTube Music always pauses when a break starts, and never starts on its own.
+/// YouTube Music follows the break setting, except that it can't switch station: then it pauses.
+/// It never starts on its own.
 enum YouTubeMusicRules {
     /// - Parameters:
     ///   - playing: whether YouTube Music is playing.
     ///   - suspended: whether the timer paused it, so resuming should bring it back.
-    static func command(for moment: MusicMoment, playing: Bool, suspended: Bool) -> YouTubeMusicCommand {
+    static func command(
+        for moment: MusicMoment, playing: Bool, suspended: Bool, breakAction: MusicRules.BreakAction
+    ) -> YouTubeMusicCommand {
         switch moment {
         case .focus:
-            return suspended ? .resume : .leaveAlone
+            if suspended { return .resume(volume: 1) }
+            // Back from a quieter break.
+            return playing ? .setVolume(1) : .leaveAlone
         case .breakTime:
-            // A break resumed from a pause arrives suspended; a break that starts arrives playing.
-            if suspended { return .resume }
-            return playing ? .pause : .leaveAlone
+            let volume: Float
+            switch breakAction {
+            case .keepPlaying: volume = 1
+            case .lowerVolume: volume = MusicRules.breakVolume
+            case .stop, .switchStation:
+                // A break resumed from a pause arrives suspended; a break that starts arrives playing.
+                if suspended { return .resume(volume: 1) }
+                return playing ? .pause : .leaveAlone
+            }
+            if suspended { return .resume(volume: volume) }
+            return playing ? .setVolume(volume) : .leaveAlone
         case .focusReady:
             // A paused break was skipped: the timer is idle, so the music stays off.
-            return suspended ? .pause : .leaveAlone
+            if suspended { return .pause }
+            return playing ? .setVolume(1) : .leaveAlone
         case .paused:
             return playing ? .suspend : .leaveAlone
         case .stopped:
@@ -164,18 +181,24 @@ final class MusicDirector {
 
     private func handleYouTube(_ moment: MusicMoment) {
         guard let youtube else { return }
-        switch YouTubeMusicRules.command(for: moment, playing: youtube.isPlaying, suspended: youtubeSuspended) {
+        let command = YouTubeMusicRules.command(
+            for: moment, playing: youtube.isPlaying, suspended: youtubeSuspended, breakAction: rules().breakAction)
+        switch command {
         case .leaveAlone:
             break
         case .pause:
             youtubeSuspended = false
             youtube.pause()
+            youtube.setVolume(1)
         case .suspend:
             youtubeSuspended = true
             youtube.pause()
-        case .resume:
+        case .resume(let volume):
             youtubeSuspended = false
+            youtube.setVolume(volume)
             youtube.resume()
+        case .setVolume(let volume):
+            youtube.setVolume(volume)
         }
     }
 
