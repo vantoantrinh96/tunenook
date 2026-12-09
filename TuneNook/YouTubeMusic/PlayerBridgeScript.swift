@@ -99,7 +99,7 @@ enum PlayerBridgeScript {
                     focused: document.hasFocus(),
                     currentTime: video ? Math.round(video.currentTime) : -1,
                     duration: video && isFinite(video.duration) ? Math.round(video.duration) : -1,
-                    stillTherePrompt: !!document.querySelector('ytmusic-you-there-renderer')
+                    stillTherePrompt: !!stillTherePrompt()
                 };
                 Object.keys(extra || {}).forEach(function(key) { message[key] = extra[key]; });
                 handler.postMessage(message);
@@ -116,6 +116,39 @@ enum PlayerBridgeScript {
             }, true);
         });
         report('observer.ready');
+
+        // After a while with no input on the page, YouTube Music pauses and asks "Are you still
+        // there?". The hidden page never gets input: the user plays it through TuneNook. So the
+        // page's last-activity time is kept fresh, and a prompt that shows anyway is answered,
+        // once per showing. TuneNook then decides whether to play again (it doesn't while the
+        // user wants YouTube paused).
+        \(markActiveJS)
+        setInterval(__tunenookMarkActive, 60000);
+        __tunenookMarkActive();
+
+        function stillTherePrompt() {
+            const prompt = document.querySelector('\(stillThereSelector)');
+            // The element stays in the page once shown; a closed one has no layout boxes.
+            return prompt && prompt.getClientRects().length > 0 ? prompt : null;
+        }
+        let answeredAt = 0;
+        function answerStillThere() {
+            const prompt = stillTherePrompt();
+            if (!prompt || Date.now() - answeredAt < 3000) return;
+            const button = prompt.querySelector('button')
+                || prompt.querySelector('yt-button-renderer, tp-yt-paper-button, [role="button"]');
+            answeredAt = Date.now();
+            __tunenookMarkActive();
+            if (button) button.click();
+            report('\(stillThereAnsweredEvent)', { clicked: !!button });
+        }
+        document.addEventListener('pause', function(event) {
+            if (!(event.target instanceof HTMLMediaElement)) return;
+            // The prompt renders just after the page pauses.
+            setTimeout(answerStillThere, 300);
+            setTimeout(answerStillThere, 1500);
+        }, true);
+        setInterval(answerStillThere, 5000);
 
         // WebKit only looks for AirPlay devices for a media element with this listener on the
         // element itself, so each <video> gets one as it shows up.
@@ -271,6 +304,8 @@ enum PlayerBridgeScript {
             .flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         return """
         (function() {
+            \(markActiveJS)
+            __tunenookMarkActive();
             const command = \(json);
             if (!command || Object.keys(command.watchEndpoint).length === 0) return false;
             const app = document.querySelector('ytmusic-app');
@@ -292,6 +327,18 @@ enum PlayerBridgeScript {
 
     // MARK: - Page internals
 
+    static let stillThereSelector = "ytmusic-you-there-renderer"
+    /// The `{type: "log"}` event posted after the observer answers YouTube's "Are you still there?".
+    static let stillThereAnsweredEvent = "stillThere.answered"
+
+    /// Defines `__tunenookMarkActive()`, which tells the page the user was just active. YouTube
+    /// reads `window._lact` (last activity) to decide when to ask "Are you still there?".
+    private static let markActiveJS = """
+    function __tunenookMarkActive() {
+        try { window._lact = Date.now(); } catch (_) {}
+    }
+    """
+
     private static let playerBarJS = """
     const __tunenookPlayerBarSelectors = {
         title: '.ytmusic-player-bar.title, .ytmusicTrackInfoTitle',
@@ -312,6 +359,8 @@ enum PlayerBridgeScript {
     private static func videoCommand(_ body: String) -> String {
         """
         (function() {
+            \(markActiveJS)
+            __tunenookMarkActive();
             const video = document.querySelector('video');
             if (!video) return false;
             \(body)
@@ -323,6 +372,8 @@ enum PlayerBridgeScript {
     private static func clickPlayerBarButton(_ name: String) -> String {
         """
         (function() {
+            \(markActiveJS)
+            __tunenookMarkActive();
             \(playerBarJS)
             const button = __tunenookPlayerBarElement('\(name)', __tunenookPlayerBar());
             if (!button) return false;
