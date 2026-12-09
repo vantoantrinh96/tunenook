@@ -238,6 +238,9 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         }
         if let event = PageLogEvent(message: body) {
             log(event.logDescription)
+            if event.event == PlayerBridgeScript.stillThereAnsweredEvent {
+                stillTherePromptAnswered()
+            }
             return
         }
         guard let message = PlayerState(message: body) else { return }
@@ -257,6 +260,17 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         apply(newState, status: result.status)
+    }
+
+    /// YouTube paused to ask "Are you still there?" and the page answered it. Nobody asked for
+    /// that pause, so playing carries on, unless the user wants YouTube paused.
+    private func stillTherePromptAnswered() {
+        guard PlayerStatusReducer.resumesAfterStillTherePrompt(wantsPaused: wantsPaused, hasRequest: request != nil) else {
+            log("still-there prompt answered; staying paused (wantsPaused=\(wantsPaused))")
+            return
+        }
+        log("still-there prompt answered; playing again")
+        run(PlayerBridgeScript.play(), named: "play after still-there prompt")
     }
 
     /// Logs a page state when playing/paused, the song or AirPlay changes; not the

@@ -51,6 +51,12 @@ enum PlayerStatusReducer {
         return (held, true)
     }
 
+    /// After the page answered YouTube's "Are you still there?" prompt: YouTube paused on its
+    /// own, so play again, unless the user paused or nothing was asked to play.
+    static func resumesAfterStillTherePrompt(wantsPaused: Bool, hasRequest: Bool) -> Bool {
+        hasRequest && !wantsPaused
+    }
+
     /// Whether playback that reports playing hasn't moved past `startTime`. A jump back (a
     /// restart, a seek back, `previous()`) isn't a stall.
     static func isStalled(startTime: Double, now: PlayerState) -> Bool {
