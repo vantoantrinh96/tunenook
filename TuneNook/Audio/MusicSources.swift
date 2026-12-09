@@ -49,6 +49,7 @@ final class MusicSources {
 
     /// Call right before a source starts playing: the other one goes quiet.
     func willPlay(_ source: MusicSource) {
+        DiagnosticLog.write(.music, "\(source.rawValue) will play (active was \(active.rawValue))")
         active = source
         onWillPlay(source)
         switch source {

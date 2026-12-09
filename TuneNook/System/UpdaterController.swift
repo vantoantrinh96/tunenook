@@ -132,6 +132,16 @@ final class UpdaterController: NSObject, SPUUpdaterDelegate, SPUStandardUserDriv
         return true
     }
 
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        DiagnosticLog.write(.system, "Sparkle will install \(item.displayVersionString)")
+        DiagnosticLog.shared.flush()
+    }
+
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        DiagnosticLog.write(.system, "Sparkle will relaunch TuneNook")
+        DiagnosticLog.shared.flush()
+    }
+
     private func showInstallOnQuitAlert(version: String) {
         NSApp.windows
             .first { $0.windowController.map { NSStringFromClass(type(of: $0)) } == "SUStatusController" }?

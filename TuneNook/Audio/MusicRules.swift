@@ -168,6 +168,9 @@ final class MusicDirector {
 
     /// A source is starting. The other one was replaced, so a timer pause no longer owes it a resume.
     func sourceWillPlay(_ source: MusicSource) {
+        if suspended || youtubeSuspended {
+            DiagnosticLog.write(.music, "\(source.rawValue) starts: clearing timer suspension (radio=\(suspended), youtube=\(youtubeSuspended))")
+        }
         switch source {
         case .radio: youtubeSuspended = false
         case .youtube: suspended = false
@@ -183,6 +186,7 @@ final class MusicDirector {
         guard let youtube else { return }
         let command = YouTubeMusicRules.command(
             for: moment, playing: youtube.isPlaying, suspended: youtubeSuspended, breakAction: rules().breakAction)
+        DiagnosticLog.write(.music, "timer \(moment) -> youtube \(command) (playing=\(youtube.isPlaying), suspended=\(youtubeSuspended))")
         switch command {
         case .leaveAlone:
             break
@@ -214,6 +218,7 @@ final class MusicDirector {
             suspended: suspended,
             focusStationID: radio.selectedStationID
         )
+        DiagnosticLog.write(.music, "timer \(moment) -> radio \(command) (on=\(radio.isOn), suspended=\(suspended))")
         switch command {
         case .leaveAlone:
             break
