@@ -48,6 +48,8 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     /// Set by `pause()` and `stop()`, cleared when the user plays again. While set, the page may
     /// not sound: a page that autoplays once it loads is paused again.
     @ObservationIgnored private var wantsPaused = false
+    /// The last page state written to the diagnostic log, so only changes are logged.
+    @ObservationIgnored private var lastLoggedState: PlayerState?
 
     nonisolated static let loadFailedMessage = "Couldn't load YouTube Music"
 
@@ -61,6 +63,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     }
 
     func play(_ item: YTMItem) {
+        log("play #\(nextRequestID + 1) \(item.logDescription) (was \(isPlaying ? "playing" : "paused"), wantsPaused=\(wantsPaused))")
         onWillPlay?()
         wantsPaused = false
         nextRequestID += 1
@@ -72,30 +75,38 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         startLoading()
         let webView = webView ?? makeWebView()
         guard pageLoaded, webView.url?.host == "music.youtube.com" else {
+            log("play #\(request.id): loading the page")
             load(item, in: webView)
             return
         }
+        log("play #\(request.id): using the page's router")
         webView.evaluateJavaScript(PlayerBridgeScript.navigate(videoID: item.videoID, playlistID: item.playlistID)) { [weak self] result, error in
             guard let self, self.request?.id == request.id else { return }
             if error != nil || (result as? Bool) != true {
+                self.log("play #\(request.id): router failed (\(error.map { "\($0)" } ?? "no router")), loading the page")
                 self.load(item, in: webView)
             }
         }
     }
 
     func resume() {
-        guard current != nil, webView != nil else { return }
+        guard current != nil, webView != nil else {
+            log("resume ignored: nothing loaded")
+            return
+        }
+        log("resume (was \(isPlaying ? "playing" : "paused"), wantsPaused=\(wantsPaused))")
         onWillPlay?()
         wantsPaused = false
-        run(PlayerBridgeScript.play())
+        run(PlayerBridgeScript.play(), named: "play")
     }
 
     func pause() {
+        log("pause (was \(isPlaying ? "playing" : "paused"), wantsPaused=\(wantsPaused))")
         wantsPaused = true
         guard webView != nil else { return }
         // The page confirms with a state message; meanwhile the timer rules see it paused.
         state.isPlaying = false
-        run(PlayerBridgeScript.pause())
+        run(PlayerBridgeScript.pause(), named: "pause")
     }
 
     func togglePlayPause() {
@@ -103,22 +114,31 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     }
 
     func next() {
-        guard current != nil else { return }
+        guard current != nil else {
+            log("next ignored: nothing loaded")
+            return
+        }
+        log("next (from \(state.logDescription))")
         // The page starts playing when it skips, even from paused.
         onWillPlay?()
         wantsPaused = false
-        run(PlayerBridgeScript.next())
+        run(PlayerBridgeScript.next(), named: "next")
     }
 
     func previous() {
-        guard current != nil else { return }
+        guard current != nil else {
+            log("previous ignored: nothing loaded")
+            return
+        }
+        log("previous (from \(state.logDescription))")
         onWillPlay?()
         wantsPaused = false
-        run(PlayerBridgeScript.previous())
+        run(PlayerBridgeScript.previous(), named: "previous")
     }
 
     func setVolume(_ volume: Float) {
         guard volume != self.volume else { return }
+        log("volume \(self.volume) -> \(volume)")
         self.volume = volume
         guard let webView else { return }
         // Pages loaded from now on start at this volume; the current one changes now.
@@ -187,12 +207,14 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     }
 
     func seek(to seconds: Double) {
-        run(PlayerBridgeScript.seek(seconds))
+        log("seek to \(Int(seconds))s")
+        run(PlayerBridgeScript.seek(seconds), named: "seek")
     }
 
     /// Pauses, forgets what was playing and unloads the page, so nothing can autoplay and the
     /// hidden page doesn't stay signed in. Used when the account signs out.
     func stop() {
+        log("stop: unloading the page")
         pause()
         request = nil
         cancelTimers()
@@ -210,14 +232,23 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     fileprivate func receive(_ body: Any) {
         if let action = PageRemoteAction(message: body) {
+            log("Now Playing card / media key via page: \(action)")
             perform(action)
             return
         }
+        if let event = PageLogEvent(message: body) {
+            log(event.logDescription)
+            return
+        }
         guard let message = PlayerState(message: body) else { return }
+        logIfChanged(message)
         if message.isAirPlaying != lastPageState?.isAirPlaying ?? false { closeAirPlayMenu() }
         if message.isAirPlayAvailable != isAirPlayAvailable { isAirPlayAvailable = message.isAirPlayAvailable }
         let held = PlayerStatusReducer.holdPaused(message, wantsPaused: wantsPaused)
-        if held.repause { run(PlayerBridgeScript.pause()) }
+        if held.repause {
+            log("page played while TuneNook wants it paused: pausing again (\(message.logDescription))")
+            run(PlayerBridgeScript.pause(), named: "re-pause")
+        }
         let newState = held.state
         if newState.videoID != nil { lastPageState = newState }
         let result = PlayerStatusReducer.receive(newState, request: request, status: status)
@@ -226,6 +257,18 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         apply(newState, status: result.status)
+    }
+
+    /// Logs a page state when playing/paused, the song or AirPlay changes; not the
+    /// once-a-second updates in between.
+    private func logIfChanged(_ message: PlayerState) {
+        defer { lastLoggedState = message }
+        if let last = lastLoggedState, last.isPlaying == message.isPlaying, last.videoID == message.videoID,
+           last.isAirPlaying == message.isAirPlaying {
+            return
+        }
+        let reason = lastLoggedState.map { $0.videoID != message.videoID ? "song changed" : "state changed" } ?? "first state"
+        log("page \(reason): \(message.logDescription) [status=\(status), request=#\(request?.id ?? 0)]")
     }
 
     /// A button on WebKit's Now Playing card, handled like the same button in TuneNook.
@@ -239,6 +282,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     }
 
     private func apply(_ newState: PlayerState, status newStatus: Status) {
+        if newStatus != status { log("status \(status) -> \(newStatus)") }
         state = newState
         if status == .loading, newStatus == .ready {
             watchdog?.cancel()
@@ -247,15 +291,21 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         status = newStatus
     }
 
-    fileprivate func pageFinishedLoading() {
+    fileprivate func pageFinishedLoading(_ url: URL?) {
+        log("page finished loading: \(url?.host ?? "-")\(url?.path ?? "")")
         pageLoaded = true
     }
 
     fileprivate func pageFailedToLoad(_ error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
+        log("page failed to load: \(error)")
         guard current != nil else { return }
         cancelTimers()
         status = .failed(Self.loadFailedMessage)
+    }
+
+    fileprivate func pageProcessTerminated() {
+        log("page's web content process terminated (status=\(status), was \(isPlaying ? "playing" : "paused"))")
     }
 
     // MARK: - Watchdogs
@@ -272,6 +322,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             guard !Task.isCancelled, let self else { return }
             let result = PlayerStatusReducer.loadTimedOut(
                 requestID: id, current: self.request, status: self.status, lastRejected: self.lastRejected)
+            self.log("load watchdog fired for #\(id): accept=\(result.accept) status=\(result.status)")
             if result.accept, let rejected = self.lastRejected {
                 self.apply(rejected, status: result.status)
             } else {
@@ -294,6 +345,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
                   PlayerStatusReducer.isStalled(startTime: startTime, now: self.state),
                   let webView = self.webView
             else { return }
+            self.log("stalled at \(self.state.logDescription): reloading the page for #\(request.id)")
             self.reloadedAfterStall = true
             // A fresh page: nothing from the stalled one is stale.
             self.request = PlaybackRequest(id: request.id, item: request.item, previousVideoID: nil)
@@ -317,6 +369,21 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     private func run(_ script: String) {
         webView?.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    /// Runs a command and logs when the page couldn't do it (no `<video>`, no button, an error).
+    private func run(_ script: String, named name: String) {
+        webView?.evaluateJavaScript(script) { [weak self] result, error in
+            if let error {
+                self?.log("\(name) script failed: \(error)")
+            } else if (result as? Bool) == false {
+                self?.log("\(name) script found nothing to act on")
+            }
+        }
+    }
+
+    private func log(_ message: String) {
+        DiagnosticLog.write(.youtube, message)
     }
 
     private func installUserScripts(in content: WKUserContentController) {
@@ -378,7 +445,11 @@ private final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelega
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        player?.pageFinishedLoading()
+        player?.pageFinishedLoading(webView.url)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        player?.pageProcessTerminated()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

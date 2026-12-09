@@ -8,6 +8,7 @@ struct TuneNookApp: App {
     private let coordinator: SessionCoordinator
     private let awayMonitor: AwayMonitor
     private let nowPlaying: NowPlayingController
+    private let systemEventLog: SystemEventLog
     @State private var engine: TimerEngine
     @State private var radio: RadioPlayer
     @State private var goalStore: GoalStore
@@ -30,6 +31,8 @@ struct TuneNookApp: App {
             fatalError("Could not open the TuneNook store: \(error)")
         }
         try? SyncIDBackfill.run(in: container.mainContext)
+        let systemEventLog = SystemEventLog()
+        systemEventLog.start()
         let engine = TimerEngine()
         let radio = RadioPlayer()
         let notifications = NotificationService()
@@ -113,6 +116,7 @@ struct TuneNookApp: App {
         self.coordinator = coordinator
         self.awayMonitor = awayMonitor
         self.nowPlaying = nowPlaying
+        self.systemEventLog = systemEventLog
         _hotKeys = State(initialValue: hotKeys)
         _updater = State(initialValue: updater)
         _mcpServer = State(initialValue: mcpServer)

@@ -79,9 +79,11 @@ final class RadioPlayer {
     func play(stationID: String, volume: Float) {
         guard let station = stations.first(where: { $0.id == stationID }) else { return }
         if isOn, playingStationID == station.id {
+            if volume != self.volume { DiagnosticLog.write(.radio, "fade \(station.id) to volume \(volume)") }
             fade(to: volume)
             return
         }
+        DiagnosticLog.write(.radio, "play \(station.id) at volume \(volume) (was \(state))")
         if !isOn { onWillPlay?() }
         fadeTask?.cancel()
         self.volume = volume
@@ -91,6 +93,7 @@ final class RadioPlayer {
         itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
             let message = item.error?.localizedDescription ?? "Stream unavailable"
+            DiagnosticLog.write(.radio, "stream failed: \(message)")
             Task { @MainActor in self?.state = .failed(message) }
         }
         player.replaceCurrentItem(with: item)
@@ -107,6 +110,7 @@ final class RadioPlayer {
     }
 
     func stop() {
+        if state != .stopped { DiagnosticLog.write(.radio, "stop (was \(state))") }
         fadeTask?.cancel()
         playingStationID = nil
         player.pause()
@@ -144,7 +148,9 @@ final class RadioPlayer {
         case .playing: state = .playing
         case .waitingToPlayAtSpecifiedRate: state = .buffering
         // Nothing in the app pauses without stopping, so the system did it (sleep, lock, lost stream).
-        case .paused: stop()
+        case .paused:
+            DiagnosticLog.write(.radio, "the system paused the player: stopping")
+            stop()
         @unknown default: break
         }
     }

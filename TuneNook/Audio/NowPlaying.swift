@@ -23,7 +23,7 @@ final class NowPlayingController {
         // Handlers are @Sendable so they never assume the main actor, whichever thread calls them.
         let commands = MPRemoteCommandCenter.shared()
         commands.togglePlayPauseCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { me in
+            self?.perform("togglePlayPause") { me in
                 switch me.sources.active {
                 case .radio: me.radio.toggle()
                 case .youtube: me.youtube.togglePlayPause()
@@ -31,7 +31,7 @@ final class NowPlayingController {
             } ?? .commandFailed
         }
         commands.playCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { me in
+            self?.perform("play") { me in
                 switch me.sources.active {
                 case .radio: if !me.radio.isOn { me.radio.play() }
                 case .youtube: me.youtube.resume()
@@ -39,7 +39,7 @@ final class NowPlayingController {
             } ?? .commandFailed
         }
         commands.pauseCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { me in
+            self?.perform("pause") { me in
                 switch me.sources.active {
                 case .radio: me.radio.stop()
                 case .youtube: me.youtube.pause()
@@ -47,7 +47,7 @@ final class NowPlayingController {
             } ?? .commandFailed
         }
         commands.nextTrackCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { me in
+            self?.perform("nextTrack") { me in
                 switch me.sources.active {
                 case .radio: me.radio.selectStation(offset: 1)
                 case .youtube: me.youtube.next()
@@ -55,7 +55,7 @@ final class NowPlayingController {
             } ?? .commandFailed
         }
         commands.previousTrackCommand.addTarget { @Sendable [weak self] _ in
-            self?.perform { me in
+            self?.perform("previousTrack") { me in
                 switch me.sources.active {
                 case .radio: me.radio.selectStation(offset: -1)
                 case .youtube: me.youtube.previous()
@@ -65,16 +65,19 @@ final class NowPlayingController {
         commands.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
-            return self?.perform { me in
+            return self?.perform("seek to \(Int(position))s") { me in
                 if NowPlayingInfo.seekEnabled(active: me.sources.active) { me.youtube.seek(to: position) }
             } ?? .commandFailed
         }
         track()
     }
 
-    private nonisolated func perform(_ action: @escaping @MainActor (NowPlayingController) -> Void) -> MPRemoteCommandHandlerStatus {
+    private nonisolated func perform(
+        _ command: String, _ action: @escaping @MainActor (NowPlayingController) -> Void
+    ) -> MPRemoteCommandHandlerStatus {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            DiagnosticLog.write(.music, "media key / Control Center: \(command) (active=\(self.sources.active.rawValue))")
             action(self)
         }
         return .success
@@ -95,6 +98,9 @@ final class NowPlayingController {
         let radioOn = radio.isOn
         let station = radio.currentStation
         let state = youtube.state
+        if !claimed, radioOn || state.isPlaying {
+            DiagnosticLog.write(.music, "Now Playing claimed: TuneNook now gets the media keys")
+        }
         if radioOn || state.isPlaying { claimed = true }
         guard claimed else { return }
         MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = NowPlayingInfo.seekEnabled(active: active)

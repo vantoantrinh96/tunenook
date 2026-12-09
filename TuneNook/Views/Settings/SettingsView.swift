@@ -101,10 +101,33 @@ private struct GeneralSettingsTab: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                LabeledContent("Playback log") {
+                    Button("Show in Finder") { Self.revealLog() }
+                }
+            } header: {
+                Text("Troubleshooting")
+            } footer: {
+                Text("TuneNook writes music playback, sleep and wake, and YouTube Music sign-in events to a log file. Send it along when reporting a problem. It holds song titles but no passwords or cookies.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { launchAtLogin.refresh() }
+    }
+
+    private static func revealLog() {
+        let log = DiagnosticLog.shared
+        log.flush()
+        let manager = FileManager.default
+        if manager.fileExists(atPath: log.fileURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([log.fileURL])
+        } else {
+            try? manager.createDirectory(at: log.directory, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(log.directory)
+        }
     }
 }
 

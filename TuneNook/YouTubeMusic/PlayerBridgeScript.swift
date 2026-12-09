@@ -87,6 +87,36 @@ enum PlayerBridgeScript {
             if (video && !video.paused && !video.ended) post();
         }, 1000);
 
+        // Diagnostics: what the page sees while it plays in the hidden window, posted as
+        // {type: "log"} for TuneNook's log file.
+        function report(event, extra) {
+            try {
+                const video = document.querySelector('video');
+                const message = {
+                    type: 'log',
+                    event: event,
+                    visibility: document.visibilityState,
+                    focused: document.hasFocus(),
+                    currentTime: video ? Math.round(video.currentTime) : -1,
+                    duration: video && isFinite(video.duration) ? Math.round(video.duration) : -1,
+                    stillTherePrompt: !!document.querySelector('ytmusic-you-there-renderer')
+                };
+                Object.keys(extra || {}).forEach(function(key) { message[key] = extra[key]; });
+                handler.postMessage(message);
+            } catch (_) {}
+        }
+        document.addEventListener('visibilitychange', function() { report('visibilitychange'); });
+        window.addEventListener('pagehide', function() { report('pagehide'); });
+        window.addEventListener('pageshow', function() { report('pageshow'); });
+        ['play', 'pause', 'ended', 'waiting', 'stalled', 'emptied', 'error', 'loadstart'].forEach(function(name) {
+            document.addEventListener(name, function(event) {
+                if (!(event.target instanceof HTMLMediaElement)) return;
+                const error = event.target.error;
+                report('media.' + name, error ? { error: String(error.code) + ' ' + (error.message || '') } : {});
+            }, true);
+        });
+        report('observer.ready');
+
         // WebKit only looks for AirPlay devices for a media element with this listener on the
         // element itself, so each <video> gets one as it shows up.
         function watchAirPlay(video) {
