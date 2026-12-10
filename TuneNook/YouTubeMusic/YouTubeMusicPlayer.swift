@@ -23,6 +23,9 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     private(set) var volume: Float = 1
     /// Called right before playback may start: by `play(_:)`, `resume()`, `next()` and `previous()`.
     @ObservationIgnored var onWillPlay: (() -> Void)?
+    /// Why a Now Playing card button that would start playback is ignored now (e.g. just after
+    /// the Mac wakes), or nil to obey it. Pause always goes through.
+    @ObservationIgnored var systemPlayBlockReason: (() -> String?)?
 
     private var request: PlaybackRequest?
     @ObservationIgnored private var nextRequestID = 0
@@ -287,6 +290,10 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     /// A button on WebKit's Now Playing card, handled like the same button in TuneNook.
     private func perform(_ action: PageRemoteAction) {
+        if action != .pause, let reason = systemPlayBlockReason?() {
+            log("ignored \(action) from Now Playing: \(reason)")
+            return
+        }
         switch action {
         case .play: resume()
         case .pause: pause()

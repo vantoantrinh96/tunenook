@@ -9,14 +9,32 @@ final class NowPlayingController {
     private let radio: RadioPlayer
     private let youtube: YouTubeMusicPlayer
     private let sources: MusicSources
+    /// Why a command that would start playback is ignored now, or nil to obey it.
+    private let playBlockReason: () -> String?
     /// Stay out of Now Playing until a source is first played, so TuneNook doesn't take
     /// the media keys from other apps at launch.
     private var claimed = false
 
-    init(radio: RadioPlayer, youtube: YouTubeMusicPlayer, sources: MusicSources) {
+    init(
+        radio: RadioPlayer, youtube: YouTubeMusicPlayer, sources: MusicSources,
+        playBlockReason: @escaping () -> String? = { nil }
+    ) {
         self.radio = radio
         self.youtube = youtube
         self.sources = sources
+        self.playBlockReason = playBlockReason
+    }
+
+    /// Whether `command` would start music that isn't playing.
+    private func starts(_ command: String) -> Bool {
+        switch command {
+        case "play": return true
+        case "togglePlayPause":
+            return sources.active == .youtube ? !youtube.isPlaying : !radio.isOn
+        // Skipping starts YouTube Music even from paused; the radio only changes station.
+        case "nextTrack", "previousTrack": return sources.active == .youtube
+        default: return false
+        }
     }
 
     func start() {
@@ -78,6 +96,10 @@ final class NowPlayingController {
         Task { @MainActor [weak self] in
             guard let self else { return }
             DiagnosticLog.write(.music, "media key / Control Center: \(command) (active=\(self.sources.active.rawValue))")
+            if self.starts(command), let reason = self.playBlockReason() {
+                DiagnosticLog.write(.music, "ignored \(command): \(reason)")
+                return
+            }
             action(self)
         }
         return .success
