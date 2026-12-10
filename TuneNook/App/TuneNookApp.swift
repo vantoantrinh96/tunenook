@@ -9,6 +9,7 @@ struct TuneNookApp: App {
     private let awayMonitor: AwayMonitor
     private let nowPlaying: NowPlayingController
     private let systemEventLog: SystemEventLog
+    private let wakeGuard: WakeGuard
     @State private var engine: TimerEngine
     @State private var radio: RadioPlayer
     @State private var goalStore: GoalStore
@@ -33,12 +34,15 @@ struct TuneNookApp: App {
         try? SyncIDBackfill.run(in: container.mainContext)
         let systemEventLog = SystemEventLog()
         systemEventLog.start()
+        let wakeGuard = WakeGuard()
+        wakeGuard.start()
         let engine = TimerEngine()
         let radio = RadioPlayer()
         let notifications = NotificationService()
         let goalStore = GoalStore()
         let rewards = RewardStore()
         let youTubePlayer = YouTubeMusicPlayer()
+        youTubePlayer.systemPlayBlockReason = { [weak wakeGuard] in wakeGuard?.playBlockReason }
         // The director doesn't exist yet, so the closure reaches it through a box.
         let directorBox = DirectorBox()
         let musicSources = MusicSources(
@@ -63,7 +67,9 @@ struct TuneNookApp: App {
         let awayMonitor = AwayMonitor(engine: engine, notifications: notifications)
         awayMonitor.start()
         notifications.onResumeRequested = { [weak engine] in engine?.resume() }
-        let nowPlaying = NowPlayingController(radio: radio, youtube: youTubePlayer, sources: musicSources)
+        let nowPlaying = NowPlayingController(
+            radio: radio, youtube: youTubePlayer, sources: musicSources,
+            playBlockReason: { [weak wakeGuard] in wakeGuard?.playBlockReason })
         nowPlaying.start()
         let updater = UpdaterController(engine: engine, notifications: notifications)
         let hotKeys = HotKeyCenter { [weak engine] in engine?.toggle() }
@@ -117,6 +123,7 @@ struct TuneNookApp: App {
         self.awayMonitor = awayMonitor
         self.nowPlaying = nowPlaying
         self.systemEventLog = systemEventLog
+        self.wakeGuard = wakeGuard
         _hotKeys = State(initialValue: hotKeys)
         _updater = State(initialValue: updater)
         _mcpServer = State(initialValue: mcpServer)
