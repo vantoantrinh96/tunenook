@@ -13,7 +13,11 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     }
 
     private(set) var status: Status = .idle
-    private(set) var state = PlayerState()
+    private(set) var state = PlayerState() {
+        didSet { stateReportedAt = Date() }
+    }
+    /// When `state` last changed, so the scrubber can move on between the page's reports.
+    @ObservationIgnored private(set) var stateReportedAt = Date()
     /// The song or playlist last asked to play.
     var current: YTMItem? { request?.item }
     var isPlaying: Bool { state.isPlaying }
