@@ -1,19 +1,27 @@
 import SwiftUI
 
-/// Suggestions and search for YouTube Music; picking a row plays it.
+/// One field for search or a pasted YouTube link, plus suggestions; picking a row plays it.
 struct ChooseMusicView: View {
     @Environment(MusicSearchModel.self) private var search
     @Environment(YouTubeMusicPlayer.self) private var player
     @Environment(MusicSources.self) private var sources
     @Environment(\.dismissWindow) private var dismissWindow
+    @State private var linkModel = YouTubeLinkModel()
+    /// Changed to get a fresh text field; see `playLink`.
+    @State private var fieldID = 0
 
     var body: some View {
         @Bindable var search = search
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Search songs, artists…", text: $search.query)
+            TextField("Search or paste a YouTube link", text: $search.query)
                 .textFieldStyle(.roundedBorder)
+                .onSubmit { if let item = linkModel.item { playLink(item) } }
+                .id(fieldID)
 
-            if search.showsSuggestions {
+            if search.isLink, let item = linkModel.item {
+                LinkCard(item: item, lookup: linkModel.lookup, play: playLink)
+                Spacer(minLength: 0)
+            } else if search.showsSuggestions {
                 Text("Suggestions for focus")
                     .font(.headline)
                 section(items: search.suggestions, load: search.suggestionsLoad)
@@ -23,6 +31,8 @@ struct ChooseMusicView: View {
         }
         .padding(16)
         .frame(minWidth: 360, minHeight: 360)
+        .onAppear { linkModel.text = search.query }
+        .onChange(of: search.query) { _, query in linkModel.text = query }
     }
 
     @ViewBuilder
@@ -46,11 +56,46 @@ struct ChooseMusicView: View {
         }
     }
 
+    /// A link is done with once it plays, so the field goes back to suggestions next time.
+    /// The window is reused, and a text field emptied by code keeps the scroll offset of the
+    /// long link, which cuts off the start of the placeholder; a new field starts unscrolled.
+    private func playLink(_ item: YTMItem) {
+        search.query = ""
+        fieldID += 1
+        choose(item)
+    }
+
     private func choose(_ item: YTMItem) {
         player.play(item)
         sources.shown = .youtube
         // The menu bar shows what's playing; closing confirms the pick.
         dismissWindow(id: WindowID.chooseMusic)
+    }
+}
+
+/// The video or playlist a pasted link points at, with a Play button.
+private struct LinkCard: View {
+    let item: YTMItem
+    let lookup: YouTubeLinkModel.Lookup
+    let play: (YTMItem) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ItemRow(item: item)
+                if lookup == .loading {
+                    ProgressView().controlSize(.small)
+                }
+                Button("Play") { play(item) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            if lookup == .notFound {
+                Text("YouTube couldn't find this. It may be private or deleted, but you can still try to play it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
