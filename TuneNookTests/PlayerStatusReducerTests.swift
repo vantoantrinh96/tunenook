@@ -159,4 +159,17 @@ struct PlayerStatusReducerTests {
         #expect(!held.repause)
         #expect(held.state.isPlaying)
     }
+
+    @Test func loadedButPausedPagePressesPlay() {
+        // Some pages (a video in a mix, "watch?v=…&list=RD…") load paused instead of autoplaying.
+        #expect(PlayerStatusReducer.pressesPlayAfterLoad(Self.state("new", time: 0, playing: false), wantsPaused: false))
+    }
+
+    @Test func autoplayingPageNeedsNoPlay() {
+        #expect(!PlayerStatusReducer.pressesPlayAfterLoad(Self.state("new", time: 1), wantsPaused: false))
+    }
+
+    @Test func pauseWantedWhileLoadingIsKept() {
+        #expect(!PlayerStatusReducer.pressesPlayAfterLoad(Self.state("new", time: 0, playing: false), wantsPaused: true))
+    }
 }
