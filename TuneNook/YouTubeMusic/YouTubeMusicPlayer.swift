@@ -13,7 +13,11 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     }
 
     private(set) var status: Status = .idle
-    private(set) var state = PlayerState()
+    private(set) var state = PlayerState() {
+        didSet { stateReportedAt = Date() }
+    }
+    /// When `state` last changed, so the scrubber can move on between the page's reports.
+    @ObservationIgnored private(set) var stateReportedAt = Date()
     /// The song or playlist last asked to play.
     var current: YTMItem? { request?.item }
     var isPlaying: Bool { state.isPlaying }
@@ -31,6 +35,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     @ObservationIgnored private var nextRequestID = 0
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var stallCheck: Task<Void, Never>?
+    @ObservationIgnored private var autoplayCheck: Task<Void, Never>?
     /// The last state the page reported, accepted or not. Survives `startLoading()`, so a request
     /// made while another loads still knows which song the page is on.
     @ObservationIgnored private var lastPageState: PlayerState?
@@ -40,6 +45,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     @ObservationIgnored private var reloadedAfterStall = false
     @ObservationIgnored private let loadTimeout: Duration
     @ObservationIgnored private let stallTimeout: Duration
+    @ObservationIgnored private let autoplayGrace: Duration
 
     @ObservationIgnored private var airPlayMenuTask: Task<Void, Never>?
     /// WebKit's AirPlay menu while it is open.
@@ -60,9 +66,12 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     ///   - loadTimeout: how long `.loading` may last before it becomes `.failed`.
     ///   - stallTimeout: how long playback may report playing without time moving before the
     ///     page is reloaded, once per request.
-    init(loadTimeout: Duration = .seconds(25), stallTimeout: Duration = .seconds(10)) {
+    ///   - autoplayGrace: how long a page that turned ready may stay paused before it is told to play.
+    init(loadTimeout: Duration = .seconds(25), stallTimeout: Duration = .seconds(10),
+         autoplayGrace: Duration = .seconds(2)) {
         self.loadTimeout = loadTimeout
         self.stallTimeout = stallTimeout
+        self.autoplayGrace = autoplayGrace
     }
 
     func play(_ item: YTMItem) {
@@ -308,6 +317,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         if status == .loading, newStatus == .ready {
             watchdog?.cancel()
             startStallCheck(from: newState)
+            startAutoplayCheck()
         }
         status = newStatus
     }
@@ -376,9 +386,24 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         }
     }
 
+    /// Right after a request turns ready, plays the page if it loaded paused instead of autoplaying.
+    private func startAutoplayCheck() {
+        guard let request else { return }
+        autoplayCheck?.cancel()
+        autoplayCheck = Task { [weak self, autoplayGrace] in
+            try? await Task.sleep(for: autoplayGrace)
+            guard !Task.isCancelled, let self, self.request?.id == request.id, self.status == .ready,
+                  PlayerStatusReducer.pressesPlayAfterLoad(self.state, wantsPaused: self.wantsPaused)
+            else { return }
+            self.log("#\(request.id) loaded paused at \(self.state.logDescription): pressing play")
+            self.run(PlayerBridgeScript.play(), named: "play after load")
+        }
+    }
+
     private func cancelTimers() {
         watchdog?.cancel()
         stallCheck?.cancel()
+        autoplayCheck?.cancel()
     }
 
     // MARK: - Web view

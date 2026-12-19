@@ -79,6 +79,22 @@ struct MusicSearchModelTests {
         #expect(model.results.isEmpty)
     }
 
+    @Test func youTubeLinkIsNotSearched() async {
+        let calls = Calls()
+        let model = MusicSearchModel(
+            search: { q, f throws(InnerTubeError) in calls.add(q, f); return [self.song(1)] },
+            onError: { _ in }, debounce: .zero)
+        model.query = "lofi"
+        await waitUntil { model.resultsLoad == .loaded }
+        model.query = "https://youtu.be/dQw4w9WgXcQ"
+        #expect(model.isLink)
+        #expect(!model.showsSuggestions)
+        #expect(model.results.isEmpty)
+        #expect(model.resultsLoad == .idle)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(calls.all.map(\.0) == ["lofi"])
+    }
+
     @Test func unicodeQueryIsSentVerbatim() async {
         let calls = Calls()
         let model = MusicSearchModel(

@@ -169,23 +169,29 @@ struct YouTubeMusicPanel: View {
 
         let duration = player.state.duration
         if duration > 0 {
-            Slider(
-                value: Binding(get: { scrubbing ?? min(player.state.currentTime, duration) }, set: { scrubbing = $0 }),
-                in: 0...duration
-            ) { editing in
-                if !editing, let target = scrubbing {
-                    player.seek(to: target)
-                    scrubbing = nil
+            // The page reports about every 2 s while hidden; tick every second in between.
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let now = PlaybackClock.time(of: player.state, reportedAt: player.stateReportedAt, now: context.date)
+                VStack(alignment: .leading, spacing: 8) {
+                    Slider(
+                        value: Binding(get: { scrubbing ?? min(now, duration) }, set: { scrubbing = $0 }),
+                        in: 0...duration
+                    ) { editing in
+                        if !editing, let target = scrubbing {
+                            player.seek(to: target)
+                            scrubbing = nil
+                        }
+                    }
+                    .controlSize(.small)
+                    HStack {
+                        Text(PlaybackClock.text(scrubbing ?? now))
+                        Spacer()
+                        Text(PlaybackClock.text(duration))
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
                 }
             }
-            .controlSize(.small)
-            HStack {
-                Text(Self.clock(scrubbing ?? player.state.currentTime))
-                Spacer()
-                Text(Self.clock(duration))
-            }
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
         }
 
         HStack(spacing: 18) {
@@ -219,10 +225,6 @@ struct YouTubeMusicPanel: View {
         .buttonStyle(.borderless)
     }
 
-    static func clock(_ seconds: Double) -> String {
-        let total = Int(max(0, seconds))
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
 }
 
 /// A square cover; `playBadge` marks it as something a click plays.

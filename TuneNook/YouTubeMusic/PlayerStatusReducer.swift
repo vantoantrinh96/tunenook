@@ -51,6 +51,12 @@ enum PlayerStatusReducer {
         return (held, true)
     }
 
+    /// A moment after a request turns ready: a page still paused didn't autoplay (some do not,
+    /// such as a video inside a mix), so play it, unless the user paused meanwhile.
+    static func pressesPlayAfterLoad(_ state: PlayerState, wantsPaused: Bool) -> Bool {
+        !wantsPaused && !state.isPlaying
+    }
+
     /// After the page answered YouTube's "Are you still there?" prompt: YouTube paused on its
     /// own, so play again, unless the user paused or nothing was asked to play.
     static func resumesAfterStillTherePrompt(wantsPaused: Bool, hasRequest: Bool) -> Bool {
