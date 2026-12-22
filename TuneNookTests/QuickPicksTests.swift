@@ -6,15 +6,15 @@ struct QuickPicksTests {
         YTMItem(kind: .playlist, title: id, subtitle: "", durationText: nil, thumbnailURL: nil, videoID: nil, playlistID: id)
     }
 
-    @Test func showsTheFirstThreeSuggestions() {
-        let picks = QuickPicks.picks(from: ["a", "b", "c", "d", "e"].map(item), excluding: nil)
-        #expect(picks.map(\.id) == ["a", "b", "c"])
+    @Test func showsUpToFiveSuggestions() {
+        let picks = QuickPicks.picks(from: ["a", "b", "c", "d", "e", "f"].map(item), excluding: nil)
+        #expect(picks.map(\.id) == ["a", "b", "c", "d", "e"])
     }
 
-    /// While a suggestion plays, the row offers the others instead.
-    @Test func skipsWhatIsPlaying() {
-        let picks = QuickPicks.picks(from: ["a", "b", "c", "d"].map(item), excluding: item("b"))
-        #expect(picks.map(\.id) == ["a", "c", "d"])
+    /// The playing cover takes the first of the five places.
+    @Test func leavesRoomForThePlayingCover() {
+        let picks = QuickPicks.picks(from: ["a", "b", "c", "d", "e", "f"].map(item), excluding: item("b"))
+        #expect(picks.map(\.id) == ["a", "c", "d", "e"])
     }
 
     @Test func fewerSuggestionsShowFewerPicks() {

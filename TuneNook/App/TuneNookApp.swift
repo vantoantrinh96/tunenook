@@ -24,6 +24,7 @@ struct TuneNookApp: App {
     @State private var musicSources: MusicSources
     @State private var youTubePlayer: YouTubeMusicPlayer
     @State private var musicSearch: MusicSearchModel
+    @State private var navigation = WindowNavigation()
 
     init() {
         let container: ModelContainer
@@ -151,7 +152,18 @@ struct TuneNookApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView()
+            MenuBarMenu()
+                .environment(updater)
+                .environment(syncController)
+        } label: {
+            MenuBarLabel(engine: engine, rewards: rewards)
+        }
+        .menuBarExtraStyle(.menu)
+
+        Window("TuneNook", id: WindowID.main) {
+            MainView(navigation: navigation)
+                .background(DockIconWhileOpen())
+                .environment(navigation)
                 .environment(engine)
                 .environment(radio)
                 .environment(musicSources)
@@ -160,24 +172,10 @@ struct TuneNookApp: App {
                 .environment(musicSearch)
                 .environment(goalStore)
                 .environment(rewards)
-                .environment(updater)
-                .environment(syncController)
-                .modelContainer(container)
-        } label: {
-            MenuBarLabel(engine: engine, rewards: rewards)
-        }
-        .menuBarExtraStyle(.window)
-
-        Window("TuneNook", id: WindowID.main) {
-            MainView()
-                .environment(engine)
-                .environment(radio)
-                .environment(musicSources)
-                .environment(goalStore)
-                .environment(rewards)
+                .environment(\.stopMusic, stopMusic)
                 .modelContainer(container)
         }
-        .defaultSize(width: 820, height: 560)
+        .defaultSize(width: 1000, height: 820)
 
         Settings {
             SettingsView()
@@ -199,14 +197,6 @@ struct TuneNookApp: App {
                 .environment(youTubeAccount)
         }
         .windowResizability(.contentSize)
-
-        Window("Choose music", id: WindowID.chooseMusic) {
-            ChooseMusicView()
-                .environment(musicSearch)
-                .environment(youTubePlayer)
-                .environment(musicSources)
-        }
-        .defaultSize(width: 420, height: 520)
     }
 }
 
@@ -218,7 +208,6 @@ private final class DirectorBox {
 enum WindowID {
     static let main = "main"
     static let youtubeSignIn = "youtube-sign-in"
-    static let chooseMusic = "choose-music"
 }
 
 /// Brings a window of an `LSUIElement` app to the front.
