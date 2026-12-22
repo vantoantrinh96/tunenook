@@ -49,10 +49,21 @@ struct TopicChips: View {
             .accessibilityLabel("New topic")
         }
         .sheet(item: $editing) { draft in
-            TopicEditor(draft: draft) { saved in filter = .topic(saved) }
+            TopicEditor(draft: draft) { saved in
+                if draft.topic == nil { filter = .topic(saved) }
+            }
         }
         .sheet(item: $merging) { source in
             MergeTopicSheet(source: source) { target in merge(source, into: target) }
+        }
+        .onChange(of: topics) { _, live in
+            // Deleted elsewhere, by an agent or sync: close whatever still points at it.
+            func gone(_ topic: Topic?) -> Bool {
+                topic.map { topic in !live.contains { $0.persistentModelID == topic.persistentModelID } } ?? false
+            }
+            if gone(editing?.topic) { editing = nil }
+            if gone(merging) { merging = nil }
+            if gone(pendingDelete) { pendingDelete = nil }
         }
         .alert("Couldn't merge the topics", isPresented: Binding(
             get: { mergeError != nil }, set: { if !$0 { mergeError = nil } }

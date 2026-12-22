@@ -190,10 +190,16 @@ private struct TodayCard: View {
     @Query(filter: FocusSession.completedFocus) private var sessions: [FocusSession]
 
     var body: some View {
-        let progress = FocusProgress(sessions: sessions, goalStore: goalStore)
+        // Redrawn every minute, so a window left open overnight moves on to the new day.
+        TimelineView(.everyMinute) { timeline in
+            card(FocusProgress(sessions: sessions, goalStore: goalStore, now: timeline.date))
+        }
+    }
+
+    private func card(_ progress: FocusProgress) -> some View {
         let goal = progress.todayGoal
         let total = progress.todayTotal
-        Button(action: navigation.showProgress) {
+        return Button(action: navigation.showProgress) {
             HStack(spacing: 12) {
                 GoalRing(progress: goal.progress(total))
                     .frame(width: 30, height: 30)

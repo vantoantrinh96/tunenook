@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Suggestions and typed search for the "Choose music" window. A pasted YouTube link isn't searched.
+/// Suggestions and typed search for the Focus screen. A pasted YouTube link isn't searched.
 @MainActor
 @Observable
 final class MusicSearchModel {
@@ -18,10 +18,10 @@ final class MusicSearchModel {
         didSet { if query != oldValue { queryChanged() } }
     }
 
-    /// True while nothing is typed, so the window shows suggestions instead of results.
+    /// True while nothing is typed, so the screen shows suggestions instead of results.
     var showsSuggestions: Bool { trimmedQuery.isEmpty }
 
-    /// True when the field holds a YouTube link: the window offers to play it instead of searching.
+    /// True when the field holds a YouTube link: the screen offers to play it instead of searching.
     var isLink: Bool { YouTubeLink.parse(query) != nil }
 
     @ObservationIgnored private let search: Search

@@ -9,18 +9,22 @@ struct DockIconWhileOpen: NSViewRepresentable {
 
     private final class Probe: NSView {
         private var observers: [NSObjectProtocol] = []
+        private var visibility: NSKeyValueObservation?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
+            visibility = nil
             guard let window else { return }
             show(true)
             // SwiftUI may keep a closed window and its views, so opening it again is noticed here.
+            // Minimizing also hides the window, so only `willClose` takes the icon away.
+            visibility = window.observe(\.isVisible, options: [.new]) { [weak self] _, change in
+                guard change.newValue == true else { return }
+                MainActor.assumeIsolated { self?.show(true) }
+            }
             observers = [
-                NotificationCenter.default.addObserver(
-                    forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-                ) { [weak self] _ in MainActor.assumeIsolated { self?.show(true) } },
                 NotificationCenter.default.addObserver(
                     forName: NSWindow.willCloseNotification, object: window, queue: .main
                 ) { [weak self] _ in MainActor.assumeIsolated { self?.show(false) } },

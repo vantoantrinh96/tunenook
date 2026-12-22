@@ -182,6 +182,10 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             NSRect(x: anchor.midX - point.x, y: anchor.minY - 4 - (height - point.y),
                    width: window.frame.width, height: height),
             display: false)
+        // The main window would cover this one, and WebKit shows no menu for a covered view.
+        // It is transparent and lets clicks through, so nobody sees it on top.
+        window.level = .popUpMenu
+        window.orderFrontRegardless()
         NSApp.activate()
         airPlayMenuTask?.cancel()
         airPlayMenu = nil
@@ -218,6 +222,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             }
             guard !Task.isCancelled else { return }
             self.airPlayMenu = nil
+            window.level = .normal
             window.setFrame(Self.offscreenFrame, display: false)
         }
     }
@@ -474,7 +479,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.isExcludedFromWindowsMenu = true
-        window.collectionBehavior = [.transient, .ignoresCycle]
+        window.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         window.contentView = webView
         window.orderFrontRegardless()
 

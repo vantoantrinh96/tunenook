@@ -42,7 +42,11 @@ final class WindowNavigation {
         self.progressOpen = defaults.bool(forKey: Self.progressOpenKey)
     }
 
+    /// Asks the Tasks screen to scroll to Progress, which sits below the tasks. It clears this.
+    var scrollsToProgress = false
+
     func showProgress() {
+        scrollsToProgress = true
         progressOpen = true
         screen = .tasks
     }

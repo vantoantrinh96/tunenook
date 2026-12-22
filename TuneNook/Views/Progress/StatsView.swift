@@ -43,9 +43,14 @@ private struct StatsView: View {
     @Query(filter: #Predicate<TodoTask> { $0.isDone }) private var doneTasks: [TodoTask]
 
     var body: some View {
-        let progress = FocusProgress(sessions: sessions, goalStore: goalStore)
+        // Redrawn every minute, so a window left open overnight moves on to the new day.
+        TimelineView(.everyMinute) { content(now: $0.date) }
+    }
+
+    private func content(now: Date) -> some View {
+        let progress = FocusProgress(sessions: sessions, goalStore: goalStore, now: now)
         let snapshots = sessions.map { SessionSnapshot(endedAt: $0.endedAt, duration: $0.focusedDuration) }
-        StatsContent(
+        return StatsContent(
             progress: progress,
             topics: topics,
             doneTasks: doneTasks,

@@ -111,6 +111,7 @@ private struct YouTubeMusicBrowser: View {
     @Environment(YouTubeAccount.self) private var account
     @Environment(MusicSearchModel.self) private var search
     @Environment(YouTubeMusicPlayer.self) private var player
+    @Environment(MusicSources.self) private var sources
     @Environment(\.openWindow) private var openWindow
     @State private var linkModel = YouTubeLinkModel()
     /// Changed to get a fresh text field; see `play`.
@@ -199,12 +200,7 @@ private struct YouTubeMusicBrowser: View {
         } else {
             HStack(alignment: .top, spacing: 16) {
                 if let current = player.current {
-                    CoverTile(
-                        url: player.state.artworkURL ?? current.thumbnailURL,
-                        title: player.state.title.isEmpty ? current.title : player.state.title,
-                        subtitle: player.state.artist.isEmpty ? current.subtitle : player.state.artist,
-                        playing: true)
-                        .help("Playing now")
+                    currentCover(current)
                 }
                 ForEach(picks) { item in
                     Button { play(item) } label: {
@@ -218,6 +214,26 @@ private struct YouTubeMusicBrowser: View {
                     Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                 }
             }
+        }
+    }
+
+    /// The song in the player. Once the radio has taken over, or it failed to load, a click
+    /// brings it back: the player bar can't then.
+    @ViewBuilder
+    private func currentCover(_ current: YTMItem) -> some View {
+        let failed = if case .failed = player.status { true } else { false }
+        let active = sources.hasSession && sources.active == .youtube && !failed
+        let tile = CoverTile(
+            url: player.state.artworkURL ?? current.thumbnailURL,
+            title: player.state.title.isEmpty ? current.title : player.state.title,
+            subtitle: player.state.artist.isEmpty ? current.subtitle : player.state.artist,
+            playing: active)
+        if active {
+            tile.help("Playing now")
+        } else {
+            Button { failed ? player.play(current) : player.resume() } label: { tile }
+                .buttonStyle(.plain)
+                .help(failed ? "Try again" : "Resume \(current.title)")
         }
     }
 

@@ -15,6 +15,8 @@ struct TasksView: View {
     /// Start of the current day; moves at midnight so tasks regroup without a relaunch.
     @State private var today = Calendar.current.startOfDay(for: .now)
 
+    private static let progressID = "progress"
+
     /// Never a deleted topic, even before `navigation` has caught up.
     private var filter: TopicFilter { navigation.filter.keeping(topics) }
 
@@ -32,29 +34,40 @@ struct TasksView: View {
                 TopicChips(filter: $navigation.filter, topics: topics)
                 NewTaskBar(filter: filter, topics: topics, today: today)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if !groups.overdue.isEmpty {
-                        header("Overdue (\(groups.overdue.count))")
-                        rows(groups.overdue)
+            ScrollViewReader { scroller in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if !groups.overdue.isEmpty {
+                            header("Overdue (\(groups.overdue.count))")
+                            rows(groups.overdue)
+                        }
+                        header("Today (\(groups.today.count))")
+                        rows(groups.today, includeEmpty: true)
+                        if groups.today.isEmpty, filter != .all || topics.isEmpty {
+                            placeholder(topics.isEmpty ? "Nothing for today." : "Nothing for today. Add a task above.")
+                        }
+                        header("Tomorrow (\(groups.tomorrow.count))")
+                        rows(groups.tomorrow)
+                        if groups.tomorrow.isEmpty { placeholder("Nothing planned for tomorrow.") }
+                        if !groups.done.isEmpty { done(groups.done) }
+                        ProgressSection(isOpen: $navigation.progressOpen)
+                            .padding(.top, 20)
+                            .id(Self.progressID)
                     }
-                    header("Today (\(groups.today.count))")
-                    rows(groups.today, includeEmpty: true)
-                    if groups.today.isEmpty, filter != .all || topics.isEmpty {
-                        placeholder("Nothing for today. Add a task above.")
-                    }
-                    header("Tomorrow (\(groups.tomorrow.count))")
-                    rows(groups.tomorrow)
-                    if groups.tomorrow.isEmpty { placeholder("Nothing planned for tomorrow.") }
-                    if !groups.done.isEmpty { done(groups.done) }
-                    ProgressSection(isOpen: $navigation.progressOpen)
-                        .padding(.top, 20)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
+                .task {
+                    guard navigation.scrollsToProgress else { return }
+                    navigation.scrollsToProgress = false
+                    // After the first layout, or there is nothing to scroll yet.
+                    try? await Task.sleep(for: .milliseconds(50))
+                    scroller.scrollTo(Self.progressID, anchor: .top)
+                }
             }
         }
         .onReceive(
@@ -95,24 +108,27 @@ struct TasksView: View {
     }
 
     /// Under All the tasks sit below their topic's name; under one topic they are a plain list.
-    @ViewBuilder
+    /// A stack of its own per day: the outer lazy stack drops views whose IDs repeat, and a topic
+    /// can appear under several days.
     private func rows(_ tasks: [TodoTask], includeEmpty: Bool = false) -> some View {
-        if filter == .all {
-            ForEach(TopicTaskGroup.groups(tasks, topics: topics, includeEmpty: includeEmpty)) { group in
-                HStack(spacing: 6) {
-                    TopicDot(topic: group.topic)
-                    Text(group.topic?.name ?? "No topic")
+        VStack(alignment: .leading, spacing: 0) {
+            if filter == .all {
+                ForEach(TopicTaskGroup.groups(tasks, topics: topics, includeEmpty: includeEmpty)) { group in
+                    HStack(spacing: 6) {
+                        TopicDot(topic: group.topic)
+                        Text(group.topic?.name ?? "No topic")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+                    Divider()
+                    if group.tasks.isEmpty { placeholder("Nothing for today.") }
+                    ForEach(group.tasks) { dividedRow($0) }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 6)
-                .padding(.bottom, 4)
-                Divider()
-                if group.tasks.isEmpty { placeholder("Nothing for today.") }
-                ForEach(group.tasks) { dividedRow($0) }
+            } else {
+                ForEach(tasks) { dividedRow($0) }
             }
-        } else {
-            ForEach(tasks) { dividedRow($0) }
         }
     }
 
@@ -142,12 +158,13 @@ struct TasksView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if showsTopic {
-                    TopicDot(topic: task.topic).help(task.topic?.name ?? "No topic")
+                    TopicDot(topic: task.topic)
+                        .help(task.topic?.name ?? "No topic")
+                        .accessibilityElement()
+                        .accessibilityLabel(task.topic?.name ?? "No topic")
                 }
                 row(task)
             }
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
             Divider()
         }
     }
@@ -227,7 +244,7 @@ private struct NewTaskBar: View {
                     ForEach(topics) { Text($0.name).tag($0.syncID.uuidString) }
                 }
                 .labelsHidden()
-                .fixedSize()
+                .frame(width: 130)
                 .help("Topic")
             }
             DeadlinePicker(day: $day)
@@ -333,6 +350,9 @@ private struct TaskRow: View {
                 .help(engine.isTaskLocked ? "Switch to this task (resets the timer)" : "Start a focus session on this task")
             }
         }
+        .padding(.vertical, 6)
+        // The gap between the title and the badge opens the context menu too.
+        .contentShape(Rectangle())
         .taskSwitchConfirmation($pendingSwitch, engine: engine)
     }
 }
