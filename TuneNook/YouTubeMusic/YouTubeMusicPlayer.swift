@@ -200,8 +200,8 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             }
             try? await Task.sleep(for: .milliseconds(100))
             _ = try? await webView.evaluateJavaScript(PlayerBridgeScript.showAirPlayPicker())
-            // The menu is a popover window of this app. The menu bar panel sits at the pop-up menu
-            // level, so the menu goes one above it once it is up.
+            // The menu is a popover window of this app. It goes above every other
+            // window once it is up.
             for _ in 0..<10 where self.airPlayMenu == nil {
                 try? await Task.sleep(for: .milliseconds(100))
                 self.airPlayMenu = NSApp.windows.first {

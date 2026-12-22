@@ -10,24 +10,25 @@
 
 ## Features
 
-- **Menu bar timer**: time left shows in the menu bar. Start, pause, resume, stop and skip from a popover. Press Space to start or pause.
+- **Menu bar timer**: time left shows in the menu bar. Its menu opens the TuneNook window, Settings or an update check.
+- **Focus screen**: a ring that empties as the session runs, your current task, today's goal and your music in one window. Press Space to start or pause.
 - **Topics & tasks**: group to-dos by topic, estimate focus sessions per task and track actual against estimate.
 - **Focus cycle**: focus, short break and a long break every N sessions (Pomodoro-style by default), all configurable. Breaks can start automatically.
 - **Focus Radio**: one-click internet radio from [SomaFM](https://somafm.com).
-- **YouTube Music**: sign in under Settings → Music, then pick from 5 lofi suggestions for focus, or type in one field to search songs and playlists or paste a YouTube or YouTube Music link to a video or playlist and press Play. At breaks it follows the break music setting, but pauses instead of switching station. YouTube Music Premium is needed for no ads. It is unofficial and may break when YouTube changes. The player approach is adapted from [Kaset](https://github.com/sozercan/kaset) (MIT).
+- **YouTube Music**: sign in under Settings → Music, then on the Focus screen pick from 5 lofi suggestions, search songs and playlists, or paste a YouTube or YouTube Music link to a video or playlist. At breaks it follows the break music setting, but pauses instead of switching station. YouTube Music Premium is needed for no ads. It is unofficial and may break when YouTube changes. The player approach is adapted from [Kaset](https://github.com/sozercan/kaset) (MIT).
 - **Notifications** when a phase ends. They are scheduled ahead of time, so they fire even when the app is idle.
 - **Daily goal & streaks** (v0.2): set a daily target in focus minutes or sessions. Meeting it grows your streak, and every 7-day streak earns a freeze (max 2) that covers a missed day. You can set when a new day starts, for night owls.
-- **Progress page** (v0.2): today's ring, current and best streak, freezes, last 7 days, a GitHub-style heatmap of focus history and deadline pacing per task (sessions per day needed).
+- **Progress** (v0.2), a section you unfold on the Tasks screen: today's ring, current and best streak, freezes, last 7 days, a GitHub-style heatmap of focus history and deadline pacing per task (sessions per day needed).
 - **Celebrations** (v0.3): confetti when you reach your daily goal, hit a streak milestone (3, 7, 14, 30… days) or unlock an icon. Set it to off, milestones only or every session. It respects Reduce Motion.
-- **Unlockable menu bar icons** (v0.3): 10 icons earned by sessions finished, best streak and goal days. Pick one in Settings → Rewards or on the Progress page.
+- **Unlockable menu bar icons** (v0.3): 10 icons earned by sessions finished, best streak and goal days. Pick one in Settings → Rewards.
 - **Smart music rules** (v0.3): on a break, keep playing, lower the volume, stop or switch to a break station. Pausing the timer pauses the music and resuming continues it; stopping the timer stops it. YouTube Music follows the same setting, but pauses instead of switching station. Music never starts by itself; you press play.
 - **Open at login**: one switch in Settings → General, using the system login items.
 - **Global shortcut**: start or pause from any app, ⌃⌥P by default. You can record another shortcut in Settings or turn it off. It needs no Accessibility permission.
 - **Auto-pause when away**: focus pauses when the Mac locks or sleeps, and optionally after 2–15 idle minutes. Idle time isn't counted, and a notification with **Resume Focus** greets you when you're back.
-- **Media keys & Now Playing**: ⏯ on the keyboard or AirPods plays and pauses whatever is playing, the radio or YouTube Music. ⏭/⏮ change station or song, and Control Center shows what is playing, with artwork and a scrubber for songs.
+- **Media keys & Now Playing**: ⏯ on the keyboard or AirPods plays and pauses whatever is playing, the radio or YouTube Music. ⏭/⏮ change station or song, and Control Center shows what is playing, with artwork and a scrubber for songs. **Stop** in the player bar turns the music off and takes TuneNook out of Control Center.
 - **Sleep-proof**: remaining time comes from an end date, so the timer catches up correctly after sleep.
-- **Weekly focus & estimate accuracy** (v0.6): on the Progress page, a bar chart of focus hours for the last 12 weeks (hover a bar for that week) and how your estimates hold up: actual sessions per estimated session, how many tasks finished under, on or over estimate, a breakdown per topic and the biggest misses. Choose the last 30 days, 90 days or all time. Only finished tasks with at least one focus session count.
-- **In-app updates** (v0.7): TuneNook checks GitHub for a new version once a day and installs it in one click. Updates are signed and verified, never interrupt a focus session, and wait until you quit if a timer is running. Check by hand from the popover or Settings → General.
+- **Weekly focus & estimate accuracy** (v0.6): under Progress, a bar chart of focus hours for the last 12 weeks (hover a bar for that week) and how your estimates hold up: actual sessions per estimated session, how many tasks finished under, on or over estimate, a breakdown per topic and the biggest misses. Choose the last 30 days, 90 days or all time. Only finished tasks with at least one focus session count.
+- **In-app updates** (v0.7): TuneNook checks GitHub for a new version once a day and installs it in one click. Updates are signed and verified, never interrupt a focus session, and wait until you quit if a timer is running. Check by hand from the menu bar icon's menu or Settings → General.
 - **Agents (MCP)** (v0.8): let Claude Code and other MCP clients manage your topics, tasks and settings and read your focus history. Off by default; turn it on in Settings → Agents. It listens on this Mac only and needs a token.
 - **Sync between Macs** (v0.9): keep topics, tasks, sessions and your settings the same on every Mac through a folder in iCloud Drive. Off by default; turn it on in Settings → Sync. No account or server of ours is involved.
 
@@ -134,7 +135,7 @@ TuneNook/
   Audio/          RadioPlayer (AVPlayer), stations and music rules
   System/         Launch at login, global shortcut, away detection
   Notifications/  Phase-end, goal and away notifications
-  Views/          Menu bar popover, main window, progress page, settings
+  Views/          Menu bar menu, main window (Focus, Tasks and Progress), settings
   Resources/      stations.json, Assets.xcassets (app icon)
 TuneNookTests/    Timer, streak, estimate, reward and music rule tests (Swift Testing)
 design/           App icon source (SVG)
