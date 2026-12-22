@@ -6,6 +6,7 @@ struct TuneNookApp: App {
     private let container: ModelContainer
     private let notifications: NotificationService
     private let coordinator: SessionCoordinator
+    private let stopMusic: StopMusicAction
     private let awayMonitor: AwayMonitor
     private let nowPlaying: NowPlayingController
     private let systemEventLog: SystemEventLog
@@ -53,6 +54,12 @@ struct TuneNookApp: App {
         youTubePlayer.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.youtube) }
         let director = MusicDirector(radio: radio, youtube: youTubePlayer)
         directorBox.director = director
+        radio.userVolume = musicSources.volume
+        youTubePlayer.userVolume = musicSources.volume
+        musicSources.onVolumeChange = { [weak radio, weak youTubePlayer] in
+            radio?.userVolume = $0
+            youTubePlayer?.userVolume = $0
+        }
         let coordinator = SessionCoordinator(
             context: container.mainContext,
             engine: engine,
@@ -120,6 +127,10 @@ struct TuneNookApp: App {
         self.container = container
         self.notifications = notifications
         self.coordinator = coordinator
+        self.stopMusic = StopMusicAction { [weak director, weak musicSources] in
+            director?.stopMusic()
+            musicSources?.endSession()
+        }
         self.awayMonitor = awayMonitor
         self.nowPlaying = nowPlaying
         self.systemEventLog = systemEventLog

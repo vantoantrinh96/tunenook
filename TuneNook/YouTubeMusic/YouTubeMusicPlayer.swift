@@ -23,8 +23,13 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     var isPlaying: Bool { state.isPlaying }
     /// Whether the page sees an AirPlay device to play on. Kept across songs, unlike `state`.
     private(set) var isAirPlayAvailable = false
-    /// Set by the timer rules: lower during a break. Applies on top of the page's own volume.
+    /// Set by the timer rules: lower during a break. Applies on top of the page's own volume
+    /// and `userVolume`.
     private(set) var volume: Float = 1
+    /// The user's own volume, 0–1.
+    @ObservationIgnored var userVolume: Float = 1 {
+        didSet { if userVolume != oldValue { applyVolume() } }
+    }
     /// Called right before playback may start: by `play(_:)`, `resume()`, `next()` and `previous()`.
     @ObservationIgnored var onWillPlay: (() -> Void)?
     /// Why a Now Playing card button that would start playback is ignored now (e.g. just after
@@ -152,10 +157,14 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         guard volume != self.volume else { return }
         log("volume \(self.volume) -> \(volume)")
         self.volume = volume
+        applyVolume()
+    }
+
+    private func applyVolume() {
         guard let webView else { return }
         // Pages loaded from now on start at this volume; the current one changes now.
         installUserScripts(in: webView.configuration.userContentController)
-        run(PlayerBridgeScript.setVolume(volume))
+        run(PlayerBridgeScript.setVolume(volume * userVolume))
     }
 
     /// Opens the AirPlay menu at `anchor`, a rect in screen coordinates such as the button that
@@ -435,7 +444,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     private func installUserScripts(in content: WKUserContentController) {
         content.removeAllUserScripts()
         content.addUserScript(WKUserScript(
-            source: PlayerBridgeScript.volumeOverride(volume), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: PlayerBridgeScript.volumeOverride(volume * userVolume), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(
             source: PlayerBridgeScript.mediaSessionOverride, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(

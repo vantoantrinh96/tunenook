@@ -177,6 +177,15 @@ final class MusicDirector {
         }
     }
 
+    /// The user stopped the music: both sources go off and the timer owes neither a resume.
+    func stopMusic() {
+        suspended = false
+        youtubeSuspended = false
+        radio.stop()
+        youtube?.stop()
+        youtube?.setVolume(1)
+    }
+
     func handle(_ moment: MusicMoment) {
         handleRadio(moment)
         handleYouTube(moment)
@@ -189,7 +198,11 @@ final class MusicDirector {
         DiagnosticLog.write(.music, "timer \(moment) -> youtube \(command) (playing=\(youtube.isPlaying), suspended=\(youtubeSuspended))")
         switch command {
         case .leaveAlone:
-            break
+            // Paused by hand in a quieter break: the break is over, so the next play isn't quiet.
+            switch moment {
+            case .focus, .focusReady, .stopped: youtube.setVolume(1)
+            case .breakTime, .paused: break
+            }
         case .pause:
             youtubeSuspended = false
             youtube.pause()

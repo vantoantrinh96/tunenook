@@ -7,10 +7,12 @@ private final class FakeYouTube: YouTubePlayback {
     var isPlaying: Bool
     var pauses = 0
     var resumes = 0
+    var stops = 0
     var volume: Float = 1
     init(playing: Bool) { isPlaying = playing }
     func resume() { resumes += 1; isPlaying = true }
     func pause() { pauses += 1; isPlaying = false }
+    func stop() { stops += 1; isPlaying = false }
     func setVolume(_ volume: Float) { self.volume = volume }
 }
 
@@ -159,5 +161,43 @@ struct YouTubeMusicRulesTests {
         second.handle(.breakTime)
         #expect(other.pauses == 1)
         #expect(other.resumes == 1)
+    }
+
+    /// Paused by hand in a lowered break, YouTube isn't resumed at focus but must not stay quiet.
+    @MainActor @Test func focusRestoresVolumeEvenWhenPausedByHand() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        director.handle(.breakTime)
+        youtube.pause()
+        #expect(youtube.volume == MusicRules.breakVolume)
+        director.handle(.focus)
+        #expect(youtube.volume == 1)
+        #expect(youtube.resumes == 0)
+    }
+
+    @MainActor @Test func stopMusicForgetsTheTimerSuspension() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        director.handle(.breakTime)
+        director.handle(.paused)
+        #expect(director.youtubeSuspended)
+        director.stopMusic()
+        #expect(youtube.stops == 1)
+        #expect(youtube.volume == 1)
+        #expect(!director.youtubeSuspended)
+        director.handle(.focus)
+        #expect(youtube.resumes == 0)
+    }
+
+    @MainActor @Test func stopMusicTurnsOffTheRadioForGood() {
+        let radio = RadioPlayer(stations: [.init(id: "a", name: "A", subtitle: "", symbol: "leaf", url: URL(string: "http://127.0.0.1:9/a")!, source: "")])
+        let director = MusicDirector(radio: radio, rules: { MusicRules() })
+        radio.pick("a")
+        #expect(radio.isOn)
+        director.handle(.paused)
+        #expect(director.suspended)
+        director.stopMusic()
+        director.handle(.focus)
+        #expect(!radio.isOn)
     }
 }
