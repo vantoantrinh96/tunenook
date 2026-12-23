@@ -9,8 +9,9 @@ struct MenuBarMenu: View {
 
     var body: some View {
         Button("Open TuneNook") {
-            openWindow(id: WindowID.main)
             activateApp()
+            openWindow(id: WindowID.main)
+            bringWindowForward(id: WindowID.main)
         }
         if sync.status.needsAttention {
             OpenSettingsButton(beforeOpening: {

@@ -18,19 +18,9 @@ struct OpenSettingsButton<Label: View>: View {
             beforeOpening()
             activateApp()
             openSettings()
-            // The window exists only after this run-loop turn; then put it above other apps.
-            Task { @MainActor in bringSettingsWindowForward() }
+            bringWindowForward(id: WindowID.settings)
         } label: {
             label()
         }
     }
-}
-
-/// SwiftUI's Settings window, ordered above other apps' windows and made key.
-@MainActor
-private func bringSettingsWindowForward() {
-    guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" })
-    else { return }
-    window.orderFrontRegardless()
-    window.makeKey()
 }

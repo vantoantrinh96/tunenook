@@ -207,11 +207,33 @@ private final class DirectorBox {
 
 enum WindowID {
     static let main = "main"
+    /// The name SwiftUI gives its own Settings window.
+    static let settings = "com_apple_SwiftUI_Settings_window"
     static let youtubeSignIn = "youtube-sign-in"
 }
 
-/// Brings a window of an `LSUIElement` app to the front.
+/// Asks macOS to make TuneNook the active app. It may refuse while another app is in use, so a window
+/// opened from the menu bar also needs `bringWindowForward`.
 @MainActor
 func activateApp() {
     NSApp.activate()
+}
+
+/// Puts a window above other apps' windows and makes it key, once SwiftUI has opened it.
+@MainActor
+func bringWindowForward(id: String) {
+    // The window exists only after this run-loop turn.
+    Task { @MainActor in
+        guard let window = NSApp.windows.first(where: { isWindow($0.identifier?.rawValue, for: id) }) else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.orderFrontRegardless()
+        window.makeKey()
+        activateApp()
+    }
+}
+
+/// SwiftUI names a window after its scene's ID, on some versions with a suffix like `-AppWindow-1`.
+func isWindow(_ identifier: String?, for id: String) -> Bool {
+    guard let identifier else { return false }
+    return identifier == id || identifier.hasPrefix(id + "-AppWindow")
 }
