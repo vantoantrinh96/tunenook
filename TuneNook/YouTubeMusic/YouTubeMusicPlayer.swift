@@ -496,7 +496,9 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.isExcludedFromWindowsMenu = true
-        window.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
+        // macOS may move this window back on screen. Joining every app's set keeps Stage Manager from
+        // giving it a set of its own, which showed as TuneNook's icon without a window.
+        window.collectionBehavior = [.canJoinAllApplications, .transient, .ignoresCycle, .fullScreenAuxiliary]
         window.contentView = webView
         window.orderFrontRegardless()
 
