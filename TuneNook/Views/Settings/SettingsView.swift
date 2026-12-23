@@ -31,7 +31,8 @@ struct SettingsView: View {
                 .tabItem { Label("Agents", systemImage: "point.3.connected.trianglepath.dotted") }
                 .tag("agents")
         }
-        .frame(width: 460)
+        // One size for every tab, so the window doesn't jump when switching. Longer tabs scroll.
+        .frame(width: 460, height: 540)
     }
 }
 
@@ -114,7 +115,6 @@ private struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear { launchAtLogin.refresh() }
     }
 
@@ -161,7 +161,6 @@ private struct TimerSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func minutesStepper(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
@@ -179,7 +178,6 @@ private struct GoalSettingsTab: View {
             goalSection
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var goalSection: some View {
@@ -261,7 +259,6 @@ private struct MusicSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var youTubeMusicSection: some View {
@@ -345,6 +342,5 @@ private struct RewardSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
