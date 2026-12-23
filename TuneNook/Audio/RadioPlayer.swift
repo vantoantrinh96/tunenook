@@ -17,8 +17,15 @@ final class RadioPlayer {
     private(set) var state: State = .stopped
     /// The station on air, which a music rule may set apart from the picked one.
     private(set) var playingStationID: String?
-    /// 0–1, eased toward its target so rule changes don't jolt.
+    /// Set by the timer rules: 0–1, eased toward its target so changes don't jolt. What sounds is
+    /// this times `userVolume`.
     private(set) var volume: Float = 1
+    /// The user's own volume, 0–1.
+    @ObservationIgnored var userVolume: Float = 1 {
+        didSet { player.volume = volume * userVolume }
+    }
+    /// What the player is set to.
+    var outputVolume: Float { player.volume }
     var selectedStationID: String {
         didSet {
             guard oldValue != selectedStationID else { return }
@@ -87,7 +94,7 @@ final class RadioPlayer {
         if !isOn { onWillPlay?() }
         fadeTask?.cancel()
         self.volume = volume
-        player.volume = volume
+        player.volume = volume * userVolume
         playingStationID = station.id
         let item = AVPlayerItem(url: station.url)
         itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
@@ -99,6 +106,14 @@ final class RadioPlayer {
         player.replaceCurrentItem(with: item)
         state = .buffering
         player.play()
+    }
+
+    /// Selects a station and plays it, even when it was already selected.
+    func pick(_ id: String) {
+        // Already on air: playing it again would undo a quieter break.
+        if isOn, playingStationID == id, selectedStationID == id { return }
+        selectedStationID = id
+        play()
     }
 
     /// Picks the next or previous station, wrapping around. Keeps playing if the radio is on.
@@ -130,7 +145,7 @@ final class RadioPlayer {
                 guard !Task.isCancelled, let self else { return }
                 let value = start + (target - start) * Float(step) / Float(steps)
                 self.volume = value
-                self.player.volume = value
+                self.player.volume = value * self.userVolume
             }
         }
     }

@@ -11,8 +11,8 @@ final class NowPlayingController {
     private let sources: MusicSources
     /// Why a command that would start playback is ignored now, or nil to obey it.
     private let playBlockReason: () -> String?
-    /// Stay out of Now Playing until a source is first played, so TuneNook doesn't take
-    /// the media keys from other apps at launch.
+    /// Whether TuneNook is in Now Playing. It stays out until a source is played, so it doesn't
+    /// take the media keys from other apps at launch, and leaves when the music session ends.
     private var claimed = false
 
     init(
@@ -96,6 +96,11 @@ final class NowPlayingController {
         Task { @MainActor [weak self] in
             guard let self else { return }
             DiagnosticLog.write(.music, "media key / Control Center: \(command) (active=\(self.sources.active.rawValue))")
+            // After Stop a late media key must not bring the music back.
+            guard self.sources.hasSession else {
+                DiagnosticLog.write(.music, "ignored \(command): no music session")
+                return
+            }
             if self.starts(command), let reason = self.playBlockReason() {
                 DiagnosticLog.write(.music, "ignored \(command): \(reason)")
                 return
@@ -120,6 +125,15 @@ final class NowPlayingController {
         let radioOn = radio.isOn
         let station = radio.currentStation
         let state = youtube.state
+        guard sources.hasSession else {
+            if claimed {
+                DiagnosticLog.write(.music, "Now Playing released: the music was stopped")
+                claimed = false
+                center.nowPlayingInfo = nil
+                center.playbackState = .stopped
+            }
+            return
+        }
         if !claimed, radioOn || state.isPlaying {
             DiagnosticLog.write(.music, "Now Playing claimed: TuneNook now gets the media keys")
         }

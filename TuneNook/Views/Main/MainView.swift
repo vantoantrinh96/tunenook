@@ -1,47 +1,35 @@
-import SwiftData
 import SwiftUI
 
-enum SidebarItem: Hashable {
-    case progress
-    case topic(Topic)
-
-    /// What to show given the topics that still exist: a topic deleted elsewhere (by an agent,
-    /// say) falls back to Progress instead of leaving its deleted model on screen.
-    func keeping(_ topics: [Topic]) -> SidebarItem {
-        guard case .topic(let topic) = self,
-              !topics.contains(where: { $0.persistentModelID == topic.persistentModelID })
-        else { return self }
-        return .progress
-    }
-}
-
 struct MainView: View {
-    @State private var selection: SidebarItem? = .progress
-    @Query private var topics: [Topic]
+    @Bindable var navigation: WindowNavigation
 
     var body: some View {
         NavigationSplitView {
-            TopicSidebar(selection: $selection)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230)
+            // An optional binding: a List may clear its selection, which then keeps the screen.
+            List(selection: Binding(get: { navigation.screen }, set: { if let new = $0 { navigation.screen = new } } as (MainScreen?) -> Void)) {
+                ForEach(MainScreen.allCases) { screen in
+                    Label(screen.title, systemImage: screen.symbol).tag(screen)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
+            .safeAreaInset(edge: .bottom) {
+                OpenSettingsButton {
+                    Label("Settings", systemImage: "gearshape")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Settings (⌘,)")
+                .padding(14)
+            }
         } detail: {
-            switch selection?.keeping(topics) {
-            case .progress:
-                StatsView()
-            case .topic(let topic):
-                TaskListView(topic: topic)
-                    .id(topic.persistentModelID)
-            case nil:
-                ContentUnavailableView(
-                    "Pick a topic",
-                    systemImage: "tray",
-                    description: Text("Group your to-dos into topics, then start a focus session on any task.")
-                )
+            switch navigation.screen {
+            case .focus: FocusView()
+            case .tasks: TasksView(navigation: navigation)
             }
         }
-        .frame(minWidth: 760, minHeight: 480)
-        .onChange(of: topics) {
-            selection = selection?.keeping(topics)
-        }
+        .frame(minWidth: 860, minHeight: 600)
         .onAppear(perform: activateApp)
     }
 }

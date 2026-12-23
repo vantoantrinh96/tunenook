@@ -70,10 +70,9 @@ final class SessionCoordinator {
                 guard let self, !self.engine.isActive else { return }
                 self.music.handle(.stopped)
             }
-        case (_, false):
+        case (_, _):
+            // The break is over, run out or skipped. If focus starts by itself, `.focus` follows.
             music.handle(.focusReady)
-        default:
-            break
         }
     }
 

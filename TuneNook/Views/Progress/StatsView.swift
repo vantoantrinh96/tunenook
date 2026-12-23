@@ -1,30 +1,61 @@
 import SwiftData
 import SwiftUI
 
-struct StatsView: View {
+/// Every topic's stats, folded away until asked for.
+struct ProgressSection: View {
+    @Binding var isOpen: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation { isOpen.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chart.bar.xaxis").foregroundStyle(ProgressPalette.accent)
+                    Text("Progress").font(.headline)
+                    Text("streak · history · deadlines · estimates")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                }
+                .padding(14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            if isOpen {
+                StatsView()
+                    .padding([.horizontal, .bottom], 14)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+    }
+}
+
+private struct StatsView: View {
     @Environment(GoalStore.self) private var goalStore
     @Query(filter: FocusSession.completedFocus) private var sessions: [FocusSession]
     @Query(sort: \Topic.createdAt) private var topics: [Topic]
     @Query(filter: #Predicate<TodoTask> { $0.isDone }) private var doneTasks: [TodoTask]
 
     var body: some View {
-        let progress = FocusProgress(sessions: sessions, goalStore: goalStore)
-        let snapshots = sessions.map { SessionSnapshot(endedAt: $0.endedAt, duration: $0.focusedDuration) }
-        ScrollView {
-            StatsContent(
-                progress: progress,
-                topics: topics,
-                doneTasks: doneTasks,
-                weeks: EstimateStats.weekly(snapshots, weeks: 12, today: progress.today, calendar: progress.calendar)
-            )
-        }
-        .navigationTitle("Progress")
-        .navigationSubtitle(goalSubtitle)
+        // Redrawn every minute, so a window left open overnight moves on to the new day.
+        TimelineView(.everyMinute) { content(now: $0.date) }
     }
 
-    private var goalSubtitle: String {
-        let goal = goalStore.current
-        return "Daily goal: \(goal.target) \(goal.unit)"
+    private func content(now: Date) -> some View {
+        let progress = FocusProgress(sessions: sessions, goalStore: goalStore, now: now)
+        let snapshots = sessions.map { SessionSnapshot(endedAt: $0.endedAt, duration: $0.focusedDuration) }
+        return StatsContent(
+            progress: progress,
+            topics: topics,
+            doneTasks: doneTasks,
+            weeks: EstimateStats.weekly(snapshots, weeks: 12, today: progress.today, calendar: progress.calendar)
+        )
     }
 }
 
@@ -54,11 +85,7 @@ struct StatsContent: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
-            card("Menu bar icons") {
-                IconCollectionView()
-            }
         }
-        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -67,7 +94,7 @@ struct StatsContent: View {
     private func tiles(_ progress: FocusProgress) -> some View {
         let goal = progress.todayGoal
         let total = progress.todayTotal
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 12) {
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), spacing: 12)], spacing: 12) {
             StatTile(title: "Today") {
                 HStack(spacing: 10) {
                     GoalRing(progress: goal.progress(total), lineWidth: 5)
@@ -163,7 +190,7 @@ private struct StatTile<Content: View>: View {
             content
         }
         .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import TuneNook
 
@@ -7,10 +8,12 @@ private final class FakeYouTube: YouTubePlayback {
     var isPlaying: Bool
     var pauses = 0
     var resumes = 0
+    var stops = 0
     var volume: Float = 1
     init(playing: Bool) { isPlaying = playing }
     func resume() { resumes += 1; isPlaying = true }
     func pause() { pauses += 1; isPlaying = false }
+    func stop() { stops += 1; isPlaying = false }
     func setVolume(_ volume: Float) { self.volume = volume }
 }
 
@@ -159,5 +162,86 @@ struct YouTubeMusicRulesTests {
         second.handle(.breakTime)
         #expect(other.pauses == 1)
         #expect(other.resumes == 1)
+    }
+
+    /// Paused by hand in a lowered break, YouTube isn't resumed at focus but must not stay quiet.
+    @MainActor @Test func focusRestoresVolumeEvenWhenPausedByHand() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        director.handle(.breakTime)
+        youtube.pause()
+        #expect(youtube.volume == MusicRules.breakVolume)
+        director.handle(.focus)
+        #expect(youtube.volume == 1)
+        #expect(youtube.resumes == 0)
+    }
+
+    @MainActor @Test func stopMusicForgetsTheTimerSuspension() {
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        director.handle(.breakTime)
+        director.handle(.paused)
+        #expect(director.youtubeSuspended)
+        director.stopMusic()
+        #expect(youtube.stops == 1)
+        #expect(youtube.volume == 1)
+        #expect(!director.youtubeSuspended)
+        director.handle(.focus)
+        #expect(youtube.resumes == 0)
+    }
+
+    @MainActor @Test func stopMusicTurnsOffTheRadioForGood() {
+        let radio = RadioPlayer(stations: [.init(id: "a", name: "A", subtitle: "", symbol: "leaf", url: URL(string: "http://127.0.0.1:9/a")!, source: "")])
+        let director = MusicDirector(radio: radio, rules: { MusicRules() })
+        radio.pick("a")
+        #expect(radio.isOn)
+        director.handle(.paused)
+        #expect(director.suspended)
+        director.stopMusic()
+        director.handle(.focus)
+        #expect(!radio.isOn)
+    }
+
+    /// A break that runs out leaves the timer idle by default, and the music must not stay quiet.
+    @MainActor @Test func musicIsBackAtFullVolumeWhenABreakRunsOut() throws {
+        let container = try ModelContainer(
+            for: Topic.self, TodoTask.self, FocusSession.self, configurations: .init(isStoredInMemoryOnly: true))
+        let youtube = FakeYouTube(playing: true)
+        let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
+        let engine = TimerEngine()
+        let coordinator = SessionCoordinator(
+            context: container.mainContext, engine: engine, goalStore: GoalStore(defaults: TestDefaults.make()),
+            rewards: RewardStore(defaults: TestDefaults.make()), notifications: NotificationService(),
+            celebrations: CelebrationCenter(), music: director)
+        coordinator.attach()
+        director.handle(.breakTime)
+        #expect(youtube.volume == MusicRules.breakVolume)
+        engine.onSessionEnded?(SessionRecord(
+            kind: .shortBreak, startedAt: .now.addingTimeInterval(-300), endedAt: .now,
+            activeDuration: 300, completed: true, task: nil))
+        #expect(youtube.volume == 1)
+        #expect(youtube.isPlaying)
+    }
+
+    @MainActor @Test func pickingTheStationOnAirKeepsTheBreakVolume() async {
+        let station = RadioStation(id: "a", name: "A", subtitle: "", symbol: "", url: URL(string: "http://127.0.0.1:9/none")!, source: "")
+        let radio = RadioPlayer(stations: [station])
+        radio.play(stationID: "a", volume: 0.3)
+        radio.pick("a")
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(radio.volume == 0.3)
+        radio.stop()
+    }
+
+    @MainActor @Test func radioPlaysAtTheUsersVolumeTimesTheRules() {
+        let station = RadioStation(id: "a", name: "A", subtitle: "", symbol: "", url: URL(string: "http://127.0.0.1:9/none")!, source: "")
+        let radio = RadioPlayer(stations: [station])
+        radio.userVolume = 0.5
+        radio.play(stationID: "a", volume: 0.3)
+        #expect(abs(radio.outputVolume - 0.15) < 0.001)
+        radio.userVolume = 1
+        #expect(abs(radio.outputVolume - 0.3) < 0.001)
+        #expect(radio.volume == 0.3)
+        radio.stop()
     }
 }

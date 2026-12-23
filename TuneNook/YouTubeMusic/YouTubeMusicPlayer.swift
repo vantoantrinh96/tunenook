@@ -23,8 +23,13 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     var isPlaying: Bool { state.isPlaying }
     /// Whether the page sees an AirPlay device to play on. Kept across songs, unlike `state`.
     private(set) var isAirPlayAvailable = false
-    /// Set by the timer rules: lower during a break. Applies on top of the page's own volume.
+    /// Set by the timer rules: lower during a break. Applies on top of the page's own volume
+    /// and `userVolume`.
     private(set) var volume: Float = 1
+    /// The user's own volume, 0–1.
+    @ObservationIgnored var userVolume: Float = 1 {
+        didSet { if userVolume != oldValue { applyVolume() } }
+    }
     /// Called right before playback may start: by `play(_:)`, `resume()`, `next()` and `previous()`.
     @ObservationIgnored var onWillPlay: (() -> Void)?
     /// Why a Now Playing card button that would start playback is ignored now (e.g. just after
@@ -32,6 +37,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     @ObservationIgnored var systemPlayBlockReason: (() -> String?)?
 
     private var request: PlaybackRequest?
+    @ObservationIgnored private var pendingSeek: PendingSeek?
     @ObservationIgnored private var nextRequestID = 0
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var stallCheck: Task<Void, Never>?
@@ -131,6 +137,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         log("next (from \(state.logDescription))")
+        pendingSeek = nil
         // The page starts playing when it skips, even from paused.
         onWillPlay?()
         wantsPaused = false
@@ -143,6 +150,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         log("previous (from \(state.logDescription))")
+        pendingSeek = nil
         onWillPlay?()
         wantsPaused = false
         run(PlayerBridgeScript.previous(), named: "previous")
@@ -152,10 +160,14 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         guard volume != self.volume else { return }
         log("volume \(self.volume) -> \(volume)")
         self.volume = volume
+        applyVolume()
+    }
+
+    private func applyVolume() {
         guard let webView else { return }
         // Pages loaded from now on start at this volume; the current one changes now.
         installUserScripts(in: webView.configuration.userContentController)
-        run(PlayerBridgeScript.setVolume(volume))
+        run(PlayerBridgeScript.setVolume(volume * userVolume))
     }
 
     /// Opens the AirPlay menu at `anchor`, a rect in screen coordinates such as the button that
@@ -173,6 +185,10 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             NSRect(x: anchor.midX - point.x, y: anchor.minY - 4 - (height - point.y),
                    width: window.frame.width, height: height),
             display: false)
+        // The main window would cover this one, and WebKit shows no menu for a covered view.
+        // It is transparent and lets clicks through, so nobody sees it on top.
+        window.level = .popUpMenu
+        window.orderFrontRegardless()
         NSApp.activate()
         airPlayMenuTask?.cancel()
         airPlayMenu = nil
@@ -191,8 +207,8 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             }
             try? await Task.sleep(for: .milliseconds(100))
             _ = try? await webView.evaluateJavaScript(PlayerBridgeScript.showAirPlayPicker())
-            // The menu is a popover window of this app. The menu bar panel sits at the pop-up menu
-            // level, so the menu goes one above it once it is up.
+            // The menu is a popover window of this app. It goes above every other
+            // window once it is up.
             for _ in 0..<10 where self.airPlayMenu == nil {
                 try? await Task.sleep(for: .milliseconds(100))
                 self.airPlayMenu = NSApp.windows.first {
@@ -209,6 +225,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             }
             guard !Task.isCancelled else { return }
             self.airPlayMenu = nil
+            window.level = .normal
             window.setFrame(Self.offscreenFrame, display: false)
         }
     }
@@ -220,6 +237,12 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     func seek(to seconds: Double) {
         log("seek to \(Int(seconds))s")
+        if webView != nil, status == .ready, seconds.isFinite {
+            // Shown right away: the page's next report is up to 2 s off.
+            let target = max(0, state.duration > 0 ? min(seconds, state.duration) : seconds)
+            pendingSeek = PendingSeek(target: target, videoID: state.videoID, askedAt: Date())
+            state.currentTime = target
+        }
         run(PlayerBridgeScript.seek(seconds), named: "seek")
     }
 
@@ -229,6 +252,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         log("stop: unloading the page")
         pause()
         request = nil
+        pendingSeek = nil
         cancelTimers()
         state = PlayerState()
         status = .idle
@@ -313,7 +337,13 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     private func apply(_ newState: PlayerState, status newStatus: Status) {
         if newStatus != status { log("status \(status) -> \(newStatus)") }
-        state = newState
+        if let seek = pendingSeek {
+            let result = seek.resolve(newState, now: Date())
+            state = result.state
+            if result.isOver { pendingSeek = nil }
+        } else {
+            state = newState
+        }
         if status == .loading, newStatus == .ready {
             watchdog?.cancel()
             startStallCheck(from: newState)
@@ -344,6 +374,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     /// Resets the state and fails the request if it is still loading after `loadTimeout`.
     private func startLoading() {
         cancelTimers()
+        pendingSeek = nil
         state = PlayerState()
         status = .loading
         lastRejected = nil
@@ -435,7 +466,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     private func installUserScripts(in content: WKUserContentController) {
         content.removeAllUserScripts()
         content.addUserScript(WKUserScript(
-            source: PlayerBridgeScript.volumeOverride(volume), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: PlayerBridgeScript.volumeOverride(volume * userVolume), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(
             source: PlayerBridgeScript.mediaSessionOverride, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(
@@ -465,7 +496,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.isExcludedFromWindowsMenu = true
-        window.collectionBehavior = [.transient, .ignoresCycle]
+        window.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         window.contentView = webView
         window.orderFrontRegardless()
 

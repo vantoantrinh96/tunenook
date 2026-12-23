@@ -106,7 +106,6 @@ struct SyncSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
         .alert(firstSyncTitle, isPresented: awaitingChoice) {
             Button("Use This Mac's") { Task { await controller.resolveFirstSync(useThisMac: true) } }
             Button(SyncStatusText.useOtherButton(activeDeviceNames: activeDeviceNames)) {

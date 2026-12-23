@@ -42,4 +42,39 @@ struct MusicSourcesTests {
         #expect(youtubePauses == 0)
         #expect(MusicSources(defaults: defaults, stopRadio: {}, pauseYouTube: {}).shown == .radio)
     }
+
+    @Test func sessionLastsFromPlayToStop() {
+        let sources = MusicSources(defaults: TestDefaults.make(), stopRadio: {}, pauseYouTube: {})
+        #expect(!sources.hasSession)
+        sources.willPlay(.radio)
+        #expect(sources.hasSession)
+        sources.endSession()
+        #expect(!sources.hasSession)
+    }
+
+    @Test func signOutEndsOnlyAYouTubeSession() {
+        let sources = MusicSources(defaults: TestDefaults.make(), stopRadio: {}, pauseYouTube: {})
+        sources.willPlay(.youtube)
+        sources.resetToRadio()
+        #expect(!sources.hasSession)
+        sources.willPlay(.radio)
+        sources.resetToRadio()
+        #expect(sources.hasSession)
+    }
+
+    @Test func volumeIsRememberedClampedAndReported() {
+        let defaults = TestDefaults.make()
+        let sources = MusicSources(defaults: defaults, stopRadio: {}, pauseYouTube: {})
+        var reported: [Float] = []
+        sources.onVolumeChange = { reported.append($0) }
+        #expect(sources.volume == 1)
+        sources.volume = 0.4
+        #expect(reported == [0.4])
+        #expect(MusicSources(defaults: defaults, stopRadio: {}, pauseYouTube: {}).volume == 0.4)
+        sources.volume = 2
+        #expect(sources.volume == 1)
+        sources.volume = -1
+        #expect(sources.volume == 0)
+        #expect(MusicSources(defaults: defaults, stopRadio: {}, pauseYouTube: {}).volume == 0)
+    }
 }

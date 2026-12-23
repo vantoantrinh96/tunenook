@@ -88,7 +88,6 @@ struct AgentsSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear { portText = String(controller.port) }
         .onChange(of: controller.port) { portText = String(controller.port) }
         .alert("Regenerate the token?", isPresented: $confirmRegenerate) {

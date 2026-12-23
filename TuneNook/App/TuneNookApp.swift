@@ -6,6 +6,7 @@ struct TuneNookApp: App {
     private let container: ModelContainer
     private let notifications: NotificationService
     private let coordinator: SessionCoordinator
+    private let stopMusic: StopMusicAction
     private let awayMonitor: AwayMonitor
     private let nowPlaying: NowPlayingController
     private let systemEventLog: SystemEventLog
@@ -23,6 +24,7 @@ struct TuneNookApp: App {
     @State private var musicSources: MusicSources
     @State private var youTubePlayer: YouTubeMusicPlayer
     @State private var musicSearch: MusicSearchModel
+    @State private var navigation = WindowNavigation()
 
     init() {
         let container: ModelContainer
@@ -53,6 +55,12 @@ struct TuneNookApp: App {
         youTubePlayer.onWillPlay = { [weak musicSources] in musicSources?.willPlay(.youtube) }
         let director = MusicDirector(radio: radio, youtube: youTubePlayer)
         directorBox.director = director
+        radio.userVolume = musicSources.volume
+        youTubePlayer.userVolume = musicSources.volume
+        musicSources.onVolumeChange = { [weak radio, weak youTubePlayer] in
+            radio?.userVolume = $0
+            youTubePlayer?.userVolume = $0
+        }
         let coordinator = SessionCoordinator(
             context: container.mainContext,
             engine: engine,
@@ -120,6 +128,10 @@ struct TuneNookApp: App {
         self.container = container
         self.notifications = notifications
         self.coordinator = coordinator
+        self.stopMusic = StopMusicAction { [weak director, weak musicSources] in
+            director?.stopMusic()
+            musicSources?.endSession()
+        }
         self.awayMonitor = awayMonitor
         self.nowPlaying = nowPlaying
         self.systemEventLog = systemEventLog
@@ -140,7 +152,18 @@ struct TuneNookApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView()
+            MenuBarMenu()
+                .environment(updater)
+                .environment(syncController)
+        } label: {
+            MenuBarLabel(engine: engine, rewards: rewards)
+        }
+        .menuBarExtraStyle(.menu)
+
+        Window("TuneNook", id: WindowID.main) {
+            MainView(navigation: navigation)
+                .background(DockIconWhileOpen())
+                .environment(navigation)
                 .environment(engine)
                 .environment(radio)
                 .environment(musicSources)
@@ -149,24 +172,10 @@ struct TuneNookApp: App {
                 .environment(musicSearch)
                 .environment(goalStore)
                 .environment(rewards)
-                .environment(updater)
-                .environment(syncController)
-                .modelContainer(container)
-        } label: {
-            MenuBarLabel(engine: engine, rewards: rewards)
-        }
-        .menuBarExtraStyle(.window)
-
-        Window("TuneNook", id: WindowID.main) {
-            MainView()
-                .environment(engine)
-                .environment(radio)
-                .environment(musicSources)
-                .environment(goalStore)
-                .environment(rewards)
+                .environment(\.stopMusic, stopMusic)
                 .modelContainer(container)
         }
-        .defaultSize(width: 820, height: 560)
+        .defaultSize(width: 1000, height: 820)
 
         Settings {
             SettingsView()
@@ -188,14 +197,6 @@ struct TuneNookApp: App {
                 .environment(youTubeAccount)
         }
         .windowResizability(.contentSize)
-
-        Window("Choose music", id: WindowID.chooseMusic) {
-            ChooseMusicView()
-                .environment(musicSearch)
-                .environment(youTubePlayer)
-                .environment(musicSources)
-        }
-        .defaultSize(width: 420, height: 520)
     }
 }
 
@@ -206,12 +207,33 @@ private final class DirectorBox {
 
 enum WindowID {
     static let main = "main"
+    /// The name SwiftUI gives its own Settings window.
+    static let settings = "com_apple_SwiftUI_Settings_window"
     static let youtubeSignIn = "youtube-sign-in"
-    static let chooseMusic = "choose-music"
 }
 
-/// Brings a window of an `LSUIElement` app to the front.
+/// Asks macOS to make TuneNook the active app. It may refuse while another app is in use, so a window
+/// opened from the menu bar also needs `bringWindowForward`.
 @MainActor
 func activateApp() {
     NSApp.activate()
+}
+
+/// Puts a window above other apps' windows and makes it key, once SwiftUI has opened it.
+@MainActor
+func bringWindowForward(id: String) {
+    // The window exists only after this run-loop turn.
+    Task { @MainActor in
+        guard let window = NSApp.windows.first(where: { isWindow($0.identifier?.rawValue, for: id) }) else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.orderFrontRegardless()
+        window.makeKey()
+        activateApp()
+    }
+}
+
+/// SwiftUI names a window after its scene's ID, on some versions with a suffix like `-AppWindow-1`.
+func isWindow(_ identifier: String?, for id: String) -> Bool {
+    guard let identifier else { return false }
+    return identifier == id || identifier.hasPrefix(id + "-AppWindow")
 }
