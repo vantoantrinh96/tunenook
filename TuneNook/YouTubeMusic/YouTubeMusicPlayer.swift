@@ -37,6 +37,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     @ObservationIgnored var systemPlayBlockReason: (() -> String?)?
 
     private var request: PlaybackRequest?
+    @ObservationIgnored private var pendingSeek: PendingSeek?
     @ObservationIgnored private var nextRequestID = 0
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var stallCheck: Task<Void, Never>?
@@ -136,6 +137,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         log("next (from \(state.logDescription))")
+        pendingSeek = nil
         // The page starts playing when it skips, even from paused.
         onWillPlay?()
         wantsPaused = false
@@ -148,6 +150,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
             return
         }
         log("previous (from \(state.logDescription))")
+        pendingSeek = nil
         onWillPlay?()
         wantsPaused = false
         run(PlayerBridgeScript.previous(), named: "previous")
@@ -234,6 +237,12 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     func seek(to seconds: Double) {
         log("seek to \(Int(seconds))s")
+        if webView != nil, status == .ready, seconds.isFinite {
+            // Shown right away: the page's next report is up to 2 s off.
+            let target = max(0, state.duration > 0 ? min(seconds, state.duration) : seconds)
+            pendingSeek = PendingSeek(target: target, videoID: state.videoID, askedAt: Date())
+            state.currentTime = target
+        }
         run(PlayerBridgeScript.seek(seconds), named: "seek")
     }
 
@@ -243,6 +252,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         log("stop: unloading the page")
         pause()
         request = nil
+        pendingSeek = nil
         cancelTimers()
         state = PlayerState()
         status = .idle
@@ -327,7 +337,13 @@ final class YouTubeMusicPlayer: YouTubePlayback {
 
     private func apply(_ newState: PlayerState, status newStatus: Status) {
         if newStatus != status { log("status \(status) -> \(newStatus)") }
-        state = newState
+        if let seek = pendingSeek {
+            let result = seek.resolve(newState, now: Date())
+            state = result.state
+            if result.isOver { pendingSeek = nil }
+        } else {
+            state = newState
+        }
         if status == .loading, newStatus == .ready {
             watchdog?.cancel()
             startStallCheck(from: newState)
@@ -358,6 +374,7 @@ final class YouTubeMusicPlayer: YouTubePlayback {
     /// Resets the state and fails the request if it is still loading after `loadTimeout`.
     private func startLoading() {
         cancelTimers()
+        pendingSeek = nil
         state = PlayerState()
         status = .loading
         lastRejected = nil
