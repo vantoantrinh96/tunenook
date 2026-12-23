@@ -24,10 +24,16 @@ struct MainView: View {
                 .padding(14)
             }
         } detail: {
-            switch navigation.screen {
-            case .focus: FocusView()
-            case .tasks: TasksView(navigation: navigation)
+            VStack(spacing: 0) {
+                // Stands in for the toolbar's own line, and keeps content from scrolling under the title.
+                Divider()
+                switch navigation.screen {
+                case .focus: FocusView()
+                case .tasks: TasksView(navigation: navigation)
+                }
             }
+            // The system draws this background a few points over the sidebar's edge.
+            .toolbarBackground(.hidden, for: .windowToolbar)
         }
         .frame(minWidth: 860, minHeight: 600)
         .onAppear(perform: activateApp)
