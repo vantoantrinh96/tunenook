@@ -81,7 +81,7 @@ Quit TuneNook         ⌘Q
 ### Thanh phát nhạc
 ```
 [bìa] Tên bài        (AirPlay) ⏮ ▶ ⏭ 🔊                 [■ Stop]
-      Nghệ sĩ         26:56 ━━━━━━━━━●── -2:03
+      Nghệ sĩ         26:56 ━━━━━━━━━●── 28:59
 ```
 - Nổi ở đáy màn Focus, chỉ ở màn này. Phần nhạc cuộn bên trên, không bị che dòng cuối.
 - Hiện **nguồn phát gần nhất** (`MusicSources.active`), kể cả khi đang xem danh sách của nguồn kia.

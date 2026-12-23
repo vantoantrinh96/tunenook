@@ -198,7 +198,7 @@ private struct YouTubeControls: View {
                     }
                     .controlSize(.mini)
                     .accessibilityLabel("Position")
-                    Text("-" + PlaybackClock.text(max(0, duration - now)))
+                    Text(PlaybackClock.text(duration))
                 }
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
