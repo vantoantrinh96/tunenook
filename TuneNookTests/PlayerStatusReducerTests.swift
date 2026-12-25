@@ -61,6 +61,36 @@ struct PlayerStatusReducerTests {
         #expect(result == .init(accept: true, status: .ready))
     }
 
+    private static let failed = Status.failed(YouTubeMusicPlayer.loadFailedMessage)
+
+    @Test func aFailedSongThatPlaysAfterAllIsReady() {
+        let request = PlaybackRequest(id: 1, item: Self.song, previousVideoID: "old")
+        let result = PlayerStatusReducer.receive(Self.state("new", time: 23), request: request, status: Self.failed)
+        #expect(result == .init(accept: true, status: .ready))
+    }
+
+    @Test func aFailedPlaylistThatPlaysAfterAllIsReady() {
+        let request = PlaybackRequest(id: 1, item: Self.playlist, previousVideoID: "old", previousTime: 95)
+        let result = PlayerStatusReducer.receive(Self.state("first"), request: request, status: Self.failed)
+        #expect(result == .init(accept: true, status: .ready))
+    }
+
+    @Test(arguments: [song, playlist])
+    func thePreviousSongPlayingOnKeepsTheFailure(item: YTMItem) {
+        // Its state is still taken: it is what sounds, so the user must be able to pause it.
+        let request = PlaybackRequest(id: 1, item: item, previousVideoID: "old", previousTime: 95)
+        let result = PlayerStatusReducer.receive(Self.state("old", time: 120), request: request, status: Self.failed)
+        #expect(result == .init(accept: true, status: Self.failed))
+    }
+
+    @Test func aFailedSongThatIsntPlayingStaysFailed() {
+        let request = PlaybackRequest(id: 1, item: Self.song, previousVideoID: nil)
+        let paused = PlayerStatusReducer.receive(Self.state("new", playing: false), request: request, status: Self.failed)
+        #expect(paused == .init(accept: true, status: Self.failed))
+        let empty = PlayerStatusReducer.receive(Self.state("new", duration: 0), request: request, status: Self.failed)
+        #expect(empty == .init(accept: true, status: Self.failed))
+    }
+
     @Test func statesAreIgnoredAfterStop() {
         let result = PlayerStatusReducer.receive(Self.state("new"), request: nil, status: .idle)
         #expect(result == .init(accept: false, status: .idle))

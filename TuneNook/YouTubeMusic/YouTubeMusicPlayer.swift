@@ -344,7 +344,8 @@ final class YouTubeMusicPlayer: YouTubePlayback {
         } else {
             state = newState
         }
-        if status == .loading, newStatus == .ready {
+        // From `.loading`, or from `.failed` when the page loads after all.
+        if status != .ready, newStatus == .ready {
             watchdog?.cancel()
             startStallCheck(from: newState)
             startAutoplayCheck()
