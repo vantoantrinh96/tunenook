@@ -21,6 +21,12 @@ enum PlayerStatusReducer {
 
     static func receive(_ incoming: PlayerState, request: PlaybackRequest?, status: YouTubeMusicPlayer.Status) -> Result {
         guard let request else { return Result(accept: false, status: status) }
+        if case .failed = status {
+            // The page can still load after the request was given up on. Only the requested item
+            // playing clears the failure, but any state is taken: it is what the user hears.
+            let recovered = incoming.isPlaying && incoming.duration > 0 && !isStale(incoming, for: request)
+            return Result(accept: true, status: recovered ? .ready : status)
+        }
         guard status == .loading else { return Result(accept: true, status: status) }
         if isStale(incoming, for: request) { return Result(accept: false, status: status) }
         return Result(accept: true, status: incoming.duration > 0 ? .ready : .loading)
@@ -70,7 +76,7 @@ enum PlayerStatusReducer {
         return now.isPlaying && moved >= 0 && moved < 1
     }
 
-    /// While loading: for a song, a state from any other song; for a playlist, the previous
+    /// Until the request is ready: for a song, a state from any other song; for a playlist, the previous
     /// song carrying on from where it was.
     private static func isStale(_ incoming: PlayerState, for request: PlaybackRequest) -> Bool {
         guard let reported = incoming.videoID else { return false }
