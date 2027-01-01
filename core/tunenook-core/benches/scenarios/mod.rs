@@ -1,4 +1,4 @@
-//! What `benches/store.rs` measures and `tests/budgets.rs` holds to its budget: the store's calls on
+//! What `benches/store.rs` and `benches/sync.rs` measure and `tests/budgets.rs` holds to its budget: the store's calls on
 //! ten years of data.
 //!
 //! Each scenario starts from the original store, whichever ran before it: `Original::restore` is
@@ -17,6 +17,7 @@ use tunenook_core::core::{
     Core, GoalKind, NewTask, OpenConfig, SessionFilter, SettingKey, SettingValue, TaskPatch,
     TaskRow, TopicRow,
 };
+use tunenook_core::sync::DeviceSnapshot;
 use tunenook_core::testkit::{self, Original};
 
 const MINUTE_MS: i64 = 60_000;
@@ -30,6 +31,8 @@ const COMMAND: Option<Duration> = Some(Duration::from_millis(1));
 const CASCADE: Option<Duration> = Some(Duration::from_millis(100));
 const QUERY: Option<Duration> = Some(Duration::from_millis(5));
 const OPEN: Option<Duration> = Some(Duration::from_millis(20));
+const ENCODE: Option<Duration> = Some(Duration::from_millis(60));
+const DECODE: Option<Duration> = Some(Duration::from_millis(80));
 const IDLE_TICK: Option<Duration> = Some(Duration::from_micros(50));
 
 /// Before which runs the store is put back as it was.
@@ -294,6 +297,33 @@ impl Store {
             }),
             ..scenario
         }
+    }
+}
+
+/// The same ten years as a snapshot and as its file, and what sync does with those.
+pub struct SnapshotFile {
+    snapshot: DeviceSnapshot,
+    bytes: Vec<u8>,
+}
+
+impl SnapshotFile {
+    pub fn new() -> Self {
+        let snapshot = testkit::snapshot(&testkit::ten_years(1));
+        let bytes = snapshot.encode().expect("a file");
+        Self { snapshot, bytes }
+    }
+
+    pub fn scenarios(&self) -> Vec<Scenario<'_>> {
+        vec![
+            Scenario {
+                budget: ENCODE,
+                ..query("snapshot_encode", || self.snapshot.encode())
+            },
+            Scenario {
+                budget: DECODE,
+                ..query("snapshot_decode", || DeviceSnapshot::decode(&self.bytes))
+            },
+        ]
     }
 }
 

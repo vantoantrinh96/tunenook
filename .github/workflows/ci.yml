@@ -101,8 +101,8 @@ jobs:
         timeout-minutes: 5
         run: |
           set -o pipefail
-          cargo bench --locked -p tunenook-core --features testkit --bench timer --bench store \
-            -- --quick | tee "$RUNNER_TEMP/bench.txt"
+          cargo bench --locked -p tunenook-core --features testkit \
+            --bench timer --bench store --bench sync -- --quick | tee "$RUNNER_TEMP/bench.txt"
           {
             echo '### Core benchmarks'
             echo '```'

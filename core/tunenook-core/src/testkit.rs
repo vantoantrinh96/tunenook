@@ -9,6 +9,8 @@
     reason = "test support stops at the first surprise"
 )]
 
+use std::collections::BTreeMap;
+
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 
@@ -16,6 +18,7 @@ use crate::core::{Area, Core};
 use crate::error::CoreError;
 use crate::stats::days;
 use crate::store;
+use crate::sync::{DeviceSnapshot, SyncGoal, SyncMeta, SyncSession, SyncTask, SyncTopic};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -519,6 +522,63 @@ fn goals(random: &mut Random) -> Vec<Goal> {
             }
         })
         .collect()
+}
+
+/// The data as the file of one Mac, with no settings or icons.
+pub fn snapshot(data: &GeneratedData) -> DeviceSnapshot {
+    let meta = |stamp: &Stamp| SyncMeta {
+        modified_at_ms: stamp.modified_at_ms,
+        modified_by: stamp.modified_by.to_owned(),
+        deleted: stamp.deleted,
+    };
+    let topics = data.topics.iter().map(|topic| SyncTopic {
+        id: topic.id.clone(),
+        meta: meta(&topic.stamp),
+        name: topic.name.clone(),
+        color_hex: topic.color_hex.to_owned(),
+        created_at_ms: topic.created_at_ms,
+        merged_into: topic.merged_into.clone(),
+    });
+    let tasks = data.tasks.iter().map(|task| SyncTask {
+        id: task.id.clone(),
+        meta: meta(&task.stamp),
+        title: task.title.clone(),
+        estimated_sessions: task.estimated_sessions,
+        is_done: task.is_done,
+        created_at_ms: task.created_at_ms,
+        completed_at_ms: task.completed_at_ms,
+        deadline_ms: task.deadline_ms,
+        topic_id: Some(task.topic_id.clone()),
+    });
+    let sessions = data.sessions.iter().map(|session| SyncSession {
+        id: session.id.clone(),
+        meta: meta(&session.stamp),
+        kind: session.kind.to_owned(),
+        started_at_ms: session.started_at_ms,
+        ended_at_ms: session.ended_at_ms,
+        active_seconds: session.active_ms as f64 / 1000.0,
+        completed: session.completed,
+        task_id: session.task_id.clone(),
+    });
+    let goals = data.goals.iter().map(|goal| SyncGoal {
+        day_ms: goal.day_ms,
+        meta: meta(&goal.stamp),
+        kind: goal.kind.to_owned(),
+        target: goal.target,
+    });
+    DeviceSnapshot {
+        format_version: DeviceSnapshot::CURRENT_FORMAT,
+        device_id: DEVICES[0].to_owned(),
+        device_name: "MacBook Pro".to_owned(),
+        app_version: "1.0.0".to_owned(),
+        exported_at_ms: data.now_ms,
+        topics: topics.collect(),
+        tasks: tasks.collect(),
+        sessions: sessions.collect(),
+        settings: BTreeMap::new(),
+        goals: goals.collect(),
+        unlocked_icons: Vec::new(),
+    }
 }
 
 /// Puts the data into a new store, in one transaction. Stops if the derived columns then are not
