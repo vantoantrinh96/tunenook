@@ -6,9 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::settings::SyncedSettings;
 use crate::core::{Area, Core};
 use crate::error::CoreError;
-use crate::locale::Locale;
-
-const HOUR_MS: i64 = 3_600_000;
+use crate::stats::{calendar, days};
 
 /// What a goal counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +63,7 @@ impl Core {
         let locale = self.locale();
         self.write(|tx| {
             let hour = SyncedSettings::read(tx)?.day_start_hour;
-            let today = focus_day(&locale, now_ms, hour);
+            let today = calendar::focus_day(now_ms, &locale, hour);
             // The goal that stays in force if today has no entry of its own.
             let needs_entry = last_goal(tx, today.saturating_sub(1))? != Some(goal);
             let mut changed = tx
@@ -88,6 +86,7 @@ impl Core {
                     .execute(params![today, kind.name(), target, now_ms, device_id])?;
             }
             if changed > 0 {
+                days::forget_streak_from(tx, today)?;
                 tx.changed(Area::Goals);
             }
             Ok(())
@@ -96,7 +95,7 @@ impl Core {
 }
 
 /// The goal of the last entry up to `day`. An entry of a kind this version does not know counts as
-/// not there, and a target out of range as the nearest one.
+/// not there.
 fn last_goal(c: &Connection, day: i64) -> Result<Option<Goal>, CoreError> {
     let entry = c
         .prepare_cached(
@@ -108,18 +107,41 @@ fn last_goal(c: &Connection, day: i64) -> Result<Option<Goal>, CoreError> {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })
         .optional()?;
-    Ok(entry.and_then(|(kind, target)| {
-        Some(Goal {
-            kind: GoalKind::from_name(&kind)?,
-            target: u32::try_from(target.max(0)).unwrap_or(u32::MAX),
-        })
-    }))
+    Ok(entry.and_then(|(kind, target)| goal(&kind, target)))
 }
 
-/// The start of the focus day `ms` counts for. With a `day_start_hour` of 4, work done at 2 AM
-/// still belongs to the day before.
-fn focus_day(locale: &Locale, ms: i64, day_start_hour: i64) -> i64 {
-    locale.start_of_day(ms.saturating_sub(day_start_hour.saturating_mul(HOUR_MS)))
+/// Every goal set, by the day it counts from.
+pub(crate) struct GoalHistory(Vec<(i64, Goal)>);
+
+impl GoalHistory {
+    pub(crate) fn read(c: &Connection) -> Result<Self, CoreError> {
+        let entries = c
+            .prepare_cached(
+                "SELECT day, kind, target FROM goals
+                 WHERE deleted = 0 AND kind IN ('minutes', 'sessions') ORDER BY day",
+            )?
+            .query_map([], |row| {
+                let goal = goal(&row.get::<_, String>(1)?, row.get(2)?);
+                Ok((row.get(0)?, goal.unwrap_or_default()))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(Self(entries))
+    }
+
+    /// The goal in force on `day`.
+    pub(crate) fn on(&self, day: i64) -> Goal {
+        let later = self.0.partition_point(|(from, _)| *from <= day);
+        let entry = later.checked_sub(1).and_then(|last| self.0.get(last));
+        entry.map_or(Goal::default(), |(_, goal)| *goal)
+    }
+}
+
+/// An entry as the store has it. A target out of range counts as the nearest one.
+fn goal(kind: &str, target: i64) -> Option<Goal> {
+    Some(Goal {
+        kind: GoalKind::from_name(kind)?,
+        target: u32::try_from(target.max(0)).unwrap_or(u32::MAX),
+    })
 }
 
 #[cfg(test)]

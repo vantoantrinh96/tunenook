@@ -15,6 +15,7 @@ pub mod error;
 mod locale;
 pub mod music;
 pub mod rewards;
+mod stats;
 mod store;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;

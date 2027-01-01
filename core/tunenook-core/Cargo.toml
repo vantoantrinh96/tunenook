@@ -14,6 +14,8 @@ testkit = []
 [dependencies]
 # Only the bundled time zone database, never the host's, so every platform computes the same days.
 jiff = { version = "1.2.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# The same database, for its version: days kept in the store are counted anew when it changes.
+jiff-tzdb = "1.0.1"
 # SQLite is compiled in, so every platform runs the same version and none needs it installed.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
 uuid = { version = "1.30.1", features = ["v4"] }
@@ -21,7 +23,8 @@ uuid = { version = "1.30.1", features = ["v4"] }
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.158"
+# Exact doubles: the golden files are compared to the last bit.
+serde_json = { version = "1.0.158", features = ["float_roundtrip"] }
 tempfile = "3.27.0"
 
 [[bench]]

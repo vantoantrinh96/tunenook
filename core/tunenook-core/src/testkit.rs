@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::core::{Area, Core};
 use crate::error::CoreError;
+use crate::stats::days;
 use crate::store;
 
 const MINUTE_MS: i64 = 60_000;
@@ -526,6 +527,7 @@ pub fn fill(core: &Core, data: &GeneratedData) {
     core.write(|tx| {
         insert(tx, data)?;
         store::resolve(tx)?;
+        days::forget(tx)?;
         for area in [Area::Topics, Area::Tasks, Area::Sessions, Area::Goals] {
             tx.changed(area);
         }
@@ -670,7 +672,7 @@ impl Original {
                 "DELETE FROM unlocked_icons WHERE id NOT IN (SELECT id FROM temp.kept_icons)",
             )?
             .execute([])?;
-            Ok(())
+            days::forget(tx)
         })
         .unwrap();
     }

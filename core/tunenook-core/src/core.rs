@@ -20,10 +20,12 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::error::CoreError;
 use crate::locale::Locale;
+use crate::stats::days::{self, Rules};
 use crate::store::{self, meta};
 use crate::timer::{self, Timer, TimerSettings, TimerState};
 
 pub use crate::rewards::Celebration as CelebrationEvent;
+pub use crate::stats::progress::{DayCell, FREEZE_EVERY, MAX_FREEZES, Progress};
 pub use crate::store::goals::{Goal, GoalKind};
 pub use crate::store::icons::RewardState;
 pub use crate::store::sessions::{SessionFilter, SessionPage, SessionRow};
@@ -161,6 +163,21 @@ impl Core {
         body(&lock(&self.connection))
     }
 
+    /// Runs `body` like `read`, with the day tables up to date. If they are not, they are rebuilt
+    /// first, in a transaction of their own that nobody is told of.
+    pub(crate) fn read_stats<T>(
+        &self,
+        now_ms: i64,
+        body: impl FnOnce(&Connection, &Rules) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let mut connection = lock(&self.connection);
+        let rules = Rules::read(&connection, self.locale())?;
+        if !days::are_current(&connection, &rules)? {
+            self.transact(&mut connection, |tx| days::rebuild(tx, &rules, now_ms))?;
+        }
+        body(&connection, &rules)
+    }
+
     /// A copy of the timer as the last command left it.
     pub(crate) fn timer(&self) -> Timer {
         lock(&self.timer).clone()
@@ -204,7 +221,7 @@ impl Core {
             let (events, areas) = if events.iter().any(ended) {
                 self.transact(&mut connection, |tx| {
                     tx.timer = timer;
-                    store::timer::save_ended(tx, events, now_ms, &self.device_id)
+                    store::timer::save_ended(tx, events, now_ms, &self.device_id, self.locale())
                 })?
             } else {
                 let events = events.into_iter().map(Into::into).collect();

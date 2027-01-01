@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 use crate::core::{Area, ChangeListener, Core, OpenConfig};
 use crate::error::CoreError;
+use crate::stats::days;
 use crate::store::resolve::resolve;
 use crate::store::tasks::{NewTask, TaskRow};
 
@@ -123,6 +124,7 @@ pub(crate) fn insert_session(
              VALUES (?1, ?2, 0, 1500000, 1500, ?3, ?4, 1, 'other', 0)",
             rusqlite::params![id, kind, completed, task_id],
         )?;
+        days::forget(tx)?;
         resolve(tx)
     })
     .unwrap();

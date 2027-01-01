@@ -39,7 +39,6 @@ impl Locale {
     }
 
     /// 1 is Sunday and 7 is Saturday.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the day math to come"))]
     pub(crate) fn first_weekday(&self) -> u8 {
         self.first_weekday
     }
@@ -59,7 +58,6 @@ impl Locale {
     /// starts at 01:00 the result is 01:00 too: pass it to `start_of_day` if a day start is needed.
     /// A day the zone skipped altogether (Pacific/Apia, 30 December 2011) still counts as one and
     /// gives the start of the day after it, where `Calendar` leaves it out of the count.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the day math to come"))]
     pub(crate) fn add_days(&self, day_start_ms: i64, days: i64) -> i64 {
         Span::new()
             .try_days(days)
@@ -71,6 +69,36 @@ impl Locale {
                 Timestamp::MAX
             })
             .as_millisecond()
+    }
+
+    /// How many dates lie between two instants, negative if `end_ms` is the earlier one.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the stats to come"))]
+    pub(crate) fn dates_between(&self, start_ms: i64, end_ms: i64) -> i64 {
+        let days = self.zoned(start_ms).date().until(self.zoned(end_ms).date());
+        // A span of two dates is in days.
+        days.map_or(0, |span| i64::from(span.get_days()))
+    }
+
+    /// The day of the week, from 1 (Sunday) to 7 (Saturday).
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the weekly totals to come"))]
+    pub(crate) fn weekday(&self, ms: i64) -> i64 {
+        i64::from(self.zoned(ms).weekday().to_sunday_one_offset())
+    }
+
+    /// The instants after `after_ms` at which the zone changes its offset or its name for it.
+    pub(crate) fn clock_changes(&self, after_ms: i64) -> impl Iterator<Item = i64> {
+        self.time_zone
+            .following(self.zoned(after_ms).timestamp())
+            .map(|change| change.timestamp().as_millisecond())
+    }
+
+    /// Names the days' boundaries: two locales with the same name have the same ones.
+    pub(crate) fn day_rules(&self) -> String {
+        let zone = match self.time_zone.iana_name() {
+            Some(name) => name.to_owned(),
+            None => self.time_zone.to_offset(Timestamp::UNIX_EPOCH).to_string(),
+        };
+        format!("{zone} {}", jiff_tzdb::VERSION)
     }
 
     fn zoned(&self, ms: i64) -> ZonedDateTime {

@@ -238,10 +238,12 @@ mod tests {
                     "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
                 ),
                 [
+                    "focus_days",
                     "goals",
                     "meta",
                     "sessions",
                     "settings",
+                    "streak_days",
                     "tasks",
                     "topics",
                     "unlocked_icons"
@@ -317,6 +319,15 @@ mod tests {
         assert_eq!(
             columns("settings"),
             format!("key TEXT, value TEXT, {STAMP}")
+        );
+        assert_eq!(
+            columns("focus_days"),
+            "day INTEGER, seconds REAL, sessions INTEGER"
+        );
+        assert_eq!(
+            columns("streak_days"),
+            "day INTEGER, frozen INTEGER, current INTEGER, longest INTEGER, freezes INTEGER, \
+             met_days INTEGER"
         );
         assert_eq!(columns("unlocked_icons"), "id TEXT");
         assert_eq!(columns("meta"), "key TEXT, value TEXT");

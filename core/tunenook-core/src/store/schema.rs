@@ -79,6 +79,21 @@ CREATE TABLE settings (
     deleted INTEGER NOT NULL
 );
 
+-- Worked out from the sessions and goals, and never in a snapshot; see `stats::days`.
+CREATE TABLE focus_days (
+    day INTEGER NOT NULL PRIMARY KEY,
+    seconds REAL NOT NULL,
+    sessions INTEGER NOT NULL
+);
+CREATE TABLE streak_days (
+    day INTEGER NOT NULL PRIMARY KEY,
+    frozen INTEGER NOT NULL,
+    current INTEGER NOT NULL,
+    longest INTEGER NOT NULL,
+    freezes INTEGER NOT NULL,
+    met_days INTEGER NOT NULL
+);
+
 CREATE TABLE unlocked_icons (id TEXT NOT NULL PRIMARY KEY);
 
 CREATE TABLE meta (

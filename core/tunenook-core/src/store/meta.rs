@@ -8,6 +8,8 @@ use crate::error::CoreError;
 pub(crate) const DEVICE_ID: &str = "device_id";
 /// Goes up in every transaction that changes a synced row; `Core::write` sees to it.
 pub(crate) const REVISION: &str = "revision";
+/// The rules `focus_days` and `streak_days` were made by; see `stats::days`.
+pub(crate) const STATS: &str = "stats";
 
 pub(crate) fn get(connection: &Connection, key: &str) -> Result<Option<String>, CoreError> {
     let value = connection
@@ -24,6 +26,13 @@ pub(crate) fn set(connection: &Connection, key: &str, value: &str) -> Result<(),
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         )?
         .execute(params![key, value])?;
+    Ok(())
+}
+
+pub(crate) fn remove(connection: &Connection, key: &str) -> Result<(), CoreError> {
+    connection
+        .prepare_cached("DELETE FROM meta WHERE key = ?1")?
+        .execute([key])?;
     Ok(())
 }
 

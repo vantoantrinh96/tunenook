@@ -6,6 +6,9 @@ use rusqlite::Connection;
 use super::{parse_id, sessions};
 use crate::core::{CelebrationEvent, Core, Write};
 use crate::error::CoreError;
+use crate::locale::Locale;
+use crate::stats::days::Rules;
+use crate::stats::progress;
 use crate::timer::{self, SessionKind, SessionRecord, TimerState};
 
 /// What a timer command did, in order, and the state it left.
@@ -25,7 +28,7 @@ pub enum TimerEvent {
     /// A phase ended, completed or not, and its session is saved.
     SessionEnded {
         record: SessionRecord,
-        /// For a completed focus session. Always `None` until the core computes progress.
+        /// For a completed focus session.
         follow_up: Option<FollowUp>,
     },
 }
@@ -158,19 +161,34 @@ impl Core {
     }
 }
 
-/// Saves the sessions that ended.
+/// Saves the sessions that ended, one after the other, as each is part of what the next one's
+/// follow-up starts from.
 pub(crate) fn save_ended(
     tx: &mut Write<'_>,
     events: Vec<timer::TimerEvent>,
     now_ms: i64,
     device_id: &str,
+    locale: Locale,
 ) -> Result<Vec<TimerEvent>, CoreError> {
-    for event in &events {
-        if let timer::TimerEvent::SessionEnded { record } = event {
-            sessions::save(tx, record, now_ms, device_id)?;
-        }
+    let rules = Rules::read(tx, locale)?;
+    let mut saved = Vec::with_capacity(events.len());
+    for event in events {
+        saved.push(match event {
+            timer::TimerEvent::SessionEnded { record } => {
+                let follow_up = if record.completed && record.kind == SessionKind::Focus {
+                    Some(progress::follow_up(tx, &rules, &record, now_ms, |tx| {
+                        sessions::save(tx, &record, now_ms, device_id)
+                    })?)
+                } else {
+                    sessions::save(tx, &record, now_ms, device_id)?;
+                    None
+                };
+                TimerEvent::SessionEnded { record, follow_up }
+            }
+            event => event.into(),
+        });
     }
-    Ok(events.into_iter().map(TimerEvent::from).collect())
+    Ok(saved)
 }
 
 fn shown_task(c: &Connection, id: Option<&str>) -> Result<Option<String>, CoreError> {
@@ -280,7 +298,13 @@ mod tests {
                     completed: true,
                     task_id: Some(f.task.clone()),
                 },
-                follow_up: None,
+                follow_up: Some(FollowUp {
+                    goal_reached_streak: None,
+                    celebrations: vec![CelebrationEvent::IconUnlocked {
+                        icon_id: "timer".to_owned()
+                    }],
+                    unlocked_ids: vec!["timer".to_owned()],
+                }),
             }]
         );
         assert_eq!(outcome.state.phase, SessionKind::ShortBreak);
@@ -295,7 +319,10 @@ mod tests {
             )]
         );
         assert_eq!(f.actual(&f.task), 1);
-        assert_eq!(heard.take(), [[Area::Tasks, Area::Sessions, Area::Timer]]);
+        assert_eq!(
+            heard.take(),
+            [[Area::Tasks, Area::Sessions, Area::Rewards, Area::Timer]]
+        );
         assert_eq!(f.core.revision(), Ok(revision + 1));
         assert_resolved(&f.core);
     }
@@ -791,7 +818,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Task 5"]
     fn a_completed_focus_session_has_a_follow_up() {
         let f = Fixture::new();
         f.core

@@ -20,6 +20,8 @@ use tunenook_core::core::{
 use tunenook_core::testkit::{self, Original};
 
 const MINUTE_MS: i64 = 60_000;
+const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
+const ZONE: &str = "Asia/Ho_Chi_Minh";
 /// What one screen shows of a long list.
 const PAGE: u32 = 50;
 
@@ -71,7 +73,7 @@ fn config(path: &Path, now_ms: i64) -> OpenConfig {
     OpenConfig {
         db_path: path.to_str().expect("a UTF-8 path").to_owned(),
         device_id: "6B0C2B54-3B0E-4C53-9C0A-2E6C5B8A0F11".to_owned(),
-        time_zone: "Asia/Ho_Chi_Minh".to_owned(),
+        time_zone: ZONE.to_owned(),
         utc_offset_seconds: 7 * 3600,
         first_weekday: 2,
         now_ms,
@@ -155,6 +157,7 @@ impl Store {
             query(name, move || core.sessions_page(filter.clone(), 0, PAGE))
         };
         let (mut title, mut done, mut minutes, mut target) = (false, true, 25, 90);
+        let mut west = false;
         let scenarios = vec![
             Scenario {
                 name: "open",
@@ -175,6 +178,21 @@ impl Store {
             sessions("sessions_page_of_a_topic", of_topic),
             sessions("sessions_page_of_the_largest_topic", of_largest_topic),
             query("reward_state", || core.reward_state()),
+            query("progress", move || core.progress(now)),
+            // A year, as 53 weeks.
+            query("heatmap", move || {
+                core.heatmap(now - 370 * DAY_MS, now, now)
+            }),
+            Scenario {
+                name: "progress_after_a_change_of_zone",
+                budget: None,
+                ..query("progress", move || {
+                    west = !west;
+                    let zone = if west { "America/New_York" } else { ZONE };
+                    core.set_locale(zone, 0, 2);
+                    core.progress(now)
+                })
+            },
             Scenario {
                 name: "add_task",
                 budget: COMMAND,
@@ -263,7 +281,10 @@ impl Store {
                     Restored::Every(n) => runs.is_multiple_of(n),
                 };
                 if is_due {
+                    self.core.set_locale(ZONE, 7 * 3600, 2);
                     self.original.restore(&self.core);
+                    // Restoring has the stats rebuilt by the next call that needs them.
+                    self.core.progress(self.now_ms).expect("progress");
                 }
                 runs += 1;
                 setup();
