@@ -88,6 +88,12 @@ open build/Build/Products/Debug/TuneNook.app
 
 Keep that order on a clean checkout: XcodeGen needs the files in `core/generated`. After that, every Xcode build runs `scripts/build-core.sh` itself, so editing Rust and pressing Build is enough. Run `xcodegen generate` again only after changing `project.yml` or adding files. Debug and Release builds share `core/generated`, so switching configuration rebuilds the bindings and two configurations should not be built at the same time in one checkout.
 
+Check the Rust core with the same format, lint and test steps as CI:
+
+```sh
+cd core && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test
+```
+
 The Xcode project, `Info.plist`, entitlements and everything in `core/generated` are generated and not committed, so edit `project.yml` or the Rust code instead.
 
 The app icon comes from `design/app-icon.svg`. After editing it, run `swift scripts/render-app-icon.swift` to regenerate the PNGs in `AppIcon.appiconset`.
