@@ -1,0 +1,26 @@
+{
+  "now": "2026-11-25T15:00:00-05:00",
+  "has_data": false,
+  "steps": [
+    {"tool":"list_topics", "arguments":{}, "result":{"topics":[]}},
+    {"tool":"list_tasks", "arguments":{}, "result":{"tasks":[]}},
+    {"tool":"list_tasks", "arguments":{"status":"done"}, "result":{"tasks":[]}},
+    {"tool":"list_tasks", "arguments":{"status":"all"}, "result":{"tasks":[]}},
+    {"tool":"list_sessions", "arguments":{}, "result":{"has_more":false,"sessions":[]}},
+    {"tool":"get_progress", "arguments":{}, "result":{"days":[{"date":"2026-11-19","goal_met":false,"minutes":0,"sessions":0},{"date":"2026-11-20","goal_met":false,"minutes":0,"sessions":0},{"date":"2026-11-21","goal_met":false,"minutes":0,"sessions":0},{"date":"2026-11-22","goal_met":false,"minutes":0,"sessions":0},{"date":"2026-11-23","goal_met":false,"minutes":0,"sessions":0},{"date":"2026-11-24","goal_met":false,"minutes":0,"sessions":0},{"date":"2026-11-25","goal_met":false,"minutes":0,"sessions":0}],"streak":{"current":0,"freezes_available":0,"longest":0},"today":{"date":"2026-11-25","goal":{"kind":"minutes","target":120},"goal_met":false,"minutes":0,"sessions":0}}},
+    {"tool":"get_progress", "arguments":{"days":1}, "result":{"days":[{"date":"2026-11-25","goal_met":false,"minutes":0,"sessions":0}],"streak":{"current":0,"freezes_available":0,"longest":0},"today":{"date":"2026-11-25","goal":{"kind":"minutes","target":120},"goal_met":false,"minutes":0,"sessions":0}}},
+    {"tool":"get_settings", "arguments":{}, "result":{"allowed":{"break_music":["keepPlaying","lowerVolume","stop","switchStation"],"celebrations":["off","milestones","everySession"],"daily_goal_kind":["minutes","sessions"],"idle_pause_minutes":[0,2,5,10,15],"stations":[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta / \"two\""}]},"auto_start_breaks":true,"auto_start_focus":false,"break_music":"lowerVolume","break_station_id":null,"celebrations":"milestones","daily_goal":{"kind":"minutes","target":120},"day_start_hour":0,"focus_minutes":25,"idle_pause_minutes":0,"long_break_interval":4,"long_break_minutes":15,"pause_on_lock":true,"short_break_minutes":5}},
+    {"tool":"list_topics", "arguments":{"extra":1}, "result":{"topics":[]}},
+    {"tool":"list_tasks", "arguments":{"topic_id":"<unknown>"}, "error":"No topic with that id."},
+    {"tool":"list_sessions", "arguments":{"task_id":"<unknown>"}, "error":"No task with that id."},
+    {"tool":"delete_task", "arguments":{"id":"<unknown>"}, "error":"No task with that id."},
+    {"tool":"create_topic", "arguments":{"name":"First"}, "result":{"color":"#E5533D","done_tasks":0,"id":"<topic:First>","name":"First","open_tasks":0}},
+    {"tool":"list_topics", "arguments":{}, "result":{"topics":[{"color":"#E5533D","done_tasks":0,"id":"<topic:First>","name":"First","open_tasks":0}]}},
+    {"tool":"list_tasks", "arguments":{}, "result":{"tasks":[]}},
+    {"tool":"create_task", "arguments":{"deadline":"2026-11-25","title":"One","topic_id":"<topic:First>"}, "result":{"actual_sessions":0,"completed_at":null,"created_at":"2026-11-25T15:00:00-05:00","deadline":"2026-11-25T00:00:00-05:00","done":false,"estimated_sessions":1,"group":"today","id":"<task:One>","locked":false,"title":"One","topic_id":"<topic:First>","topic_name":"First"}},
+    {"tool":"list_tasks", "arguments":{}, "result":{"tasks":[{"actual_sessions":0,"completed_at":null,"created_at":"2026-11-25T15:00:00-05:00","deadline":"2026-11-25T00:00:00-05:00","done":false,"estimated_sessions":1,"group":"today","id":"<task:One>","locked":false,"title":"One","topic_id":"<topic:First>","topic_name":"First"}]}},
+    {"tool":"list_sessions", "arguments":{"topic_id":"<topic:First>"}, "result":{"has_more":false,"sessions":[]}},
+    {"tool":"update_settings", "arguments":{"daily_goal":{"kind":"sessions","target":4}}, "result":{"allowed":{"break_music":["keepPlaying","lowerVolume","stop","switchStation"],"celebrations":["off","milestones","everySession"],"daily_goal_kind":["minutes","sessions"],"idle_pause_minutes":[0,2,5,10,15],"stations":[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta / \"two\""}]},"auto_start_breaks":true,"auto_start_focus":false,"break_music":"lowerVolume","break_station_id":null,"celebrations":"milestones","daily_goal":{"kind":"sessions","target":4},"day_start_hour":0,"focus_minutes":25,"idle_pause_minutes":0,"long_break_interval":4,"long_break_minutes":15,"pause_on_lock":true,"short_break_minutes":5}},
+    {"tool":"get_progress", "arguments":{"days":2}, "result":{"days":[{"date":"2026-11-24","goal_met":false,"minutes":0,"sessions":0},{"date":"2026-11-25","goal_met":false,"minutes":0,"sessions":0}],"streak":{"current":0,"freezes_available":0,"longest":0},"today":{"date":"2026-11-25","goal":{"kind":"sessions","target":4},"goal_met":false,"minutes":0,"sessions":0}}}
+  ]
+}
