@@ -93,7 +93,7 @@ enum Celebrations {
             case .sessionComplete: .sessionComplete(taskTitle: taskTitle)
             case .goalReached(let streak): .goalReached(streak: Int(streak))
             case .streakMilestone(let days): .streakMilestone(days: Int(days))
-            case .iconUnlocked(let iconID): MenuBarIcon.with(id: iconID).map(Celebration.iconUnlocked)
+            case .iconUnlocked(let iconID): unlocked.first { $0.id == iconID }.map(Celebration.iconUnlocked)
             }
         }
     }

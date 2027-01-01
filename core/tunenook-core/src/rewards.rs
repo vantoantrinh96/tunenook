@@ -298,6 +298,14 @@ mod tests {
     }
 
     #[test]
+    fn streak_milestones_are_the_known_lengths() {
+        assert_eq!(
+            STREAK_MILESTONES,
+            [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365]
+        );
+    }
+
+    #[test]
     fn milestone_replaces_goal_message_for_each_milestone() {
         for days in STREAK_MILESTONES {
             assert_eq!(
