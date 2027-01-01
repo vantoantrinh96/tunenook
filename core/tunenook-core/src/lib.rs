@@ -10,6 +10,8 @@
     )
 )]
 
+pub mod music;
+
 /// The version of the core, as declared in its manifest.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
