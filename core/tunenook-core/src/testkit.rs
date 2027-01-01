@@ -116,7 +116,7 @@ pub struct Goal {
 
 /// SplitMix64: the same numbers from the same seed everywhere. Only integers are used, so nothing
 /// depends on how a platform rounds.
-struct Random(u64);
+pub(crate) struct Random(pub(crate) u64);
 
 impl Random {
     fn next(&mut self) -> u64 {
@@ -136,15 +136,15 @@ impl Random {
         usize::try_from(self.below(i64::try_from(length).unwrap())).unwrap()
     }
 
-    fn between(&mut self, first: i64, last: i64) -> i64 {
+    pub(crate) fn between(&mut self, first: i64, last: i64) -> i64 {
         first + self.below(last - first + 1)
     }
 
-    fn percent(&mut self, chance: i64) -> bool {
+    pub(crate) fn percent(&mut self, chance: i64) -> bool {
         self.below(100) < chance
     }
 
-    fn pick<T: Copy>(&mut self, choices: &[T]) -> T {
+    pub(crate) fn pick<T: Copy>(&mut self, choices: &[T]) -> T {
         choices[self.index(choices.len())]
     }
 

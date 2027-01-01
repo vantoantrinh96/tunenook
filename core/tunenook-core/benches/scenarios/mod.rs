@@ -8,6 +8,7 @@
 //! it adds one row.
 
 use std::cell::RefCell;
+use std::convert::Infallible;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use tunenook_core::core::{
     Core, GoalKind, NewTask, OpenConfig, SessionFilter, SettingKey, SettingValue, TaskPatch,
     TaskRow, TopicRow,
 };
-use tunenook_core::sync::DeviceSnapshot;
+use tunenook_core::sync::{DeviceSnapshot, SyncMeta, merge, resolve};
 use tunenook_core::testkit::{self, Original};
 
 const MINUTE_MS: i64 = 60_000;
@@ -33,6 +34,8 @@ const QUERY: Option<Duration> = Some(Duration::from_millis(5));
 const OPEN: Option<Duration> = Some(Duration::from_millis(20));
 const ENCODE: Option<Duration> = Some(Duration::from_millis(60));
 const DECODE: Option<Duration> = Some(Duration::from_millis(80));
+const MERGE: Option<Duration> = Some(Duration::from_millis(60));
+const RESOLVE: Option<Duration> = Some(Duration::from_millis(20));
 const IDLE_TICK: Option<Duration> = Some(Duration::from_micros(50));
 
 /// Before which runs the store is put back as it was.
@@ -304,13 +307,53 @@ impl Store {
 pub struct SnapshotFile {
     snapshot: DeviceSnapshot,
     bytes: Vec<u8>,
+    /// What two other Macs have: the same, but for one record in a hundred.
+    others: [DeviceSnapshot; 2],
+    merged: DeviceSnapshot,
+}
+
+/// `snapshot` as the file of another Mac, which has changed every 100th record, from `first` on.
+fn changed(snapshot: &DeviceSnapshot, device: &str, first: usize) -> DeviceSnapshot {
+    let mut other = snapshot.clone();
+    other.device_id = device.to_owned();
+    let change = |meta: &mut SyncMeta| {
+        meta.modified_at_ms += 1;
+        meta.modified_by = device.to_owned();
+    };
+    for topic in other.topics.iter_mut().skip(first).step_by(100) {
+        topic.name.push('!');
+        change(&mut topic.meta);
+    }
+    for task in other.tasks.iter_mut().skip(first).step_by(100) {
+        task.title.push('!');
+        change(&mut task.meta);
+    }
+    for session in other.sessions.iter_mut().skip(first).step_by(100) {
+        session.active_seconds += 1.0;
+        change(&mut session.meta);
+    }
+    other
 }
 
 impl SnapshotFile {
     pub fn new() -> Self {
         let snapshot = testkit::snapshot(&testkit::ten_years(1));
         let bytes = snapshot.encode().expect("a file");
-        Self { snapshot, bytes }
+        let others = [
+            changed(&snapshot, "0E6F5B1C-7D0A-4B58-A1C3-5F2D9E8B7A60", 0),
+            changed(&snapshot, "F19A3C52-2B7E-4D64-9E0F-8C6B1D4A5E73", 50),
+        ];
+        let merged = Self::merge(&snapshot, &others);
+        Self {
+            snapshot,
+            bytes,
+            others,
+            merged,
+        }
+    }
+
+    fn merge(snapshot: &DeviceSnapshot, [a, b]: &[DeviceSnapshot; 2]) -> DeviceSnapshot {
+        merge(&[snapshot, a, b], snapshot, snapshot.exported_at_ms)
     }
 
     pub fn scenarios(&self) -> Vec<Scenario<'_>> {
@@ -322,6 +365,18 @@ impl SnapshotFile {
             Scenario {
                 budget: DECODE,
                 ..query("snapshot_decode", || DeviceSnapshot::decode(&self.bytes))
+            },
+            Scenario {
+                budget: MERGE,
+                ..query("snapshot_merge_three", || {
+                    Ok::<_, Infallible>(Self::merge(&self.snapshot, &self.others))
+                })
+            },
+            Scenario {
+                budget: RESOLVE,
+                ..query("snapshot_resolve", || {
+                    Ok::<_, Infallible>(resolve(&self.merged))
+                })
             },
         ]
     }

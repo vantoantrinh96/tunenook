@@ -160,7 +160,7 @@ impl SyncGoal {
 
 /// Text as Swift orders it: by its canonical form, in which an accented letter is the same whether
 /// it is one character or two.
-fn compare(a: &str, b: &str) -> Ordering {
+pub(super) fn compare(a: &str, b: &str) -> Ordering {
     if a.is_ascii() && b.is_ascii() {
         a.cmp(b)
     } else {
@@ -169,8 +169,13 @@ fn compare(a: &str, b: &str) -> Ordering {
 }
 
 /// Whether two texts are equal to Swift.
-fn same(a: &str, b: &str) -> bool {
+pub(super) fn same(a: &str, b: &str) -> bool {
     a == b || compare(a, b).is_eq()
+}
+
+/// The form that texts equal to Swift share. Its order is that of `compare`.
+pub(super) fn canonical(text: &str) -> String {
+    text.nfc().collect()
 }
 
 fn refused(reason: impl Into<String>) -> CoreError {
@@ -430,7 +435,7 @@ fn read_settings(
     let mut seen = HashSet::new();
     let mut settings = BTreeMap::new();
     for (key, value) in members {
-        if seen.insert(key.nfc().collect::<String>()) {
+        if seen.insert(canonical(&key)) {
             settings.insert(key.into_owned(), setting(value)?);
         }
     }

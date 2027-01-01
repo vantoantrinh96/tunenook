@@ -1,4 +1,4 @@
-//! How long writing and reading a snapshot of ten years of data takes. Run with
+//! How long writing, reading and merging snapshots of ten years of data takes. Run with
 //! `cargo bench --features testkit --bench sync -- --quick`.
 
 #![allow(clippy::expect_used)]
