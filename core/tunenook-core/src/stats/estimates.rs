@@ -1,7 +1,7 @@
 //! How well tasks are estimated, and focus by week: the rules of `EstimateStats`, with what its
 //! callers `EstimateReport` and `StatsView` add to them.
 
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use unicode_normalization::UnicodeNormalization;
@@ -88,15 +88,13 @@ pub struct WeekTotal {
     pub sessions: u32,
 }
 
-/// The done tasks with an estimate, the oldest first. The order decides between misses that are
-/// equal in everything else; in Swift it was that of an unsorted fetch, which is none to rely on.
+/// The done tasks with an estimate, in any order.
 fn samples() -> String {
     format!(
         "SELECT t.id, t.title, t.visible_topic_id, t.estimated_sessions, {ACTUAL_SESSIONS},
-                coalesce(t.completed_at, t.created_at) AS done_at, p.name
+                coalesce(t.completed_at, t.created_at) AS done_at, p.name, t.created_at
          FROM tasks t JOIN topics p ON p.id = t.visible_topic_id
-         WHERE t.is_done = 1 AND t.estimated_sessions > 0 AND (?1 IS NULL OR done_at >= ?1)
-         ORDER BY t.created_at, t.id"
+         WHERE t.is_done = 1 AND t.estimated_sessions > 0 AND (?1 IS NULL OR done_at >= ?1)"
     )
 }
 
@@ -114,6 +112,8 @@ impl Core {
         let mut report = EstimateReport::default();
         // By ID, with the name.
         let mut topics: BTreeMap<String, (String, EstimateSummary)> = BTreeMap::new();
+        // With the time the task was created.
+        let mut misses: Vec<(i64, EstimateMiss)> = Vec::new();
         self.read(|c| {
             let mut statement = c.prepare_cached(&samples())?;
             let mut rows = statement.query([since_ms])?;
@@ -139,14 +139,22 @@ impl Core {
                     summary.add(task.estimated, task.actual);
                 }
                 if task.size() > 0 {
-                    report.biggest_misses.push(task);
+                    misses.push((row.get(7)?, task));
                 }
             }
             Ok(())
         })?;
-        // Stable, so equal ones stay in the order of their creation.
-        (report.biggest_misses).sort_by_key(|miss| Reverse((miss.size(), miss.completed_at_ms)));
-        (report.biggest_misses).truncate(usize::try_from(miss_limit).unwrap_or(usize::MAX));
+        // Those equal in size and time go by their creation, then ID. In Swift they stayed in the
+        // order of an unsorted fetch, which is none to rely on.
+        misses.sort_unstable_by(|(a_created, a), (b_created, b)| {
+            (b.size(), b.completed_at_ms)
+                .cmp(&(a.size(), a.completed_at_ms))
+                .then_with(|| (a_created, &a.task_id).cmp(&(b_created, &b.task_id)))
+        });
+        report.biggest_misses = (misses.into_iter())
+            .map(|(_, miss)| miss)
+            .take(usize::try_from(miss_limit).unwrap_or(usize::MAX))
+            .collect();
 
         let mut topics: Vec<_> = topics.into_iter().collect();
         // Names compare as in Swift, where how an accent is written makes no difference. Topics of
@@ -211,7 +219,7 @@ mod tests {
 
     use super::*;
     use crate::core::{Area, SettingKey, SettingValue};
-    use crate::store::testing::{Place, at, insert_session, listen};
+    use crate::store::testing::{Place, assert_counts_by_index, at, insert_session, listen};
 
     const HOUR: i64 = 3_600_000;
     const DAY: i64 = 24 * HOUR;
@@ -449,6 +457,14 @@ mod tests {
         assert_eq!(misses(u32::MAX), ["B", "C", "D", "E", "A"]);
         assert_eq!(misses(2), ["B", "C"]);
         assert!(misses(0).is_empty());
+    }
+
+    /// The time budget has too wide a margin to tell.
+    #[test]
+    fn counting_sessions_reads_only_the_index() {
+        let place = Place::new();
+        let core = place.open_utc();
+        assert_counts_by_index(&core, &samples());
     }
 
     #[test]

@@ -63,6 +63,30 @@ pub(crate) fn strings(connection: &Connection, sql: &str) -> Vec<String> {
     rows.map(Result::unwrap).collect()
 }
 
+/// Checks that `sql`, which counts the sessions `s` of tasks, looks at no session for it, only at an
+/// index.
+pub(crate) fn assert_counts_by_index(core: &Core, sql: &str) {
+    core.read(|c| {
+        let mut statement = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        // Unbound parameters are NULL.
+        let mut rows = statement.raw_query();
+        let mut steps = Vec::new();
+        while let Some(row) = rows.next()? {
+            steps.push(row.get::<_, String>(3)?);
+        }
+        let of_sessions: Vec<_> = (steps.iter())
+            .filter(|step| step.starts_with("SEARCH s ") || step.starts_with("SCAN s "))
+            .collect();
+        assert!(!of_sessions.is_empty(), "{steps:?}");
+        for step in of_sessions {
+            let expected = "SEARCH s USING COVERING INDEX sessions_visible_task_id ";
+            assert!(step.starts_with(expected), "{steps:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[derive(Default)]
 pub(crate) struct Heard(Mutex<Vec<Vec<Area>>>);
 

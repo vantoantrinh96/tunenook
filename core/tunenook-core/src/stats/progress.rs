@@ -1044,28 +1044,6 @@ mod tests {
         assert_eq!(core.progress(at(NOON)).unwrap().today_sessions, 1);
     }
 
-    /// The goal changes while the rebuild waits for the store's write lock.
-    #[test]
-    fn a_rebuild_goes_by_the_goal_of_its_own_transaction() {
-        let place = Place::new();
-        let core = place.open_utc();
-        let now = at(NOON);
-        core.set_goal(GoalKind::Sessions, 5, now - 9 * DAY).unwrap();
-        insert(&core, (0..3).map(|n| (now - n * DAY, 600.0)));
-        let other = place.raw();
-        other
-            .execute_batch("BEGIN IMMEDIATE; UPDATE goals SET target = 1;")
-            .unwrap();
-        let progress = std::thread::scope(|scope| {
-            let reading = scope.spawn(|| core.progress(now).unwrap());
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            other.execute_batch("COMMIT").unwrap();
-            reading.join().unwrap()
-        });
-        assert_eq!(progress.streak_current, 3);
-        assert_as_rebuilt(&core, now);
-    }
-
     /// The same calls on ten years of data.
     #[test]
     fn ten_years_add_up() {

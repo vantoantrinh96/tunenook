@@ -81,9 +81,7 @@ impl Core {
         let today = Today::new(self.locale(), now_ms);
         let in_topic = in_topic(topic.as_deref());
         let (open, done_count) = self.read(|c| {
-            let columns = columns();
-            let sql = format!("SELECT {columns} FROM tasks t WHERE {in_topic} AND t.is_done = 0");
-            let mut statement = c.prepare_cached(&sql)?;
+            let mut statement = c.prepare_cached(&open_tasks(in_topic))?;
             let open = statement
                 .query_map([&topic], |row| today.task_row(row))?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -354,6 +352,14 @@ fn columns() -> String {
     )
 }
 
+/// Reads the open tasks that meet `condition`.
+fn open_tasks(condition: &str) -> String {
+    format!(
+        "SELECT {} FROM tasks t WHERE {condition} AND t.is_done = 0",
+        columns()
+    )
+}
+
 /// The day buckets and locks are told by. Days start at midnight here, whatever hour the goals'
 /// days start at.
 struct Today {
@@ -422,7 +428,8 @@ impl Today {
 mod tests {
     use super::*;
     use crate::store::testing::{
-        DEVICE, Place, add_task, assert_resolved, at, insert_session, listen, strings,
+        DEVICE, Place, add_task, assert_counts_by_index, assert_resolved, at, insert_session,
+        listen, strings,
     };
 
     const MISSING: &str = "00000000-0000-4000-8000-000000000000";
@@ -477,6 +484,15 @@ mod tests {
 
     fn titles(rows: &[TaskRow]) -> Vec<&str> {
         rows.iter().map(|row| row.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_board_counts_sessions_by_the_index() {
+        let place = Place::new();
+        let core = place.open_utc();
+        for topic in [None, Some("")] {
+            assert_counts_by_index(&core, &open_tasks(in_topic(topic)));
+        }
     }
 
     // TaskGroupsTests.swift

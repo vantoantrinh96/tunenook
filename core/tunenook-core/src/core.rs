@@ -326,3 +326,55 @@ impl Deref for Write<'_> {
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::store::testing::{Place, at};
+
+    const DAY: i64 = 24 * 3_600_000;
+
+    thread_local! {
+        /// The connection that holds the write lock until the core waits for it.
+        static OTHER: RefCell<Option<Connection>> = const { RefCell::new(None) };
+    }
+
+    /// The goal changes while the rebuild waits for the store's write lock: SQLite calls the busy
+    /// handler, on this very thread, when it finds the lock taken.
+    #[test]
+    fn a_rebuild_goes_by_the_goal_of_its_own_transaction() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let now = at("2026-11-25T12:00");
+        core.set_goal(GoalKind::Sessions, 5, now - 9 * DAY).unwrap();
+        core.write(|tx| {
+            for n in 0..3 {
+                tx.execute(
+                    "INSERT INTO sessions VALUES (?1, 'focus', ?2, ?2, 600, 1, NULL, NULL, 1,
+                                                  'other', 0)",
+                    (n.to_string(), now - n * DAY),
+                )?;
+            }
+            days::forget(tx)
+        })
+        .unwrap();
+        let other = place.raw();
+        other
+            .execute_batch("BEGIN IMMEDIATE; UPDATE goals SET target = 1;")
+            .unwrap();
+        OTHER.set(Some(other));
+        lock(&core.connection)
+            .busy_handler(Some(|_| {
+                let other = OTHER.take();
+                other.is_some_and(|other| other.execute_batch("COMMIT").is_ok())
+            }))
+            .unwrap();
+
+        assert_eq!(core.progress(now).unwrap().streak_current, 3);
+        assert!(OTHER.take().is_none(), "the rebuild did not wait");
+        // And what it saved is right for the next one.
+        assert_eq!(core.progress(now).unwrap().streak_current, 3);
+    }
+}
