@@ -8,6 +8,7 @@ use rusqlite::types::FromSql;
 use rusqlite::{Connection, Row, ToSql, params};
 
 use super::{SyncGoal, SyncMeta, SyncSession, SyncSetting, SyncTask, SyncTopic, SyncValue};
+use crate::core::GoalKind;
 use crate::error::CoreError;
 use crate::store::settings::{VALUE, json, value};
 
@@ -25,6 +26,12 @@ pub(super) trait Record: Clone + PartialEq {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self>;
     /// In the order of `COLUMNS`.
     fn values(&self) -> Vec<&dyn ToSql>;
+    /// Whether a view can show the record. One that depends on another record counts as shown.
+    fn is_shown(&self) -> bool {
+        !self.meta().deleted
+    }
+    /// Whether both are the same to the user, leaving out which other record they belong to.
+    fn looks_like(&self, other: &Self) -> bool;
 }
 
 /// Reads the stamp, whose three columns start at `first`.
@@ -84,6 +91,10 @@ impl Record for SyncTopic {
             &self.meta.modified_by,
             &self.meta.deleted,
         ]
+    }
+
+    fn looks_like(&self, other: &Self) -> bool {
+        self.same_content(other)
     }
 }
 
@@ -145,6 +156,15 @@ impl Record for SyncTask {
             &self.meta.deleted,
         ]
     }
+
+    fn looks_like(&self, other: &Self) -> bool {
+        let topic_id = other.topic_id.clone();
+        let moved = SyncTask {
+            topic_id,
+            ..self.clone()
+        };
+        moved.same_content(other)
+    }
 }
 
 impl Record for SyncSession {
@@ -202,6 +222,15 @@ impl Record for SyncSession {
             &self.meta.deleted,
         ]
     }
+
+    fn looks_like(&self, other: &Self) -> bool {
+        let task_id = other.task_id.clone();
+        let moved = SyncSession {
+            task_id,
+            ..self.clone()
+        };
+        moved.same_content(other)
+    }
 }
 
 impl Record for SyncGoal {
@@ -247,6 +276,14 @@ impl Record for SyncGoal {
             &self.meta.deleted,
         ]
     }
+
+    fn is_shown(&self) -> bool {
+        !self.meta.deleted && GoalKind::from_name(&self.kind).is_some()
+    }
+
+    fn looks_like(&self, other: &Self) -> bool {
+        self.same_content(other)
+    }
 }
 
 fn key_column<R: Record>() -> &'static str {
@@ -258,19 +295,6 @@ pub(super) fn read_all<R: Record>(c: &Connection) -> Result<Vec<R>, CoreError> {
     let mut statement = c.prepare_cached(&sql)?;
     let rows = statement.query_map([], R::read)?;
     Ok(rows.collect::<Result<_, _>>()?)
-}
-
-/// The row of `key` if there is one.
-pub(super) fn find<R: Record>(c: &Connection, key: &R::Key) -> Result<Option<R>, CoreError> {
-    let sql = format!(
-        "SELECT {} FROM {} WHERE {} = ?1",
-        R::COLUMNS.join(", "),
-        R::TABLE,
-        key_column::<R>()
-    );
-    let mut statement = c.prepare_cached(&sql)?;
-    let row = statement.query_map([key], R::read)?.next().transpose()?;
-    Ok(row)
 }
 
 /// Writes whole rows, over those with the same key. The derived columns stay as they are, or empty.
@@ -407,4 +431,59 @@ pub(super) fn forget_published(c: &Connection) -> Result<(), CoreError> {
          DELETE FROM published_goals; DELETE FROM published_settings;",
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::store::testing::{Place, strings};
+
+    /// The triggers name their columns, so a new synced column has to be added to them.
+    #[test]
+    fn a_change_of_any_synced_column_is_noted() {
+        // Each with its key and the columns no file has.
+        let tables = [
+            ("topics", "id", &[][..]),
+            ("tasks", "id", &["visible_topic_id"][..]),
+            ("goals", "day", &[][..]),
+            ("settings", "key", &[][..]),
+        ];
+        let place = Place::new();
+        let core = place.open_utc();
+        core.write(|tx| {
+            tx.execute_batch(
+                "DELETE FROM settings;
+                 INSERT INTO topics VALUES ('1', 'n', 'c', 1, 'm', 1, 'd', 0);
+                 INSERT INTO tasks VALUES ('1', 't', 1, 0, 1, 1, 1, '1', '1', 1, 'd', 0);
+                 INSERT INTO goals VALUES (1, 'minutes', 1, 1, 'd', 0);
+                 INSERT INTO settings VALUES ('1', '1', 1, 'd', 0);
+                 INSERT INTO meta VALUES ('sync.has_baseline', '1');",
+            )?;
+            for (table, key, unsynced) in tables {
+                let columns = strings(
+                    tx,
+                    &format!("SELECT name FROM pragma_table_info('{table}')"),
+                );
+                for column in columns.iter().filter(|column| *column != key) {
+                    let count = |tx: &rusqlite::Connection| -> i64 {
+                        let sql = format!("SELECT count(*) FROM published_{table}");
+                        tx.query_row(&sql, [], |row| row.get(0)).unwrap()
+                    };
+                    assert_eq!(count(tx), 0);
+                    let before = strings(tx, &format!("SELECT quote({column}) FROM {table}"));
+                    // 7 is none of the values above, and `deleted` and `is_done` take it too.
+                    let changed = tx.execute(&format!("UPDATE {table} SET {column} = 7"), [])?;
+                    assert_eq!(changed, 1);
+                    let is_synced = !unsynced.contains(&column.as_str());
+                    assert_eq!(count(tx), i64::from(is_synced), "{table}.{column}");
+                    if is_synced {
+                        let sql = format!("SELECT quote({column}) FROM published_{table}");
+                        assert_eq!(strings(tx, &sql), before, "{table}.{column}");
+                    }
+                    tx.execute_batch(&format!("DELETE FROM published_{table}"))?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
 }

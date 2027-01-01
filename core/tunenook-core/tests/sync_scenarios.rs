@@ -6,7 +6,7 @@
 //! its own. It is run again here with either Mac on the core: what is done on that Mac goes through
 //! the core's commands, and the files it finds are those the other one wrote.
 //!
-//! Each of the 34 scenarios has the `texts` of all files and its `steps`. A step has the `mac` it
+//! Each of the 36 scenarios has the `texts` of all files and its `steps`. A step has the `mac` it
 //! happens on, the time and what is done. A pass has what went in (`files` are places in `texts`,
 //! in the order of the folder), what came out, the `file` the Mac then had in the folder, and the
 //! `state`: what the user sees. Macs are told apart by the first letter of their device ID. `C` is
@@ -564,6 +564,20 @@
 //!             await h.a.sync(); await h.b.sync()
 //!             h.b.deleteTopic(1); h.wait(minutes: 5); await h.b.sync(); await h.a.sync(); await h.b.sync()
 //!         }),
+//!         ("deletes while sync is off for 100 days", { h in
+//!             await together(h)
+//!             h.a.addTopic(3, "Gone"); h.a.addTask(3, "Gone too", in: 3); h.a.addTask(4, "Deleted", in: 1)
+//!             await h.a.sync(); await h.b.sync()
+//!             h.a.disable(); h.a.deleteTopic(3); h.a.deleteTask(4); h.a.merge(2, into: 1)
+//!             h.wait(days: 100); await h.b.sync(); await h.a.enable(); await h.b.sync(); await h.a.sync()
+//!         }),
+//!         ("deletes sent after 80 days to a Mac that is back after 100", { h in
+//!             await together(h)
+//!             h.a.addTopic(3, "Gone"); h.a.addTask(3, "Gone too", in: 3); h.a.addTask(4, "Deleted", in: 1)
+//!             await h.a.sync(); await h.b.sync()
+//!             h.a.disable(); h.a.deleteTopic(3); h.a.deleteTask(4); h.a.merge(2, into: 1)
+//!             h.wait(days: 80); await h.a.enable(); h.wait(days: 20); await h.b.sync(); await h.a.sync(); await h.b.sync()
+//!         }),
 //!     ]
 //!
 //!     @Test func write() async throws {
@@ -586,6 +600,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -661,10 +676,15 @@ struct StampedEarlier {
     from_step: usize,
 }
 
-/// All of them. The version before the core stamps a change in the next pass, a core when it is
-/// made, so they differ where time passes in between: Decision 4 of the plan. Everything else in
-/// these files is compared, and the time of a change has to be that of a step.
-const STAMPED_EARLIER: [StampedEarlier; 6] = [
+/// All of them. The version before the core stamps an edit in the next pass, a core when it is made,
+/// so they differ where time passes in between: Decision 4 of the plan. Everything else in these
+/// files is compared, the stamps of deletes too, and the time of an edit has to be that of a step
+/// since the Mac's last pass.
+///
+/// One more difference is known, which no scenario has: a session whose stamp is ahead of this
+/// Mac's clock keeps the ID of its task in the file when the task is deleted here. The test
+/// `a_session_stamped_ahead_keeps_its_deleted_task_in_the_file` of the pass holds it.
+const STAMPED_EARLIER: [StampedEarlier; 8] = [
     // A task is added 25 minutes before, as a focus session on it follows.
     StampedEarlier {
         scenario: "a deleted topic gets a task elsewhere",
@@ -695,21 +715,35 @@ const STAMPED_EARLIER: [StampedEarlier; 6] = [
         mac: "A",
         from_step: 18,
     },
-    // A topic is deleted with its task 5 minutes before.
+    // A topic is deleted with its task 5 minutes before, and the task's session loses its task: an
+    // edit of the session.
     StampedEarlier {
         scenario: "changes some time before the pass",
         mac: "B",
         from_step: 21,
     },
+    // A merge moves a task 100 days before.
+    StampedEarlier {
+        scenario: "deletes while sync is off for 100 days",
+        mac: "A",
+        from_step: 21,
+    },
+    // A merge moves a task 80 days before.
+    StampedEarlier {
+        scenario: "deletes sent after 80 days to a Mac that is back after 100",
+        mac: "A",
+        from_step: 20,
+    },
 ];
 
-/// The two files with another `exportedAt`, by scenario, Mac and step. The file just read from Mac A
-/// has the changes of Mac B as the version before the core stamped them, later than the core did. To
-/// the core these are news, so it gives its file a new time where that version kept the old one. Mac
-/// A would have sent them as the core stamped them, and the file had kept its time.
-const EXPORTED_LATER: [(&str, &str, usize); 2] = [
+/// The three files with another `exportedAt`, by scenario, Mac and step. The file just read from the
+/// other Mac has this one's edits as the version before the core stamped them, later than the core
+/// did. To the core these are news, so it gives its file a new time where that version kept the old
+/// one. The other Mac would have sent them as the core stamped them, and the file had kept its time.
+const EXPORTED_LATER: [(&str, &str, usize); 3] = [
     ("a deleted topic gets a task elsewhere", "B", 22),
     ("changes some time before the pass", "B", 23),
+    ("deletes while sync is off for 100 days", "A", 23),
 ];
 
 /// One Mac of a scenario, on the core.
@@ -718,6 +752,8 @@ struct Mac<'a> {
     id: String,
     path: PathBuf,
     core: Core,
+    /// The edits whose time a file had earlier than the recorded one: the record and both times.
+    given: RefCell<BTreeSet<(String, i64, i64)>>,
     _dir: TempDir,
 }
 
@@ -740,6 +776,7 @@ impl<'a> Mac<'a> {
             id,
             path,
             core,
+            given: RefCell::default(),
             _dir: dir,
         }
     }
@@ -832,7 +869,15 @@ impl<'a> Mac<'a> {
             "selectTask" => drop(core.timer_set_current_task(Some(text("id"))).unwrap()),
             "tick" => drop(core.timer_tick(now).unwrap()),
             "abandon" => drop(core.timer_abandon(now).unwrap()),
-            "loseBaseline" => core.sync_forget_baseline().unwrap(),
+            // As the core's own `sync_forget_baseline`, which only its unit tests can call.
+            "loseBaseline" => self
+                .raw()
+                .execute_batch(
+                    "DELETE FROM meta WHERE key LIKE 'sync.%';
+                     DELETE FROM published_topics; DELETE FROM published_tasks;
+                     DELETE FROM published_goals; DELETE FROM published_settings;",
+                )
+                .unwrap(),
             // None of them touches what is stored.
             "disable" | "cancelFirstSync" | "removeDevice" => {}
             "pass" => self.pass(n, step),
@@ -912,7 +957,7 @@ impl<'a> Mac<'a> {
         });
         if is_listed {
             let (mut file, expected) = (read(file), read(expected));
-            self.take_times_of(&mut file, &expected);
+            self.take_times_of(n, &mut file, &expected);
             let is_later = (EXPORTED_LATER.iter()).any(|(scenario, mac, step)| {
                 *scenario == self.scenario.name && self.id.starts_with(mac) && *step == n
             });
@@ -926,16 +971,29 @@ impl<'a> Mac<'a> {
         }
     }
 
-    /// Gives the changes made on this Mac the times they have in `expected`, if those are later.
-    fn take_times_of(&self, file: &mut DeviceSnapshot, expected: &DeviceSnapshot) {
-        let take = |meta: &mut SyncMeta, expected: Option<&SyncMeta>| {
+    /// Gives the edits made on this Mac the times they have in `expected`, if those are later. An
+    /// edit must have been made in one of this Mac's own steps since its last pass, or have been
+    /// given the same later time in a file before this one. A delete has no such excuse: a core too
+    /// stamps it in the pass.
+    fn take_times_of(&self, n: usize, file: &mut DeviceSnapshot, expected: &DeviceSnapshot) {
+        let steps = &self.scenario.steps[..n];
+        let own = || (steps.iter().rev()).filter(|step| self.id.starts_with(&step.mac));
+        let since_last_pass: Vec<i64> = own()
+            .take_while(|step| step.op != "pass")
+            .map(|step| step.now)
+            .collect();
+        let mut given = self.given.borrow_mut();
+        let mut take = |record: String, meta: &mut SyncMeta, expected: Option<&SyncMeta>| {
             if let Some(expected) = expected
                 && meta.modified_by == self.id
                 && expected.modified_by == self.id
+                && !meta.deleted
                 && meta.modified_at_ms < expected.modified_at_ms
             {
-                let mut steps = self.scenario.steps.iter();
-                assert!(steps.any(|step| step.now == meta.modified_at_ms));
+                let change = (record, meta.modified_at_ms, expected.modified_at_ms);
+                let is_new = since_last_pass.contains(&meta.modified_at_ms);
+                assert!(is_new || given.contains(&change), "{change:?}");
+                given.insert(change);
                 meta.modified_at_ms = expected.modified_at_ms;
             }
         };
@@ -943,7 +1001,8 @@ impl<'a> Mac<'a> {
             ($records:ident, $key:ident) => {
                 for record in &mut file.$records {
                     let other = expected.$records.iter().find(|o| o.$key == record.$key);
-                    take(&mut record.meta, other.map(|other| &other.meta));
+                    let name = format!("{} {}", stringify!($records), record.$key);
+                    take(name, &mut record.meta, other.map(|other| &other.meta));
                 }
             };
         }
@@ -952,10 +1011,8 @@ impl<'a> Mac<'a> {
         take_all!(sessions, id);
         take_all!(goals, day_ms);
         for (key, setting) in &mut file.settings {
-            take(
-                &mut setting.meta,
-                expected.settings.get(key).map(|s| &s.meta),
-            );
+            let other = expected.settings.get(key).map(|s| &s.meta);
+            take(format!("settings {key}"), &mut setting.meta, other);
         }
     }
 

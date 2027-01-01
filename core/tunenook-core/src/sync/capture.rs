@@ -7,15 +7,22 @@
 //! - a deleted one is deleted as the file has it, without the edits made before;
 //! - a goal of a kind this version does not know is deleted once it has been here.
 //!
-//! What differs is when a change is stamped: those Macs do it in the pass, a core when it is made.
+//! What differs is when a change is stamped: those Macs do it in the pass, a core when it is made. A
+//! delete is the exception, as it is only kept for 90 days from its stamp: a core too stamps it in
+//! the pass that first sends it.
+//!
+//! Sessions are not among the rows looked at, as the schema notes no changes of them. Only deleting
+//! its task changes a session, and if the session's stamp is ahead of this Mac's clock, that change
+//! loses to what the file has: the session gets back the ID of a task that is deleted. Those Macs
+//! send it without one. The views show no task in either case.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::Connection;
 
 use super::rows::{
-    self, Published, PublishedSettings, Record, delete, put, put_setting, read_published,
-    read_published_settings,
+    self, Published, PublishedSettings, Record, read_published, read_published_settings,
 };
 use super::{DeviceSnapshot, SyncGoal, SyncMeta, SyncSession, SyncSetting, SyncTask, SyncTopic};
 use crate::core::{GoalKind, SettingKey, SettingValue};
@@ -66,9 +73,19 @@ pub(super) struct Journal {
     pub(super) tasks: Published<SyncTask>,
     pub(super) goals: Published<SyncGoal>,
     pub(super) settings: PublishedSettings,
+    /// How many of `goals` the store has no note of: those of unknown kinds.
+    unnoted_goals: usize,
 }
 
 impl Journal {
+    /// Whether all the store has noted are these settings.
+    pub(super) fn is_stored_as(&self, settings: &PublishedSettings) -> bool {
+        self.topics.is_empty()
+            && self.tasks.is_empty()
+            && self.goals.len() == self.unnoted_goals
+            && self.settings == *settings
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.topics.is_empty()
             && self.tasks.is_empty()
@@ -104,26 +121,32 @@ impl Here<'_> {
     }
 }
 
-/// Brings the rows changed since the last file to what a pass sends, and returns what that file has
-/// of them. Only for a store with a baseline. What the views show does not change.
-pub(super) fn settle(c: &Connection, here: Here<'_>) -> Result<Journal, CoreError> {
-    tombstone_unknown_goals(c, here)?;
-    let journal = Journal {
+/// Brings the rows changed since the last file, in `local`, to what a pass sends. Returns what that
+/// file has of them. Only for a store with a baseline. Nothing is written: most of these rows end
+/// the pass as they are in the store, and then it leaves them alone.
+pub(super) fn settle(
+    c: &Connection,
+    here: Here<'_>,
+    local: &mut DeviceSnapshot,
+) -> Result<Journal, CoreError> {
+    let mut journal = Journal {
         topics: read_published(c)?,
         tasks: read_published(c)?,
         goals: read_published(c)?,
         settings: read_published_settings(c)?,
+        unnoted_goals: 0,
     };
+    tombstone_unknown_goals(here, &mut local.goals, &mut journal);
     if journal.is_empty() {
         return Ok(journal);
     }
     settle_rows(
-        c,
         here,
+        &mut local.topics,
         &journal.topics,
         SyncTopic::same_content,
         |row, tombstone| tombstone.merged_into.clone_from(&row.merged_into),
-    )?;
+    );
     let shown_in = topics_shown_in(c)?;
     // A task shows in the topic its own was merged into, which is no change of the task.
     let is_same_task = |row: &SyncTask, published: &SyncTask| {
@@ -133,92 +156,98 @@ pub(super) fn settle(c: &Connection, here: Here<'_>) -> Result<Journal, CoreErro
         };
         row.same_content(published) || row.same_content(&moved())
     };
-    settle_rows(c, here, &journal.tasks, is_same_task, |_, _| {})?;
-    settle_rows(c, here, &journal.goals, SyncGoal::same_content, |_, _| {})?;
-    settle_settings(c, here, &journal.settings)?;
+    settle_rows(
+        here,
+        &mut local.tasks,
+        &journal.tasks,
+        is_same_task,
+        |_, _| {},
+    );
+    settle_rows(
+        here,
+        &mut local.goals,
+        &journal.goals,
+        SyncGoal::same_content,
+        |_, _| {},
+    );
+    settle_settings(here, &mut local.settings, &journal.settings);
     Ok(journal)
 }
 
 /// `is_same` tells whether a row has the content the file has, and `carry` adds to the file's record
 /// what its tombstone takes from the row.
 fn settle_rows<R: Record>(
-    c: &Connection,
     here: Here<'_>,
+    rows: &mut Vec<R>,
     published: &Published<R>,
     is_same: impl Fn(&R, &R) -> bool,
     carry: impl Fn(&R, &mut R),
-) -> Result<(), CoreError> {
-    for (key, published) in published {
-        let Some(row) = rows::find::<R>(c, key)? else {
-            continue;
+) {
+    if published.is_empty() {
+        return;
+    }
+    rows.retain_mut(|row| {
+        let Some(published) = published.get(&row.key()) else {
+            return true;
         };
-        let meta = here.changed(row.meta(), published.as_ref().map(Record::meta));
-        let settled = match published {
-            None if row.meta().deleted => {
-                delete::<R>(c, std::slice::from_ref(key))?;
-                continue;
+        match published {
+            // No file ever had it.
+            None if row.meta().deleted => return false,
+            Some(published) if published.meta().deleted && row.meta().deleted => {
+                *row = published.clone();
             }
-            Some(published) if published.meta().deleted && row.meta().deleted => published.clone(),
+            // Stamped as of this pass, not of the delete: a tombstone is kept for 90 days, and the
+            // other Macs only hear of it now.
             Some(published) if row.meta().deleted => {
                 let mut tombstone = published.clone();
-                carry(&row, &mut tombstone);
-                *tombstone.meta_mut() = meta;
-                tombstone
+                carry(row, &mut tombstone);
+                *tombstone.meta_mut() = here.stamp(here.now_ms, true);
+                *row = tombstone;
             }
-            Some(published) if !published.meta().deleted && is_same(&row, published) => {
-                published.clone()
+            Some(published) if !published.meta().deleted && is_same(row, published) => {
+                *row = published.clone();
             }
-            _ => {
-                let mut row = row.clone();
+            published => {
+                let meta = here.changed(row.meta(), published.as_ref().map(Record::meta));
                 *row.meta_mut() = meta;
-                row
             }
-        };
-        if settled != row {
-            put(c, &[&settled])?;
         }
-    }
-    Ok(())
+        true
+    });
 }
 
 /// A setting is never deleted here.
 fn settle_settings(
-    c: &Connection,
     here: Here<'_>,
+    rows: &mut BTreeMap<String, SyncSetting>,
     published: &PublishedSettings,
-) -> Result<(), CoreError> {
-    let rows = rows::read_settings(c)?;
+) {
     for (key, published) in published {
-        let Some(row) = rows.get(key) else {
+        let Some(row) = rows.get_mut(key) else {
             continue;
         };
-        let settled = match published {
+        match published {
             Some(published) if !published.meta.deleted && row.same_content(published) => {
-                published.clone()
+                *row = published.clone();
             }
-            _ => SyncSetting {
-                value: row.value.clone(),
-                meta: here.changed(&row.meta, published.as_ref().map(|p| &p.meta)),
-            },
-        };
-        if settled != *row {
-            put_setting(c, key, &settled)?;
+            published => row.meta = here.changed(&row.meta, published.as_ref().map(|p| &p.meta)),
         }
     }
-    Ok(())
 }
 
 /// The version before the core cannot hold such a goal, so to it the goal was deleted here as soon
-/// as it had arrived. The Macs of today agree on that; a core must not bring it back.
-fn tombstone_unknown_goals(c: &Connection, here: Here<'_>) -> Result<(), CoreError> {
-    let goals: Vec<SyncGoal> = rows::read_all(c)?;
-    for mut goal in goals {
+/// as it had arrived. The Macs of today agree on that; a core must not bring it back. No command
+/// changes such a goal, so the row is what the file has.
+fn tombstone_unknown_goals(here: Here<'_>, goals: &mut [SyncGoal], journal: &mut Journal) {
+    for goal in goals {
         if !goal.meta.deleted && GoalKind::from_name(&goal.kind).is_none() {
+            if let Entry::Vacant(place) = journal.goals.entry(goal.day_ms) {
+                place.insert(Some(goal.clone()));
+                journal.unnoted_goals += 1;
+            }
             goal.meta = here.stamp(here.now_ms, true);
-            put(c, &[&goal])?;
         }
     }
-    Ok(())
 }
 
 /// The topic each changed task showed in when the file was made.
@@ -255,7 +284,7 @@ pub(super) fn first_snapshot(
     )?;
     let settings = SettingKey::ALL.map(|key| {
         let setting = SyncSetting {
-            value: shown_value(rows, key),
+            value: shown_value(&rows.settings, key),
             meta: meta.clone(),
         };
         (key.name().to_owned(), setting)
@@ -300,8 +329,8 @@ pub(super) fn first_snapshot(
 }
 
 /// The value of a setting here: that of its row, or the default.
-pub(super) fn shown_value(rows: &Rows, key: SettingKey) -> SettingValue {
-    (rows.settings.get(key.name()))
+pub(super) fn shown_value(rows: &BTreeMap<String, SyncSetting>, key: SettingKey) -> SettingValue {
+    (rows.get(key.name()))
         .filter(|setting| !setting.meta.deleted)
         .map_or_else(|| key.default_value(), |setting| setting.value.clone())
 }
@@ -423,7 +452,7 @@ mod tests {
         sync(&core, &[], T1);
         core.delete_task(&task, T1 + 5).unwrap();
         let file = sync(&core, &[], T2);
-        assert_eq!(file.tasks[0].meta, stamp(T1 + 5, true));
+        assert_eq!(file.tasks[0].meta, stamp(T2, true));
         assert_eq!(file.tasks[0].title, "Scales");
         // The session lost its task here, so that is a change too.
         assert_eq!(file.sessions[0].task_id, None);
@@ -440,7 +469,7 @@ mod tests {
         core.merge_topic(&x, &y, T1 + 5).unwrap();
         let file = sync(&core, &[], T2);
         let find = |id: &str| file.topics.iter().find(|topic| topic.id == id).unwrap();
-        assert_eq!(find(&x).meta, stamp(T1 + 5, true));
+        assert_eq!(find(&x).meta, stamp(T2, true));
         assert_eq!(find(&x).merged_into.as_ref(), Some(&y));
         assert_eq!(find(&y).meta, stamp(DISTANT_PAST_MS, false));
     }
@@ -492,7 +521,7 @@ mod tests {
         assert_eq!(file.goals[0].meta, stamp(T0 + 10 * DAY, false));
         // As the file had it.
         let tombstone = SyncGoal {
-            meta: stamp(T0 + 10 * DAY, true),
+            meta: stamp(T2, true),
             ..first.goals[1].clone()
         };
         assert_eq!(file.goals[1], tombstone);
@@ -578,7 +607,7 @@ mod tests {
         core.update_task(&task, patch, T1 + 5).unwrap();
         core.delete_task(&task, T1 + 6).unwrap();
         let tombstone = SyncTask {
-            meta: stamp(T1 + 6, true),
+            meta: stamp(T2, true),
             ..first.tasks[0].clone()
         };
         assert_eq!(sync(&core, &[], T2).tasks, [tombstone]);

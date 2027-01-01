@@ -5,10 +5,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use rusqlite::Connection;
+
 use super::capture::{Journal, Rows, shown_value};
-use super::rows::{self, Published, Record, delete_setting, put_setting};
+use super::rows::{self, Published, PublishedSettings, Record, delete_setting, put_setting};
 use super::snapshot::same_value;
-use super::{DeviceSnapshot, SyncMeta, SyncSetting, SyncValue};
+use super::{DeviceSnapshot, SyncMeta, SyncSetting, SyncTask, SyncValue};
 use crate::core::{Area, SettingKey, Write};
 use crate::error::CoreError;
 use crate::rewards;
@@ -29,6 +31,13 @@ pub(super) struct Settings {
     pub(super) station: Option<String>,
 }
 
+impl Settings {
+    /// Whether the row of every setting is what the file says.
+    pub(super) fn are_all_taken(&self) -> bool {
+        self.unapplied.is_empty()
+    }
+}
+
 /// Decides which merged settings this Mac takes, by the rules of the version before the core. It
 /// puts `local`'s record back in `merged` for a station that has to wait until the radio stops and
 /// for an icon not unlocked here, so the other Mac's still wins the next merge and is tried again.
@@ -43,7 +52,7 @@ pub(super) fn settle_settings(
         station: None,
     };
     for key in SettingKey::ALL {
-        let current = shown_value(rows, key);
+        let current = shown_value(&rows.settings, key);
         let wanted = (merged.settings.get(key.name()))
             .filter(|setting| !setting.meta.deleted)
             .map(|setting| setting.value.clone());
@@ -97,21 +106,22 @@ fn takes(
     }
 }
 
-/// The rows of one table to write and to remove.
+/// The rows of one table to write, each with what is there now, and those to remove.
 struct Changes<'a, R: Record> {
-    put: Vec<&'a R>,
-    gone: Vec<R::Key>,
+    put: Vec<(Option<&'a R>, &'a R)>,
+    gone: Vec<&'a R>,
 }
 
 impl<'a, R: Record> Changes<'a, R> {
-    fn new(rows: &[R], published: &'a [R]) -> Self {
+    fn new(rows: &'a [R], published: &'a [R]) -> Self {
         let mut old: HashMap<R::Key, &R> = rows.iter().map(|row| (row.key(), row)).collect();
         let put = (published.iter())
-            .filter(|record| old.remove(&record.key()) != Some(*record))
+            .map(|record| (old.remove(&record.key()), record))
+            .filter(|(row, record)| *row != Some(*record))
             .collect();
         Changes {
             put,
-            gone: old.into_keys().collect(),
+            gone: old.into_values().collect(),
         }
     }
 
@@ -120,8 +130,24 @@ impl<'a, R: Record> Changes<'a, R> {
     }
 
     fn write(&self, tx: &Write<'_>) -> Result<(), CoreError> {
-        rows::delete::<R>(tx, &self.gone)?;
-        rows::put(tx, &self.put)
+        let gone: Vec<_> = self.gone.iter().map(|row| row.key()).collect();
+        rows::delete::<R>(tx, &gone)?;
+        let put: Vec<_> = self.put.iter().map(|(_, record)| *record).collect();
+        rows::put(tx, &put)
+    }
+
+    /// The records that look different to the user after this. Most changes of a record are in its
+    /// stamp only.
+    fn seen(&self) -> impl Iterator<Item = &'a R> {
+        let put = (self.put.iter()).filter(|(row, record)| {
+            let row = row.filter(|row| row.is_shown());
+            match row {
+                Some(row) => !record.is_shown() || !record.looks_like(row),
+                None => record.is_shown(),
+            }
+        });
+        let gone = self.gone.iter().copied().filter(|row| row.is_shown());
+        put.map(|(_, record)| *record).chain(gone)
     }
 }
 
@@ -134,7 +160,8 @@ pub(super) struct Applied {
 }
 
 /// Makes `rows` what `published` holds, writing only those that differ, and tells `tx` which areas
-/// changed.
+/// look different now. A host may start a pass when it hears of a change, so a pass must not report
+/// what nobody can see.
 pub(super) fn apply(
     tx: &mut Write<'_>,
     rows: &Rows,
@@ -165,6 +192,8 @@ pub(super) fn apply(
         return Ok(Applied::default());
     }
 
+    // A deleted task's row is gone at once if everybody else has forgotten it already.
+    let mut tasks_seen = any_task_is_visible(tx, tasks.gone.iter().copied())?;
     // Without it the schema's triggers do not note these changes, which the file has.
     meta::remove(tx, meta::HAS_BASELINE)?;
     topics.write(tx)?;
@@ -179,35 +208,57 @@ pub(super) fn apply(
     }
     icons::unlock(tx, &icons)?;
 
+    let mut sessions_seen = sessions.seen().next().is_some();
+    let goals_seen = goals.seen().next().is_some();
+    if sessions_seen || goals_seen {
+        days::forget(tx)?;
+    }
     if records_differ {
         let resolved = resolve(tx)?;
-        if !topics.is_empty() {
-            tx.changed(Area::Topics);
+        tasks_seen |= resolved.tasks > 0 || any_task_is_visible(tx, tasks.seen())?;
+        sessions_seen |= resolved.sessions > 0;
+    }
+    let setting_seen = |key: SettingKey| {
+        !same_value(
+            &shown_value(&rows.settings, key),
+            &shown_value(&wanted, key),
+        )
+    };
+    let seen = [
+        (Area::Topics, topics.seen().next().is_some()),
+        (Area::Tasks, tasks_seen),
+        (Area::Sessions, sessions_seen),
+        (Area::Goals, goals_seen),
+        (
+            Area::Settings,
+            SettingKey::ALL.into_iter().any(setting_seen),
+        ),
+        (Area::Rewards, setting_seen(MenuBarIcon)),
+    ];
+    for (area, is_seen) in seen {
+        if is_seen {
+            tx.changed(area);
         }
-        if !tasks.is_empty() || resolved.tasks > 0 {
-            tx.changed(Area::Tasks);
-        }
-        if !sessions.is_empty() || resolved.sessions > 0 {
-            tx.changed(Area::Sessions);
-        }
-    }
-    if !goals.is_empty() {
-        tx.changed(Area::Goals);
-    }
-    if settings_differ {
-        tx.changed(Area::Settings);
-    }
-    if put.iter().any(|(key, _)| *key == MenuBarIcon.name()) {
-        tx.changed(Area::Rewards);
-    }
-    if !sessions.is_empty() || !goals.is_empty() {
-        days::forget(tx)?;
     }
     Ok(Applied {
         anything: true,
         sessions: !sessions.is_empty(),
         icons: !icons.is_empty(),
     })
+}
+
+fn any_task_is_visible<'a>(
+    c: &Connection,
+    tasks: impl Iterator<Item = &'a SyncTask>,
+) -> Result<bool, CoreError> {
+    let mut statement =
+        c.prepare_cached("SELECT 1 FROM tasks WHERE id = ?1 AND visible_topic_id IS NOT NULL")?;
+    for task in tasks {
+        if statement.exists([&task.id])? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A value not taken has a stamp that any loses to: the next pass stamps it as changed here, as the
@@ -228,14 +279,25 @@ fn setting_rows(published: &DeviceSnapshot, settings: &Settings) -> BTreeMap<Str
     rows
 }
 
-/// Notes what the file says of the settings not taken. The published rows must be empty.
+/// Notes what the file says of the settings not taken, in place of what was noted for the last one.
 pub(super) fn publish_unapplied(
     tx: &Write<'_>,
+    journal: &Journal,
     published: &DeviceSnapshot,
     settings: &Settings,
 ) -> Result<(), CoreError> {
-    for Unapplied { key, .. } in &settings.unapplied {
-        rows::publish_setting(tx, key.name(), published.settings.get(key.name()))?;
+    let unapplied: PublishedSettings = (settings.unapplied.iter())
+        .map(|Unapplied { key, .. }| {
+            let key = key.name();
+            (key.to_owned(), published.settings.get(key).cloned())
+        })
+        .collect();
+    if journal.is_stored_as(&unapplied) {
+        return Ok(());
+    }
+    rows::forget_published(tx)?;
+    for (key, setting) in &unapplied {
+        rows::publish_setting(tx, key, setting.as_ref())?;
     }
     Ok(())
 }

@@ -6,7 +6,8 @@ use crate::error::CoreError;
 
 /// The ID this Mac stamps its changes with.
 pub(crate) const DEVICE_ID: &str = "device_id";
-/// Goes up in every transaction that changes a synced row; `Core::write` sees to it.
+/// Goes up in every transaction that changes what the views show of the synced rows; `Core::write`
+/// sees to it. A sync that only changes stamps leaves it alone.
 pub(crate) const REVISION: &str = "revision";
 /// The rules `focus_days` and `streak_days` were made by; see `stats::days`.
 pub(crate) const STATS: &str = "stats";

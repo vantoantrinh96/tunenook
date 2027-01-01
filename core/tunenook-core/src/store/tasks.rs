@@ -279,6 +279,10 @@ fn mark(task: &mut TaskRow, done: bool, now_ms: i64) {
 
 /// Deletes the tasks that `which`, a condition on `tasks` about `?1`, picks among those the views
 /// show. Their sessions stay, without a task. Reports the areas and returns how many tasks it were.
+///
+/// A session with a stamp ahead of `now_ms`, from a Mac whose clock is, gets its task back in the
+/// next sync, as the schema notes no changes of sessions: see `sync::capture`. The views show it
+/// without one all the same.
 pub(super) fn tombstone_tasks(
     tx: &mut Write<'_>,
     which: &str,

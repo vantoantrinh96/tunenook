@@ -10,7 +10,9 @@ use super::apply::{self, Applied};
 use super::capture::{self, Here, Journal, Rows, has_baseline};
 use super::first_sync::{self, Difference};
 use super::merge::{is_past_window, merge};
-use super::{DeviceSnapshot, SnapshotHeader, rows};
+#[cfg(test)]
+use super::rows;
+use super::{DeviceSnapshot, SnapshotHeader};
 use crate::core::{Core, Write};
 use crate::error::CoreError;
 use crate::store::meta;
@@ -124,6 +126,18 @@ impl Core {
     /// Merges the other Macs' files with the store and returns this Mac's file. It happens as a
     /// whole or, if it fails, not at all. The files are decoded and encoded before and after the
     /// transaction, so commands wait only for what is between.
+    ///
+    /// What the host has to do:
+    ///
+    /// - Leave this Mac's own file out of `remote_files`. One with this Mac's ID is ignored, but
+    ///   if it cannot be read it counts as one of another Mac.
+    /// - Write the returned file whenever the bytes in the folder are others, not only when the
+    ///   pass changed something: they may be missing, or a write may have failed.
+    /// - Not repeat the pass if that write fails. The store takes the file as sent from the moment
+    ///   it is returned; the next pass returns it again, and comparing the bytes makes up for it.
+    /// - Check that the radio is still stopped before it follows `SetRadioStation`, and do nothing
+    ///   if it has that station already.
+    /// - Never start a pass because of a change the pass itself reported to the listener.
     pub fn sync_pass(&self, input: SyncPassInput) -> Result<SyncPassOutcome, CoreError> {
         let remotes = Remotes::read(&input.remote_files, &self.device_id(), input.now_ms);
         let identity = DeviceSnapshot {
@@ -182,13 +196,15 @@ impl Core {
         self.read(has_baseline)
     }
 
-    /// Has the next pass be a first one again, as when the version before the core lost its baseline
-    /// file. Turning sync off is no reason to call this, nor is removing a device.
+    /// Has the next pass be a first one again, as when the version before the core could not read
+    /// its baseline file. For tests: no production code calls it, as that version never gives a
+    /// baseline up itself, not in `disable`, `cancelFirstSync` or `removeDevice` either.
     ///
     /// No row changes now. The next pass sends what the views show with stamps that lose to any
     /// other, and asks the user if settings or goals differ. What was deleted here is no longer
     /// sent as deleted, so it comes back from a Mac that still has it.
-    pub fn sync_forget_baseline(&self) -> Result<(), CoreError> {
+    #[cfg(test)]
+    pub(crate) fn sync_forget_baseline(&self) -> Result<(), CoreError> {
         self.write(|tx| {
             for key in [
                 meta::HAS_BASELINE,
@@ -281,9 +297,9 @@ fn run(
         now_ms,
     };
     let (rows, journal, local) = if had_baseline {
-        let journal = capture::settle(tx, here)?;
         let rows = Rows::read(tx)?;
-        let local = rows.snapshot(identity);
+        let mut local = rows.snapshot(identity);
+        let journal = capture::settle(tx, here, &mut local)?;
         (rows, journal, local)
     } else {
         let rows = Rows::read(tx)?;
@@ -324,17 +340,14 @@ fn run(
         }
     }
 
-    match kept_time(tx, &rows, &journal, &published, &applied)? {
+    match kept_time(tx, &rows, &journal, &published, &settings, &applied)? {
         Some(exported_at_ms) => published.exported_at_ms = exported_at_ms,
         None => save_published(tx, &published)?,
     }
     if applied.anything || !had_baseline {
         meta::set(tx, meta::HAS_BASELINE, "1")?;
     }
-    if !journal.is_empty() {
-        rows::forget_published(tx)?;
-    }
-    apply::publish_unapplied(tx, &published, &settings)?;
+    apply::publish_unapplied(tx, &journal, &published, &settings)?;
     Ok(Step::Done {
         published: Box::new(published),
         effects,
@@ -361,6 +374,7 @@ fn kept_time(
     rows: &Rows,
     journal: &Journal,
     published: &DeviceSnapshot,
+    settings: &apply::Settings,
     applied: &Applied,
 ) -> Result<Option<i64>, CoreError> {
     let last = meta::get(c, meta::PUBLISHED_AT)?.and_then(|at| at.parse::<i64>().ok());
@@ -373,7 +387,8 @@ fn kept_time(
         && !applied.icons
         && meta::get(c, meta::PUBLISHED_COUNTS)? == Some(counts(published))
         && meta::get(c, meta::PUBLISHED_IDENTITY)? == Some(identity_text(c, published)?)
-        && ((!applied.anything && journal.is_empty())
+        // The rows are the file's records, but for the settings not taken.
+        && ((!applied.anything && journal.is_empty() && settings.are_all_taken())
             || apply::is_as_last_file(rows, journal, published));
     Ok(is_same.then_some(last))
 }
@@ -408,9 +423,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::core::{GoalKind, SettingKey, SettingValue};
+    use crate::core::{Area, GoalKind, SettingKey, SettingValue};
     use crate::stats::days;
-    use crate::store::testing::{DEVICE, Place, add_task, insert_session, listen};
+    use crate::store::testing::{DEVICE, Place, add_task, insert_session, listen, visible};
     use crate::sync::testing::{
         DAY, T0, dump, goal, input, meta, run, session, setting, snapshot, sync, task, topic, uuid,
     };
@@ -742,6 +757,230 @@ mod tests {
         core.reward_state().unwrap();
         core.task_board(None, T0).unwrap();
         assert_eq!(sync(&core, &[&file], T0 + 1), sent);
+    }
+
+    /// Sync is off while the user deletes, and for so long that the deletes would be forgotten if
+    /// they counted from then.
+    #[test]
+    fn deletes_nobody_has_heard_of_do_not_expire() {
+        for days in [1, 89, 91, 400] {
+            let place = Place::new();
+            let core = place.open_utc();
+            let [x, keep, y] =
+                ["X", "Keep", "Y"].map(|name| core.add_topic(name, "#fff", T0).unwrap().id);
+            let gone = add_task(&core, &keep, "gone", None, T0).id;
+            let moved = add_task(&core, &y, "moved", None, T0).id;
+            core.set_goal(GoalKind::Minutes, 60, T0 + 10 * DAY).unwrap();
+            core.set_goal(GoalKind::Minutes, 90, T0 + 12 * DAY).unwrap();
+            let first = sync(&core, &[], T0 + 1);
+
+            core.delete_topic(&x, T0 + 2).unwrap();
+            core.delete_task(&gone, T0 + 2).unwrap();
+            core.merge_topic(&y, &keep, T0 + 2).unwrap();
+            // Takes the place of the later entry.
+            core.set_goal(GoalKind::Sessions, 3, T0 + 10 * DAY).unwrap();
+
+            let now = T0 + 10 * DAY + days * DAY;
+            let other = |exported_at_ms| DeviceSnapshot {
+                device_id: "B".to_owned(),
+                exported_at_ms,
+                ..first.clone()
+            };
+            let file = sync(&core, &[&other(now - 1)], now);
+            let deleted = SyncMeta {
+                modified_at_ms: now,
+                modified_by: DEVICE.to_owned(),
+                deleted: true,
+            };
+            let metas: Vec<_> = (file.topics.iter().map(|t| (&t.id, &t.meta)))
+                .chain(file.tasks.iter().map(|t| (&t.id, &t.meta)))
+                .filter(|(_, meta)| meta.deleted)
+                .collect();
+            let expected = [&x, &y, &gone].map(|id| (id, &deleted));
+            assert_eq!(metas.len(), 3, "{days} days");
+            assert!(expected.iter().all(|one| metas.contains(one)), "{metas:?}");
+            assert_eq!(file.goals[1].meta, deleted);
+
+            // The other Mac's file still has them all.
+            sync(&core, &[&other(now + 1)], now + 2);
+            let topics = core.topics().unwrap();
+            let names: Vec<_> = topics.iter().map(|topic| topic.name.as_str()).collect();
+            assert_eq!(names, ["Keep"], "{days} days");
+            let mut shown = [format!("{moved} {keep}"), format!("{gone} -")];
+            shown.sort();
+            assert_eq!(visible(&core), shown);
+        }
+    }
+
+    /// Deleted on day 0, sent on day 80. A Mac that comes back on day 100 has to hear of it.
+    #[test]
+    fn a_delete_lives_90_days_from_when_it_is_sent() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let first = sync(&core, &[&other()], T0);
+        core.delete_task(&uuid("b"), T0 + 1).unwrap();
+        sync(&core, &[], T0 + 80 * DAY);
+        let back = DeviceSnapshot {
+            device_id: "B".to_owned(),
+            exported_at_ms: T0 + 100 * DAY,
+            ..first
+        };
+        let file = sync(&core, &[&back], T0 + 100 * DAY);
+        assert_eq!(file.tasks.len(), 1);
+        assert!(file.tasks[0].meta.deleted);
+        // And is forgotten in the end.
+        assert!(sync(&core, &[], T0 + 171 * DAY).tasks.is_empty());
+    }
+
+    /// What this version cannot take, or not now, or stamped by a clock that is ahead: each pass
+    /// tries again, and a host that answered a notice with a pass would never stop.
+    #[test]
+    fn what_stays_untaken_is_not_reported_again() {
+        use SettingKey::{DayStartHour, FocusMinutes, MenuBarIcon, SelectedStationId};
+        use SettingValue::{Int, Null, Text};
+        let text = |text: &str| Text(text.to_owned());
+        let untaken = [
+            (FocusMinutes, text("x")),
+            (DayStartHour, Null),
+            (SelectedStationId, text("lofi")),
+            (MenuBarIcon, text("crown")),
+            (FocusMinutes, Int(30)),
+        ];
+        let mut files: Vec<DeviceSnapshot> = Vec::new();
+        for ahead in [0, DAY] {
+            files.extend(untaken.iter().map(|(key, value)| {
+                let value = setting(value.clone(), meta(ahead, "B"));
+                DeviceSnapshot {
+                    settings: [(key.name().to_owned(), value)].into(),
+                    ..other()
+                }
+            }));
+            files.push(DeviceSnapshot {
+                goals: vec![goal(0, "pages", 3, meta(ahead, "B"))],
+                ..other()
+            });
+        }
+        for file in files {
+            let place = Place::new();
+            let core = place.open_utc();
+            sync(&core, &[], T0 - 1);
+            let pass = |now| {
+                let mut input = input(&[&file], now);
+                input.radio_is_stopped = false;
+                run(&core, input)
+            };
+            // An untaken value without a stamp ahead is sent back as this Mac's in the second pass.
+            pass(T0 + 1);
+            let sent = pass(T0 + 2);
+            let (stored, revision) = (dump(&core), core.revision().unwrap());
+            let heard = listen(&core);
+            for n in 3..8 {
+                assert_eq!(pass(T0 + n), sent);
+            }
+            let name = format!("{:?} {:?}", file.settings, file.goals);
+            assert!(heard.take().is_empty(), "{name}");
+            assert_eq!(core.revision().unwrap(), revision, "{name}");
+            assert_eq!(dump(&core), stored, "{name}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_reported_that_looks_the_same() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let mut file = other();
+        sync(&core, &[&file], T0);
+        let heard = listen(&core);
+        let revision = core.revision().unwrap();
+        // Another stamp, a setting and a goal of a newer version, a task nobody can see.
+        file.topics[0].meta = meta(5, "B");
+        file.sessions[0].meta = meta(5, "B");
+        file.tasks
+            .push(task(&uuid("e"), Some(&uuid("f")), meta(5, "B")));
+        let unknown = setting(SettingValue::Int(1), meta(5, "B"));
+        file.settings.insert("future.key".to_owned(), unknown);
+        file.goals = vec![goal(0, "pages", 3, meta(5, "B"))];
+        let sent = sync(&core, &[&file], T0 + 10);
+        assert_eq!(sent.topics, file.topics);
+        assert_eq!(sent.tasks, file.tasks);
+        assert_eq!(sent.sessions, file.sessions);
+        assert!(sent.settings.contains_key("future.key"));
+        // A delete sent for the first time is stamped again, which nobody sees.
+        core.delete_task(&uuid("b"), T0 + 11).unwrap();
+        assert_eq!(heard.take().len(), 1);
+        assert_eq!(
+            sync(&core, &[&file], T0 + 12).tasks[0].meta.modified_at_ms,
+            T0 + 12
+        );
+        assert!(heard.take().is_empty());
+        assert_eq!(core.revision().unwrap(), revision + 1);
+        // The topic the other task is in arrives.
+        file.topics.push(topic(&uuid("f"), "New", meta(13, "B")));
+        sync(&core, &[&file], T0 + 14);
+        assert_eq!(heard.take(), [[Area::Topics, Area::Tasks]]);
+        // A task that everybody else has forgotten.
+        file.tasks[1].meta = SyncMeta {
+            deleted: true,
+            ..meta(20, "B")
+        };
+        file.exported_at_ms = T0 + 91 * DAY;
+        sync(&core, &[&file], T0 + 91 * DAY);
+        assert_eq!(heard.take(), [[Area::Tasks]]);
+    }
+
+    /// A known difference from the version before the core, which sends the session without a task
+    /// and stamps it now: see `capture`.
+    #[test]
+    fn a_session_stamped_ahead_keeps_its_deleted_task_in_the_file() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let mut file = other();
+        file.tasks[0].meta = meta(60_000, "B");
+        file.sessions[0].meta = meta(60_000, "B");
+        sync(&core, &[&file], T0 + 1);
+        core.delete_task(&uuid("b"), T0 + 30_000).unwrap();
+        let sent = sync(&core, &[&file], T0 + 90_000);
+        assert!(sent.tasks[0].meta.deleted);
+        assert_eq!(sent.sessions, file.sessions);
+        assert_eq!(sent.sessions[0].task_id, Some(uuid("b")));
+        // The views show none.
+        assert_eq!(
+            visible(&core),
+            [format!("{} -", uuid("b")), format!("{} -", uuid("c"))]
+        );
+        assert_eq!(sync(&core, &[&file], T0 + 90_001), sent);
+    }
+
+    /// The row of a setting not taken may be what it was, but the file has the other Mac's record.
+    #[test]
+    fn a_setting_not_taken_gives_the_file_a_new_exported_at() {
+        for (value, deleted) in [
+            (SettingValue::Int(3), true),
+            (SettingValue::Text("x".to_owned()), false),
+        ] {
+            let place = Place::new();
+            let core = place.open_utc();
+            sync(&core, &[], T0);
+            let meta = SyncMeta {
+                deleted,
+                ..meta(DAY, "B")
+            };
+            let key = "timer.focusMinutes".to_owned();
+            let file = DeviceSnapshot {
+                settings: [(key.clone(), setting(value, meta))].into(),
+                ..snapshot("B")
+            };
+            let file = DeviceSnapshot {
+                exported_at_ms: T0,
+                ..file
+            };
+            let sent = sync(&core, &[&file], T0 + 1);
+            assert_eq!(sent.settings[&key], file.settings[&key]);
+            assert_eq!(sent.exported_at_ms, T0 + 1);
+            assert_eq!(sync(&core, &[&file], T0 + 2), sent);
+            // Its Mac is gone: what the file has of it stays.
+            assert_eq!(sync(&core, &[], T0 + 3).exported_at_ms, T0 + 3);
+        }
     }
 
     /// The price of stamping a change when it is made: where the version before the core would have
