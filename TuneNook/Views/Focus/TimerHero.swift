@@ -107,12 +107,14 @@ private struct CycleDots: View {
 private struct CurrentTask: View {
     @Environment(TimerEngine.self) private var engine
     @Query(sort: \Topic.createdAt) private var topics: [Topic]
+    /// Not through the topics, as a task may have none.
+    @Query private var tasks: [TodoTask]
     @State private var pendingSwitch: TaskSwitch?
 
     /// Task 13 removes it: the row comes from the core then.
     private var currentTask: TodoTask? {
         guard let id = engine.currentTaskID else { return nil }
-        return topics.lazy.flatMap(\.tasks).first { $0.syncID == id }
+        return tasks.first { $0.syncID == id }
     }
 
     var body: some View {
