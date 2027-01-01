@@ -34,6 +34,10 @@ impl Locale {
         }
     }
 
+    pub(crate) fn time_zone(&self) -> &TimeZone {
+        &self.time_zone
+    }
+
     /// 1 is Sunday and 7 is Saturday.
     #[cfg_attr(not(test), expect(dead_code, reason = "for the day math to come"))]
     pub(crate) fn first_weekday(&self) -> u8 {

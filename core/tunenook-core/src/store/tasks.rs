@@ -25,7 +25,8 @@ pub struct TaskRow {
     pub id: String,
     pub title: String,
     pub estimated_sessions: i64,
-    /// Completed focus sessions spent on the task.
+    /// Completed focus sessions spent on the task. Changes with `Area::Sessions`, so a list of
+    /// tasks follows that too.
     pub actual_sessions: u32,
     pub is_done: bool,
     pub created_at_ms: i64,
@@ -65,8 +66,10 @@ pub struct TaskPatch {
     pub title: Option<String>,
     pub estimated_sessions: Option<i64>,
     pub topic_id: Option<String>,
-    /// In milliseconds; `Some(None)` removes the deadline.
-    pub deadline: Option<Option<i64>>,
+    /// `Some(None)` removes the deadline.
+    pub deadline_ms: Option<Option<i64>>,
+    /// As `set_task_done`.
+    pub is_done: Option<bool>,
 }
 
 /// Each command fails with `NotFound` if an ID is not that of a task (or topic) the views show, and
@@ -192,8 +195,11 @@ impl Core {
             if let Some(estimated_sessions) = patch.estimated_sessions {
                 task.estimated_sessions = estimated_sessions;
             }
-            if let Some(deadline) = patch.deadline {
-                task.deadline_ms = deadline;
+            if let Some(deadline_ms) = patch.deadline_ms {
+                task.deadline_ms = deadline_ms;
+            }
+            if let Some(done) = patch.is_done {
+                mark(task, done, now_ms);
             }
             Ok(())
         })
@@ -202,15 +208,13 @@ impl Core {
     /// Marks the task done at `now_ms`, or open. A task that is so already keeps its time.
     pub fn set_task_done(&self, id: &str, done: bool, now_ms: i64) -> Result<TaskRow, CoreError> {
         self.edit_task(id, now_ms, |_, task| {
-            if task.is_done != done {
-                task.is_done = done;
-                task.completed_at_ms = done.then_some(now_ms);
-            }
+            mark(task, done, now_ms);
             Ok(())
         })
     }
 
-    /// Deletes the task. Its sessions stay, without a task.
+    /// Deletes the task. Its sessions stay, without a task. `Busy` while a focus session on it is
+    /// in progress; otherwise the timer lets go of it.
     pub fn delete_task(&self, id: &str, now_ms: i64) -> Result<(), CoreError> {
         let id = parse_id(id)?;
         let device_id = self.device_id();
@@ -265,6 +269,14 @@ impl Core {
     }
 }
 
+/// A task that is so already keeps its time.
+fn mark(task: &mut TaskRow, done: bool, now_ms: i64) {
+    if task.is_done != done {
+        task.is_done = done;
+        task.completed_at_ms = done.then_some(now_ms);
+    }
+}
+
 /// Deletes the tasks that `which`, a condition on `tasks` about `?1`, picks among those the views
 /// show. Their sessions stay, without a task. Reports the areas and returns how many tasks it were.
 pub(super) fn tombstone_tasks(
@@ -274,7 +286,7 @@ pub(super) fn tombstone_tasks(
     now_ms: i64,
     device_id: &str,
 ) -> Result<usize, CoreError> {
-    refuse_if_running(tx, which, id)?;
+    release_from_timer(tx, which, id)?;
     let detached = tx
         .prepare_cached(&format!(
             "UPDATE sessions SET task_id = NULL, visible_task_id = NULL,
@@ -298,9 +310,21 @@ pub(super) fn tombstone_tasks(
     Ok(deleted)
 }
 
-/// The place for the rule that a task the timer runs on cannot be deleted (`Busy`). The core has no
-/// timer yet, so nothing is refused. Every delete passes here before it changes anything.
-fn refuse_if_running(_tx: &Connection, _which: &str, _id: &str) -> Result<(), CoreError> {
+/// If the timer's task is among those about to be deleted, deselects it, or refuses with `Busy`
+/// while a focus session on it is in progress.
+fn release_from_timer(tx: &mut Write<'_>, which: &str, id: &str) -> Result<(), CoreError> {
+    let Some(current) = tx.timer.state().current_task_id else {
+        return Ok(());
+    };
+    let is_among = tx
+        .prepare_cached(&format!("SELECT 1 FROM tasks WHERE {which} AND id = ?2"))?
+        .exists([id, &current])?;
+    if is_among {
+        if tx.timer.is_task_locked() {
+            return Err(CoreError::Busy);
+        }
+        tx.timer.set_current_task(None);
+    }
     Ok(())
 }
 
@@ -557,6 +581,36 @@ mod tests {
     }
 
     #[test]
+    fn days_without_a_midnight_and_with_two_are_whole_days() {
+        let f = Fixture::new();
+        f.core.set_locale("America/Havana", 0, 1);
+        // 10 March 2024 starts at 01:00 (05:00 UTC): its midnight is skipped.
+        let due = f.add("T", Some("2024-03-10T05:00"), CREATED);
+        let done = f.add_done("T", Some("2024-03-10T05:00"), "2024-03-10T12:00");
+        for (now, bucket, locked) in [
+            ("2024-03-10T04:59", TaskBucket::Tomorrow, false),
+            ("2024-03-10T05:00", TaskBucket::Today, false),
+            ("2024-03-11T03:59", TaskBucket::Today, false),
+            ("2024-03-11T04:00", TaskBucket::Overdue, true),
+        ] {
+            assert_eq!(f.get(&due, now).bucket, Some(bucket), "{now}");
+            assert_eq!(f.get(&done, now).locked, locked, "{now}");
+        }
+        // 3 November 2024 has midnight twice, at 04:00 and 05:00 UTC, and lasts 25 hours.
+        let due = f.add("T", Some("2024-11-03T05:00"), CREATED);
+        let done = f.add_done("T", None, "2024-11-03T04:30");
+        for (now, bucket, locked) in [
+            ("2024-11-03T03:59", TaskBucket::Tomorrow, false),
+            ("2024-11-03T04:00", TaskBucket::Today, false),
+            ("2024-11-04T04:59", TaskBucket::Today, false),
+            ("2024-11-04T05:00", TaskBucket::Overdue, true),
+        ] {
+            assert_eq!(f.get(&due, now).bucket, Some(bucket), "{now}");
+            assert_eq!(f.get(&done, now).locked, locked, "{now}");
+        }
+    }
+
+    #[test]
     fn overdue_tasks_with_one_deadline_are_ordered_by_creation() {
         let f = Fixture::new();
         f.add("none late", None, "2026-11-03T00:00");
@@ -711,7 +765,7 @@ mod tests {
         expected.bucket = Some(TaskBucket::Overdue);
         let patch = TaskPatch {
             topic_id: Some(home),
-            deadline: Some(None),
+            deadline_ms: Some(None),
             ..TaskPatch::default()
         };
         assert_eq!(update(patch), expected);
@@ -719,7 +773,7 @@ mod tests {
         expected.deadline_ms = Some(at("2026-11-26T00:00"));
         expected.bucket = Some(TaskBucket::Tomorrow);
         let patch = TaskPatch {
-            deadline: Some(expected.deadline_ms),
+            deadline_ms: Some(expected.deadline_ms),
             ..TaskPatch::default()
         };
         assert_eq!(update(patch), expected);
@@ -742,7 +796,8 @@ mod tests {
             title: Some(row.title.clone()),
             estimated_sessions: Some(row.estimated_sessions),
             topic_id: Some(row.topic_id.clone()),
-            deadline: Some(row.deadline_ms),
+            deadline_ms: Some(row.deadline_ms),
+            is_done: Some(row.is_done),
         };
         assert_eq!(f.core.update_task(&id, same, at(NOW)), Ok(row.clone()));
         assert_eq!(
@@ -755,6 +810,41 @@ mod tests {
 
         assert_eq!((f.records(), f.core.revision()), before);
         assert!(heard.take().is_empty());
+    }
+
+    #[test]
+    fn one_update_can_change_done_and_other_fields() {
+        let f = Fixture::new();
+        let id = f.add("T", None, CREATED);
+        let heard = listen(&f.core);
+        let revision = f.core.revision().unwrap();
+        let patch = |title: &str, done| TaskPatch {
+            title: Some(title.to_owned()),
+            is_done: Some(done),
+            ..TaskPatch::default()
+        };
+        let row = f
+            .core
+            .update_task(&id, patch("New", true), at(NOW))
+            .unwrap();
+        assert_eq!(
+            (row.title.as_str(), row.is_done, row.completed_at_ms),
+            ("New", true, Some(at(NOW)))
+        );
+        assert_eq!(f.core.revision(), Ok(revision + 1));
+        // Done already, so it keeps its time.
+        let later = at(AFTER_MIDNIGHT);
+        let row = f
+            .core
+            .update_task(&id, patch("Newer", true), later)
+            .unwrap();
+        assert_eq!(row.completed_at_ms, Some(at(NOW)));
+        let row = f
+            .core
+            .update_task(&id, patch("Newer", false), later)
+            .unwrap();
+        assert_eq!((row.is_done, row.completed_at_ms), (false, None));
+        assert_eq!(heard.take(), [[Area::Tasks]; 3]);
     }
 
     #[test]

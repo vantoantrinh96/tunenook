@@ -3,12 +3,17 @@
 //! IDs are uppercase UUID strings and dates are milliseconds since 1970. A row is a record as a
 //! snapshot holds it, with the stamp of its last change (`modified_at`, `modified_by`, `deleted`).
 
+pub(crate) mod goals;
+pub(crate) mod icons;
 pub(crate) mod meta;
 mod resolve;
 mod schema;
+pub(crate) mod sessions;
+pub(crate) mod settings;
 pub(crate) mod tasks;
 #[cfg(test)]
 pub(crate) mod testing;
+pub(crate) mod timer;
 pub(crate) mod topics;
 
 use std::fs;
@@ -32,8 +37,12 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const WAL_TRIES: usize = 50;
 const WAL_PAUSE: Duration = Duration::from_millis(10);
 
+/// How many prepared statements are kept, where rusqlite keeps 16. The store has fewer than 50, and a
+/// session list adds one for each combination of filters.
+const STATEMENTS: usize = 128;
+
 /// The menu bar icon everyone has from the start.
-const FREE_ICON: &str = "note";
+pub(crate) const FREE_ICON: &str = "note";
 
 /// The synced settings and their defaults, as JSON primitives.
 const SETTINGS: [(&str, &str); 14] = [
@@ -86,6 +95,7 @@ pub(crate) fn open(path: &Path, device_id: &str) -> Result<(Connection, String),
         None => CoreError::database("the store's path is not usable"),
     })?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.set_prepared_statement_cache_capacity(STATEMENTS);
     // Before anything is written, so a file that is not for this version stays as it is.
     let tx = connection.transaction()?;
     schema::check(&tx, &schema::MIGRATIONS)?;
@@ -241,7 +251,11 @@ mod tests {
                      WHERE s.type = 'index' AND s.sql IS NOT NULL ORDER BY 1"
                 ),
                 [
+                    "sessions.completed",
                     "sessions.ended_at",
+                    "sessions.id",
+                    "sessions.kind",
+                    "sessions.started_at",
                     "sessions.visible_task_id",
                     "tasks.visible_topic_id"
                 ]

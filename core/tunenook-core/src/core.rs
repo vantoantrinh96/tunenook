@@ -1,5 +1,14 @@
-//! `Core`: one open store, the locale its days are counted in, and the listener that hears about
-//! changes.
+//! `Core`: one open store, the focus timer, the locale its days are counted in, and the listener
+//! that hears about changes.
+//!
+//! Lock order: `connection`, then `locale`, then `timer`. Whoever needs several takes them in that
+//! order; taking a later one alone is fine. `listener` is taken alone, and the listener is called
+//! with no lock held.
+//!
+//! The timer and the locale are replaced only while `connection` is held, so a command can work on
+//! a copy of the timer and put it back once its transaction is committed. Until then others read
+//! the timer as it was, and a command that fails leaves no trace in it. Reading the timer waits for
+//! no transaction.
 
 use std::collections::BTreeSet;
 use std::ops::Deref;
@@ -12,8 +21,15 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use crate::error::CoreError;
 use crate::locale::Locale;
 use crate::store::{self, meta};
+use crate::timer::{self, Timer, TimerSettings, TimerState};
 
+pub use crate::rewards::Celebration as CelebrationEvent;
+pub use crate::store::goals::{Goal, GoalKind};
+pub use crate::store::icons::RewardState;
+pub use crate::store::sessions::{SessionFilter, SessionRow};
+pub use crate::store::settings::{SettingKey, SettingValue, SyncedSettings};
 pub use crate::store::tasks::{NewTask, TaskBoard, TaskBucket, TaskPatch, TaskRow};
+pub use crate::store::timer::{FollowUp, TimerEvent, TimerOutcome};
 pub use crate::store::topics::TopicRow;
 
 /// What `Core::open` needs to know about the host.
@@ -29,6 +45,7 @@ pub struct OpenConfig {
     pub utc_offset_seconds: i32,
     /// 1 is Sunday and 7 is Saturday; anything else counts as 1.
     pub first_weekday: u8,
+    /// The timer's first reading of the clock.
     pub now_ms: i64,
 }
 
@@ -74,27 +91,42 @@ pub struct Core {
     device_id: String,
     connection: Mutex<Connection>,
     locale: Mutex<Locale>,
+    timer: Mutex<Timer>,
     listener: Mutex<Option<Arc<dyn ChangeListener>>>,
 }
 
 impl Core {
     pub fn open(config: OpenConfig) -> Result<Core, CoreError> {
         let (connection, device_id) = store::open(Path::new(&config.db_path), &config.device_id)?;
+        let locale = Locale::new(
+            &config.time_zone,
+            config.utc_offset_seconds,
+            config.first_weekday,
+        );
+        let timer = Timer::in_zone(locale.time_zone().clone(), config.now_ms);
         Ok(Core {
             device_id,
             connection: Mutex::new(connection),
-            locale: Mutex::new(Locale::new(
-                &config.time_zone,
-                config.utc_offset_seconds,
-                config.first_weekday,
-            )),
+            locale: Mutex::new(locale),
+            timer: Mutex::new(timer),
             listener: Mutex::new(None),
         })
     }
 
-    /// Replaces the time zone and the first weekday; see `OpenConfig` for the values.
+    /// Replaces the time zone, the timer's too, and the first weekday; see `OpenConfig` for the
+    /// values.
     pub fn set_locale(&self, time_zone: &str, utc_offset_seconds: i32, first_weekday: u8) {
-        *lock(&self.locale) = Locale::new(time_zone, utc_offset_seconds, first_weekday);
+        let new = Locale::new(time_zone, utc_offset_seconds, first_weekday);
+        let areas = {
+            let _connection = lock(&self.connection);
+            // Held to the end, so the timer and the stats change zones together.
+            let mut locale = lock(&self.locale);
+            let mut timer = self.timer();
+            timer.set_time_zone(new.time_zone().clone());
+            *locale = new;
+            self.replace_timer(timer)
+        };
+        self.notify(areas);
     }
 
     /// Replaces the listener. A notice already on its way may still reach the old one.
@@ -129,37 +161,113 @@ impl Core {
         body(&lock(&self.connection))
     }
 
+    /// A copy of the timer as the last command left it.
+    pub(crate) fn timer(&self) -> Timer {
+        lock(&self.timer).clone()
+    }
+
+    /// Puts a changed copy of the timer in place and returns the areas to report. Only for a caller
+    /// that has held `connection` since it took the copy.
+    fn replace_timer(&self, new: Timer) -> BTreeSet<Area> {
+        // The clock moves on with every tick, which is no news.
+        let shown = |timer: &Timer| TimerState {
+            now_ms: 0,
+            ..timer.state()
+        };
+        let mut timer = lock(&self.timer);
+        let changed = shown(&timer) != shown(&new);
+        *timer = new;
+        changed.then_some(Area::Timer).into_iter().collect()
+    }
+
+    /// Runs `command` on a copy of the timer, with the settings as they are now. If sessions ended
+    /// they are saved, and the copy takes the timer's place only once that is committed: a session
+    /// that could not be saved has not ended. Otherwise there is no transaction at all, as a tick a
+    /// second should not take the store's write lock. `command` must not write nor call the core.
+    pub(crate) fn run_timer(
+        &self,
+        now_ms: i64,
+        command: impl FnOnce(
+            &Connection,
+            &mut Timer,
+            &TimerSettings,
+        ) -> Result<Vec<timer::TimerEvent>, CoreError>,
+    ) -> Result<TimerOutcome, CoreError> {
+        let (outcome, areas) = {
+            let mut connection = lock(&self.connection);
+            let mut timer = self.timer();
+            let settings = SyncedSettings::read(&connection)?.timer();
+            let events = command(&connection, &mut timer, &settings)?;
+            let state = timer.state();
+            let ended =
+                |event: &timer::TimerEvent| matches!(event, timer::TimerEvent::SessionEnded { .. });
+            let (events, areas) = if events.iter().any(ended) {
+                self.transact(&mut connection, |tx| {
+                    tx.timer = timer;
+                    store::timer::save_ended(tx, events, now_ms, &self.device_id)
+                })?
+            } else {
+                let events = events.into_iter().map(Into::into).collect();
+                (events, self.replace_timer(timer))
+            };
+            (TimerOutcome { state, events }, areas)
+        };
+        self.notify(areas);
+        Ok(outcome)
+    }
+
     /// Runs `body` in a write transaction. If it returns `Ok` the transaction is committed, the
     /// lock released, and the listener told the areas `body` reported with `Write::changed`, if
     /// any. Reporting a synced area also bumps the revision, once per transaction, so `body` never
-    /// does. If it fails or panics everything is rolled back and nobody is told. `body` must not
-    /// call the core: the lock is held.
+    /// does. What `body` does to `Write::timer` counts from the commit on and is reported by itself.
+    /// If it fails or panics everything is rolled back and nobody is told. `body` must not call the
+    /// core: the lock is held.
     pub(crate) fn write<T>(
         &self,
         body: impl FnOnce(&mut Write<'_>) -> Result<T, CoreError>,
     ) -> Result<T, CoreError> {
-        let (value, areas) = {
-            let mut connection = lock(&self.connection);
-            let mut write = Write {
-                tx: connection.transaction_with_behavior(TransactionBehavior::Immediate)?,
-                areas: BTreeSet::new(),
-            };
-            let value = body(&mut write)?;
-            if write.areas.iter().any(|area| area.is_synced()) {
-                meta::bump_revision(&write.tx)?;
-            }
-            write.tx.commit()?;
-            (value, write.areas)
-        };
-        if !areas.is_empty() {
-            let listener = lock(&self.listener).clone();
-            if let Some(listener) = listener {
-                let notify = move || listener.changed(areas.into_iter().collect());
-                // The change is saved, so a panic here must not look like a failed command.
-                let _ = catch_unwind(AssertUnwindSafe(notify));
-            }
-        }
+        let (value, areas) = self.transact(&mut lock(&self.connection), body)?;
+        self.notify(areas);
         Ok(value)
+    }
+
+    /// The part of `write` that needs the connection. Returns the areas to report once it is
+    /// released.
+    fn transact<T>(
+        &self,
+        connection: &mut Connection,
+        body: impl FnOnce(&mut Write<'_>) -> Result<T, CoreError>,
+    ) -> Result<(T, BTreeSet<Area>), CoreError> {
+        let mut write = Write {
+            tx: connection.transaction_with_behavior(TransactionBehavior::Immediate)?,
+            areas: BTreeSet::new(),
+            timer: self.timer(),
+        };
+        let value = body(&mut write)?;
+        if write.areas.iter().any(|area| area.is_synced()) {
+            meta::bump_revision(&write.tx)?;
+        }
+        let Write {
+            tx,
+            mut areas,
+            timer,
+        } = write;
+        tx.commit()?;
+        areas.extend(self.replace_timer(timer));
+        Ok((value, areas))
+    }
+
+    /// Tells the listener, if there is anything to tell. Call it with no lock held.
+    fn notify(&self, areas: BTreeSet<Area>) {
+        if areas.is_empty() {
+            return;
+        }
+        let listener = lock(&self.listener).clone();
+        if let Some(listener) = listener {
+            let notify = move || listener.changed(areas.into_iter().collect());
+            // The change is saved, so a panic here must not look like a failed command.
+            let _ = catch_unwind(AssertUnwindSafe(notify));
+        }
     }
 }
 
@@ -167,6 +275,8 @@ impl Core {
 pub(crate) struct Write<'c> {
     tx: Transaction<'c>,
     areas: BTreeSet<Area>,
+    /// A copy of the timer, which takes its place when the transaction is committed.
+    pub(crate) timer: Timer,
 }
 
 impl Write<'_> {

@@ -57,6 +57,8 @@ CREATE TABLE sessions (
     deleted INTEGER NOT NULL
 );
 CREATE INDEX sessions_ended_at ON sessions (ended_at);
+-- The session list: its order, then what it filters by, so skipped sessions are not read.
+CREATE INDEX sessions_started_at ON sessions (started_at, id, kind, completed) WHERE deleted = 0;
 CREATE INDEX sessions_visible_task_id ON sessions (visible_task_id);
 
 CREATE TABLE goals (
