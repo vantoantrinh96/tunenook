@@ -32,6 +32,9 @@ final class SettingsStore {
     private(set) var goal = DailyGoal.default
     private(set) var rewardState = RewardState()
 
+    /// Goes up when the store refuses a change from a control, which has to show the old value again.
+    private var refusals = 0
+
     @ObservationIgnored private let store: CoreStore
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private var observations: [CoreStore.Observation] = []
@@ -39,12 +42,13 @@ final class SettingsStore {
     init(store: CoreStore, clock: @escaping () -> Date = Date.init) {
         self.store = store
         self.clock = clock
-        refresh()
+        // Before the first read, so a change that comes during it is not missed.
         observations = [
             store.observe([.settings]) { [weak self] in self?.refreshSettings() },
             store.observe([.goals]) { [weak self] in self?.refreshGoal() },
             store.observe([.rewards, .sessions, .goals, .settings]) { [weak self] in self?.refreshRewards() },
         ]
+        refresh()
     }
 
     /// Reads everything again. What can't be read stays as it is.
@@ -68,16 +72,20 @@ final class SettingsStore {
         show(value, in: setting.property)
     }
 
-    /// For a control in the settings. If the store refuses a change the control goes back to what it was
-    /// and the log has a line.
+    /// For a control in the settings. If the store refuses a change, whoever read the binding is told to
+    /// read it again, so the control goes back to what it was, and the log has a line.
     func binding<Value>(_ setting: Setting<Value>) -> Binding<Value> {
         Binding(
-            get: { self[keyPath: setting.property] },
+            get: {
+                _ = self.refusals
+                return self[keyPath: setting.property]
+            },
             set: { value in
                 do {
                     try self.set(setting, to: value)
                 } catch {
                     DiagnosticLog.write(.system, "store: could not save a setting: \(error)")
+                    self.refusals += 1
                 }
             })
     }

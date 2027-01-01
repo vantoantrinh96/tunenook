@@ -123,4 +123,17 @@ struct TaskStoreTests {
         #expect(await eventually { tasks.board.tomorrow.count == 1 })
         #expect(tasks.today == store.locale.calendar.startOfDay(for: clock.now))
     }
+
+    /// Another thread's change, right after the facade's very first read.
+    @Test func aChangeDuringTheFirstReadIsNotMissed() async throws {
+        let (once, now) = (FirstCall(), clock.now)
+        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { store, _ throws(CoreStoreError) in
+            try once { () throws(CoreStoreError) in
+                _ = try store.addTopic(name: "Work", colorHex: "#E5533D", now: now)
+            }
+        }))
+        let tasks = TaskStore(store: temporary.store, clock: { now })
+        #expect(tasks.topics.isEmpty)
+        #expect(await eventually { tasks.topics.map(\.name) == ["Work"] })
+    }
 }

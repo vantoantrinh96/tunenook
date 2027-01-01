@@ -55,8 +55,10 @@ struct TaskChanges: Equatable, Sendable {
 
 /// Which sessions to list. Nil leaves a field open.
 struct SessionQuery: Equatable, Sendable {
-    /// When they started.
-    var started: ClosedRange<Date>
+    /// Sessions that started from here...
+    var from: Date
+    /// ...to here, both included. None if it is before `from`.
+    var to: Date
     var kind: SessionKind?
     var taskID: UUID?
     var topicID: UUID?
@@ -210,6 +212,12 @@ struct SessionFollowUp: Equatable, Sendable {
     /// Icons it unlocked, in catalogue order.
     var unlockedIDs: [String]
     private var cues: [CoreBindings.Celebration]
+
+    init(goalReachedStreak: Int?, unlockedIDs: [String], cues: [CoreBindings.Celebration]) {
+        self.goalReachedStreak = goalReachedStreak
+        self.unlockedIDs = unlockedIDs
+        self.cues = cues
+    }
 
     /// What to celebrate, most important first. An icon this version has no image for is left out.
     func celebrations(taskTitle: String?) -> [Celebration] {
@@ -612,7 +620,7 @@ extension SessionQuery {
         case .longBreak: .longBreak
         }
         return SessionFilter(
-            fromMs: started.lowerBound.milliseconds, toMs: started.upperBound.milliseconds, kind: kind,
+            fromMs: from.milliseconds, toMs: to.milliseconds, kind: kind,
             taskId: taskID?.uuidString, topicId: topicID?.uuidString, completed: completed)
     }
 }

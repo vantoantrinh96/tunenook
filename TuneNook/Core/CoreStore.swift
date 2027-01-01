@@ -23,18 +23,32 @@ typealias ImportReport = CoreBindings.ImportReport
 final class CoreStore: Sendable {
     private let core: Core
     /// The core holds it too. It doesn't know the store, so there is no cycle.
-    private let notices = Notices()
+    private let notices: Notices
+    /// Held while the core is told too, so the two always agree.
     private let currentLocale: OSAllocatedUnfairLock<CoreLocale>
+    private let hooks: Hooks
+
+    /// Where tests step in. The app uses none.
+    struct Hooks: Sendable {
+        /// Called after each query of a facade, with its name. Throwing makes the query fail.
+        var didRead: (@Sendable (CoreStore, String) throws(CoreStoreError) -> Void)?
+        /// Called with each notice, on the thread that made the change.
+        var didChange: (@Sendable () -> Void)?
+    }
 
     /// Opens the store, making the file and its folder if they are missing.
     /// - Parameter deviceID: what a new store stamps its changes with. An existing one keeps its own.
-    init(path: URL, deviceID: String, locale: CoreLocale = .current, now: Date = .now) throws(CoreStoreError) {
+    init(
+        path: URL, deviceID: String, locale: CoreLocale = .current, now: Date = .now, hooks: Hooks = Hooks()
+    ) throws(CoreStoreError) {
         let config = OpenConfig(
             dbPath: path.path(percentEncoded: false), deviceId: deviceID,
             timeZone: locale.timeZone.identifier, utcOffsetSeconds: Int32(clamping: locale.utcOffsetSeconds),
             firstWeekday: UInt8(clamping: locale.firstWeekday), nowMs: now.milliseconds)
         core = try Self.translating { try Core.open(config: config) }
         currentLocale = OSAllocatedUnfairLock(initialState: locale)
+        notices = Notices(didChange: hooks.didChange)
+        self.hooks = hooks
         core.setListener(listener: notices)
     }
 
@@ -52,10 +66,12 @@ final class CoreStore: Sendable {
 
     /// Changes which days and weeks everything is counted in. Waits for a write in progress.
     func setLocale(_ locale: CoreLocale) {
-        core.setLocale(
-            timeZone: locale.timeZone.identifier, utcOffsetSeconds: Int32(clamping: locale.utcOffsetSeconds),
-            firstWeekday: UInt8(clamping: locale.firstWeekday))
-        currentLocale.withLock { $0 = locale }
+        currentLocale.withLock { current in
+            core.setLocale(
+                timeZone: locale.timeZone.identifier, utcOffsetSeconds: Int32(clamping: locale.utcOffsetSeconds),
+                firstWeekday: UInt8(clamping: locale.firstWeekday))
+            current = locale
+        }
         notices.localeChanged()
     }
 
@@ -219,12 +235,12 @@ final class CoreStore: Sendable {
         try call { ProgressSummary(try $0.progress(nowMs: now.milliseconds)) }
     }
 
-    /// Every focus day of `days`, both ends included; `invalid` for more than 400.
-    func heatmap(_ days: ClosedRange<Date>, now: Date) throws(CoreStoreError) -> [HeatmapDay] {
+    /// Every focus day from the one `from` is in to the one `to` is in. `invalid` for more than 400, or if
+    /// they are the wrong way round.
+    func heatmap(from: Date, to: Date, now: Date) throws(CoreStoreError) -> [HeatmapDay] {
         try call {
             try $0.heatmap(
-                fromDayMs: days.lowerBound.milliseconds, toDayMs: days.upperBound.milliseconds,
-                nowMs: now.milliseconds
+                fromDayMs: from.milliseconds, toDayMs: to.milliseconds, nowMs: now.milliseconds
             ).map(HeatmapDay.init)
         }
     }
@@ -307,7 +323,13 @@ final class CoreStore: Sendable {
     /// Merges the other Macs' files and returns this Mac's, as a whole or not at all. Runs off the
     /// main actor. Never start a pass because of a change it reported itself.
     nonisolated func syncPass(_ input: SyncInput, now: Date) async throws(CoreStoreError) -> SyncOutcome {
-        try call { SyncOutcome(try $0.syncPass(input: input.core(now: now))) }
+        // Detached, so it leaves the caller's actor whatever `nonisolated` comes to mean.
+        let result = await Task.detached(priority: Task.currentPriority) {
+            Result { () throws(CoreStoreError) in
+                try self.call { SyncOutcome(try $0.syncPass(input: input.core(now: now))) }
+            }
+        }.value
+        return try result.get()
     }
 
     /// Whether this Mac has synced before.
@@ -348,7 +370,7 @@ final class CoreStore: Sendable {
         try call { try StoreTimerOutcome(command($0)) }
     }
 
-    private static func translating<T>(_ body: () throws -> T) throws(CoreStoreError) -> T {
+    static func translating<T>(_ body: () throws -> T) throws(CoreStoreError) -> T {
         do {
             return try body()
         } catch let error as StoreError {
@@ -357,7 +379,9 @@ final class CoreStore: Sendable {
             throw error
         } catch {
             // The bridge's own error, such as a panic it caught in the core.
-            throw .database(reason: "the core failed unexpectedly")
+            let reason = "the core failed unexpectedly: \(error.localizedDescription)"
+            DiagnosticLog.write(.system, "store: \(reason)")
+            throw .database(reason: reason)
         }
     }
 }
@@ -367,7 +391,9 @@ extension CoreStore {
     /// it has.
     func read<T>(_ what: String, _ query: (CoreStore) throws(CoreStoreError) -> T) -> T? {
         do {
-            return try query(self)
+            let result = try query(self)
+            try hooks.didRead?(self, what)
+            return result
         } catch {
             DiagnosticLog.write(.system, "store: could not read \(what): \(error)")
             return nil
@@ -391,6 +417,9 @@ private final class Notices: ChangeListener {
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let didChange: (@Sendable () -> Void)?
+
+    init(didChange: (@Sendable () -> Void)?) { self.didChange = didChange }
 
     func add(areas: Set<Area>, followsLocale: Bool, body: @escaping @MainActor () -> Void) -> Int {
         state.withLock { state in
@@ -407,6 +436,7 @@ private final class Notices: ChangeListener {
 
     /// On the thread that ran the command.
     func changed(areas: [Area]) {
+        didChange?()
         notify { !$0.areas.isDisjoint(with: areas) }
     }
 

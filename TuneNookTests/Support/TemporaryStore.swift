@@ -8,11 +8,12 @@ final class TemporaryStore {
     let store: CoreStore
     private let folder: URL
 
-    init(now: Date) throws {
+    init(now: Date, deviceID: String = "this-mac", hooks: CoreStore.Hooks = .init()) throws {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("tunenook-tests-\(UUID().uuidString)", isDirectory: true)
         store = try CoreStore(
-            path: folder.appendingPathComponent("tunenook.sqlite"), deviceID: "this-mac", locale: .utc, now: now)
+            path: folder.appendingPathComponent("tunenook.sqlite"), deviceID: deviceID, locale: .utc, now: now,
+            hooks: hooks)
     }
 
     deinit { try? FileManager.default.removeItem(at: folder) }
@@ -31,6 +32,19 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         try? await Task.sleep(for: .milliseconds(1))
     }
     return true
+}
+
+/// Something that happens once, on the first call, on whatever thread that is.
+final class FirstCall: Sendable {
+    private let isDone = OSAllocatedUnfairLock(initialState: false)
+
+    func callAsFunction<Failure: Error>(_ body: () throws(Failure) -> Void) throws(Failure) {
+        let isFirst = isDone.withLock { isDone in
+            defer { isDone = true }
+            return !isDone
+        }
+        if isFirst { try body() }
+    }
 }
 
 /// A `DayWatch.Pause` that ends when the test says so.

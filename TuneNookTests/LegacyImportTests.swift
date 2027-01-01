@@ -81,7 +81,7 @@ private extension CoreStore {
     }
 
     func allSessions() throws -> [SessionItem] {
-        try sessions(SessionQuery(started: .distantPast ... .distantFuture), limit: 500).sessions
+        try sessions(SessionQuery(from: .distantPast, to: .distantFuture), limit: 500).sessions
     }
 
     /// The file of a pass with no other Mac, as the fixture's own pass had it.

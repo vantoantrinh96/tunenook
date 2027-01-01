@@ -97,4 +97,52 @@ struct ProgressStoreTests {
         #expect(await eventually { progress.progress.today > day })
         #expect(progress.progress.todayTotal == .zero)
     }
+
+    @Test func aChangeDuringTheFirstReadIsNotMissed() async throws {
+        let (once, now) = (FirstCall(), clock.now)
+        let goal = DailyGoal(kind: .sessions, target: 3)
+        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { store, what throws(CoreStoreError) in
+            guard what == "progress" else { return }
+            try once { () throws(CoreStoreError) in try store.setGoal(goal, now: now) }
+        }))
+        let progress = ProgressStore(store: temporary.store, clock: { now })
+        #expect(progress.progress.goal == .default)
+        #expect(await eventually { progress.progress.goal == goal })
+    }
+
+    @Test func aFirstReadThatFailsIsTriedAgainOnANotice() async throws {
+        let (heatmap, report, now) = (FirstCall(), FirstCall(), clock.now)
+        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { _, what throws(CoreStoreError) in
+            let fail = { () throws(CoreStoreError) in throw CoreStoreError.busy }
+            if what == "the heatmap" { try heatmap(fail) }
+            if what == "the estimate report" { try report(fail) }
+        }))
+        let store = temporary.store
+        let topic = try store.addTopic(name: "Work", colorHex: "#E5533D", now: now)
+        let task = try store.addTask(
+            title: "Write", estimatedSessions: 3, topicID: topic.id, deadline: nil, now: now)
+        _ = try store.timerStart(taskID: task.id, now: now.addingTimeInterval(-1500))
+        _ = try store.timerTick(now: now)
+        let progress = ProgressStore(store: store, clock: { now })
+        let summary = progress.progress
+        // Each is read once only, as a view does: another read would hide that nothing was kept.
+        var isHeatmapTold = false, isReportTold = false
+        withObservationTracking {
+            #expect(progress.heatmap(weeks: 2).isEmpty)
+        } onChange: {
+            MainActor.assumeIsolated { isHeatmapTold = true }
+        }
+        withObservationTracking {
+            #expect(progress.estimateReport(.all) == EstimateAccuracy())
+        } onChange: {
+            MainActor.assumeIsolated { isReportTold = true }
+        }
+        // Notices that leave `progress` as it is, as a change of it has the views read again anyway.
+        try store.setSetting(.focusMinutes, to: .int(30), now: now)
+        _ = try store.setTaskDone(task.id, true, now: now)
+        #expect(await eventually { isHeatmapTold && isReportTold })
+        #expect(progress.heatmap(weeks: 2).last?.total.sessions == 1)
+        #expect(progress.estimateReport(.all).overall.tasks == 1)
+        #expect(progress.progress == summary)
+    }
 }

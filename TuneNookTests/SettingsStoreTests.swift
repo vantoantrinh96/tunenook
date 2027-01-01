@@ -94,4 +94,31 @@ struct SettingsStoreTests {
         #expect(settings.menuBarIcon == icon.id)
         #expect(settings.rewardState.selectedIcon == icon)
     }
+
+    /// The value is the same, but a control that has moved on must read it again.
+    @Test func aRefusedChangeIsReadAgain() {
+        let minutes = settings.binding(.focusMinutes)
+        var isTold = false
+        withObservationTracking {
+            _ = minutes.wrappedValue
+        } onChange: {
+            MainActor.assumeIsolated { isTold = true }
+        }
+        minutes.wrappedValue = 1000
+        #expect(isTold)
+        #expect(minutes.wrappedValue == 25)
+    }
+
+    @Test func aChangeDuringTheFirstReadIsNotMissed() async throws {
+        let (once, now) = (FirstCall(), clock.now)
+        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { store, what throws(CoreStoreError) in
+            guard what == "rewards" else { return }
+            try once { () throws(CoreStoreError) in
+                try store.setSetting(.focusMinutes, to: .int(30), now: now)
+            }
+        }))
+        let settings = SettingsStore(store: temporary.store, clock: { now })
+        #expect(settings.focusMinutes == 25)
+        #expect(await eventually { settings.focusMinutes == 30 })
+    }
 }

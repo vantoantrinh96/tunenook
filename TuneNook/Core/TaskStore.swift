@@ -57,12 +57,13 @@ final class TaskStore {
         self.store = store
         self.clock = clock
         today = store.locale.calendar.startOfDay(for: clock())
-        refresh()
+        // Before the first read, so a change that comes during it is not missed.
         observations = [
             store.observe([.topics, .tasks]) { [weak self] in self?.refreshTopics() },
             store.observe([.tasks, .sessions]) { [weak self] in self?.refreshTasks() },
             store.observeLocale { [weak self] in self?.refreshTasks() },
         ]
+        refresh()
         dayWatch = DayWatch(pause: pause) { [weak self] in self?.checkDay() }
     }
 

@@ -1,5 +1,6 @@
 import CoreBindings
 import Foundation
+import os
 import Testing
 @testable import TuneNook
 
@@ -76,6 +77,43 @@ struct CoreStoreTests {
         observation.cancel()
     }
 
+    /// The body's own read comes before the second change, so only another call can show it.
+    @Test func aChangeDuringDeliveryBringsOneMoreCall() async throws {
+        var calls = 0, seen = 0
+        let (store, now) = (store, clock.now)
+        let observation = store.observe([.topics]) {
+            calls += 1
+            seen = (try? store.topics().count) ?? 0
+            if calls == 1 { _ = try? store.addTopic(name: "During", colorHex: "#E5533D", now: now) }
+        }
+        _ = try store.addTopic(name: "Work", colorHex: "#E5533D", now: now)
+        #expect(await eventually { seen == 2 })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(calls == 2)
+        observation.cancel()
+    }
+
+    @Test func aBurstFromTheBackgroundLosesNothing() async throws {
+        var calls = 0, seen = 0
+        let (store, now) = (store, clock.now)
+        let observation = store.observe([.topics]) {
+            calls += 1
+            seen = (try? store.topics().count) ?? 0
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for writer in 1...4 {
+                group.addTask {
+                    for n in 1...25 {
+                        _ = try? store.addTopic(name: "Topic \(writer).\(n)", colorHex: "#E5533D", now: now)
+                    }
+                }
+            }
+        }
+        #expect(await eventually { seen == 100 })
+        #expect(calls <= 100)
+        observation.cancel()
+    }
+
     @Test func observersDoNotKeepTheStore() throws {
         var temporary: TemporaryStore? = try TemporaryStore(now: clock.now)
         weak let store = temporary?.store
@@ -107,6 +145,16 @@ struct CoreStoreTests {
         for (core, expected) in pairs {
             #expect(CoreStoreError(core) == expected)
             #expect(expected.errorDescription?.isEmpty == false)
+        }
+    }
+
+    @Test func anUnexpectedErrorKeepsItsMessage() {
+        struct Panic: LocalizedError { var errorDescription: String? { "index out of bounds" } }
+        #expect {
+            try CoreStore.translating { throw Panic() }
+        } throws: {
+            guard case CoreStoreError.database(let reason) = $0 else { return false }
+            return reason.contains("index out of bounds")
         }
     }
 
@@ -173,30 +221,167 @@ struct CoreStoreTests {
             taskID: task.id))
         #expect(followUp.goalReachedStreak == 1)
         #expect(followUp.celebrations(taskTitle: "Write").contains(.goalReached(streak: 1)))
-        let page = try store.sessions(SessionQuery(started: start...clock.now, kind: .focus), limit: 10)
+        let page = try store.sessions(SessionQuery(from: start, to: clock.now, kind: .focus), limit: 10)
         #expect(page.sessions.map(\.taskTitle) == ["Write"])
         #expect(!page.hasMore)
     }
 
+    @Test func aFollowUpLeavesOutAnUnknownIcon() {
+        let followUp = SessionFollowUp(
+            goalReachedStreak: nil, unlockedIDs: ["flame", "from-the-future"],
+            cues: [
+                .streakMilestone(days: 7), .iconUnlocked(iconId: "flame"), .iconUnlocked(iconId: "from-the-future"),
+                .sessionComplete,
+            ])
+        #expect(followUp.celebrations(taskTitle: "Write") == [
+            .streakMilestone(days: 7), MenuBarIcon.with(id: "flame").map(Celebration.iconUnlocked),
+            .sessionComplete(taskTitle: "Write"),
+        ].compactMap { $0 })
+    }
+
+    @Test func reversedDatesDoNotTrap() throws {
+        _ = try store.timerStart(now: clock.now)
+        _ = try store.timerAbandon(now: clock.now.addingTimeInterval(60))
+        let (early, late) = (clock.now.addingTimeInterval(-3600), clock.now.addingTimeInterval(3600))
+        #expect(try store.sessions(SessionQuery(from: early, to: late), limit: 10).sessions.count == 1)
+        #expect(try store.sessions(SessionQuery(from: late, to: early), limit: 10)
+            == SessionPage(sessions: [], hasMore: false))
+        #expect {
+            try store.heatmap(from: clock.now, to: clock.now.addingTimeInterval(-86_400), now: clock.now)
+        } throws: {
+            if case CoreStoreError.invalid = $0 { true } else { false }
+        }
+    }
+
     // MARK: Sync
 
-    @Test func aPassCarriesATopicToAnotherMac() async throws {
-        let other = try TemporaryStore(now: clock.now)
-        _ = try store.addTopic(name: "Work", colorHex: "#E5533D", now: clock.now)
-        func input(_ files: [Data]) -> SyncInput {
-            SyncInput(remoteFiles: files, radioIsStopped: true, deviceName: "Mac", appVersion: "1")
+    private func pass(
+        _ store: CoreStore, _ files: [Data] = [], name: String = "This Mac", keepsThisMac: Bool? = nil,
+        radioIsStopped: Bool = true
+    ) async throws -> SyncOutcome {
+        try await store.syncPass(
+            SyncInput(
+                remoteFiles: files, keepsThisMac: keepsThisMac, radioIsStopped: radioIsStopped, deviceName: name,
+                appVersion: "1"),
+            now: clock.now)
+    }
+
+    /// This Mac's file after a pass that has to finish.
+    private func file(
+        _ store: CoreStore, _ files: [Data] = [], name: String = "This Mac", keepsThisMac: Bool? = nil
+    ) async throws -> Data {
+        let outcome = try await pass(store, files, name: name, keepsThisMac: keepsThisMac)
+        guard case .done(let file, _, _) = outcome else {
+            Issue.record("the pass did not finish: \(outcome)")
+            return Data()
         }
+        return file
+    }
+
+    @Test func aPassCarriesATopicToAnotherMac() async throws {
+        let other = try TemporaryStore(now: clock.now, deviceID: "other-mac")
+        let topic = try store.addTopic(name: "Work", colorHex: "#E5533D", now: clock.now)
         #expect(try !store.syncHasBaseline())
-        guard case .done(let file, _, let report) = try await store.syncPass(input([]), now: clock.now) else {
+        let sent = try await file(store)
+        #expect(try store.syncHasBaseline())
+
+        guard case .done(_, let effects, let report) = try await pass(other.store, [sent]) else {
             Issue.record("the pass did not finish")
             return
         }
-        #expect(report == SyncReport())
-        #expect(try store.syncHasBaseline())
-        // A file that is no snapshot makes a Mac that has not synced before wait.
-        let waiting = try await other.store.syncPass(input([Data("?".utf8)]), now: clock.now)
-        #expect(waiting == .waitingForDownload(SyncReport(unreadable: [0])))
-        #expect(try DeviceSnapshot.decode(file).topics.map(\.name) == ["Work"])
+        #expect(try other.store.topics() == [topic])
+        #expect(effects.isEmpty)
+        #expect(report == SyncReport(devices: [
+            RemoteDevice(deviceID: "this-mac", deviceName: "This Mac", exportedAt: clock.now, isStale: false),
+        ]))
+    }
+
+    @Test func aPassReportsTheFilesItLeftOut() async throws {
+        let other = try TemporaryStore(now: clock.now, deviceID: "other-mac")
+        let sent = try await file(other.store, name: "Other Mac")
+        let newer = Data(#"{"formatVersion":2,"deviceName":"New Mac"}"#.utf8)
+        let broken = Data("?".utf8)
+        let exportedAt = clock.now
+        clock.advance(minutes: 100 * 24 * 60)
+        let expected = SyncReport(
+            devices: [
+                RemoteDevice(deviceID: "other-mac", deviceName: "Other Mac", exportedAt: exportedAt, isStale: true),
+            ],
+            unreadable: [2], newer: [SyncReport.NewerFile(index: 1, deviceName: "New Mac")])
+
+        // Until it has synced once, a Mac waits for every file.
+        #expect(try await pass(store, [sent, newer, broken]) == .waitingForDownload(expected))
+        _ = try await file(store)
+        guard case .done(_, _, let report) = try await pass(store, [sent, newer, broken]) else {
+            Issue.record("the pass did not finish")
+            return
+        }
+        #expect(report == expected)
+    }
+
+    @Test(arguments: [true, false])
+    func theFirstPassAsksAndFollowsTheChoice(keepsThisMac: Bool) async throws {
+        let other = try TemporaryStore(now: clock.now, deviceID: "other-mac")
+        let (mine, theirs) = (DailyGoal(kind: .sessions, target: 3), DailyGoal(kind: .minutes, target: 60))
+        try store.setSetting(.focusMinutes, to: .int(45), now: clock.now)
+        try store.setSetting(.autoStartBreaks, to: .bool(false), now: clock.now)
+        try store.setGoal(mine, now: clock.now)
+        try other.store.setSetting(.focusMinutes, to: .int(30), now: clock.now)
+        try other.store.setSetting(.breakAction, to: .string("stop"), now: clock.now)
+        try other.store.setGoal(theirs, now: clock.now)
+        let sent = try await file(other.store)
+        clock.advance(minutes: 1)
+
+        guard case .awaitingChoice(let differences, let report) = try await pass(store, [sent]) else {
+            Issue.record("the pass did not ask")
+            return
+        }
+        #expect(differences == [
+            .setting(key: "timer.focusMinutes", here: .int(45), there: .int(30)),
+            .setting(key: "timer.autoStartBreaks", here: .bool(false), there: .bool(true)),
+            .setting(key: "music.breakAction", here: .string("lowerVolume"), there: .string("stop")),
+            .goal(
+                day: CoreLocale.utc.calendar.startOfDay(for: clock.now),
+                here: .init(kind: "sessions", target: 3), there: .init(kind: "minutes", target: 60)),
+        ])
+        #expect(report.devices.map(\.deviceID) == ["other-mac"])
+        #expect(try !store.syncHasBaseline())
+
+        _ = try await file(store, [sent], keepsThisMac: keepsThisMac)
+        #expect(try store.settings().focusMinutes == (keepsThisMac ? 45 : 30))
+        #expect(try store.settings().breakAction == (keepsThisMac ? .lowerVolume : .stop))
+        #expect(try store.goal() == (keepsThisMac ? mine : theirs))
+    }
+
+    @Test func aPassSaysWhatTheAppHasToDo() async throws {
+        let other = try TemporaryStore(now: clock.now, deviceID: "other-mac")
+        let task = try addTask()
+        _ = try await file(other.store, [file(store)])
+        _ = try store.timerStartFocus(on: task.id, now: clock.now)
+        clock.advance(minutes: 1)
+        try other.store.setSetting(.selectedStationId, to: .string("groove"), now: clock.now)
+        try other.store.deleteTask(task.id, now: clock.now)
+        let sent = try await file(other.store)
+
+        guard case .done(_, let effects, _) = try await pass(store, [sent]) else {
+            Issue.record("the pass did not finish")
+            return
+        }
+        #expect(effects == [.setRadioStation(id: "groove"), .runningTaskDeleted(title: "Write")])
+        #expect(try store.timerState().currentTaskID == nil)
+    }
+
+    @Test func aPassLeavesTheMainThread() async throws {
+        let threads = OSAllocatedUnfairLock(initialState: [Bool]())
+        let other = try TemporaryStore(
+            now: clock.now, deviceID: "other-mac",
+            hooks: CoreStore.Hooks(didChange: { threads.withLock { $0.append(pthread_main_np() != 0) } }))
+        _ = try store.addTopic(name: "Work", colorHex: "#E5533D", now: clock.now)
+        let sent = try await file(store)
+        // The core reports a change on the thread that made it: here a command's, then the pass's.
+        _ = try other.store.addTopic(name: "Home", colorHex: "#43AA8B", now: clock.now)
+        _ = try await file(other.store, [sent])
+        #expect(threads.withLock { $0 } == [true, false])
     }
 
     // MARK: Locale
@@ -223,5 +408,17 @@ struct CoreStoreTests {
         center.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         #expect(try store.weeklyTotals(weeks: 1, now: clock.now).first?.weekStart != monday)
         withExtendedLifetime((observer, observation)) {}
+    }
+
+    @Test func callersWhoSetTheLocaleTogetherLeaveOne() throws {
+        let (store, now) = (store, clock.now)
+        // Their days start at different moments.
+        let zones = ["Pacific/Honolulu", "Asia/Tokyo"].compactMap(TimeZone.init(identifier:))
+        for _ in 0..<300 {
+            DispatchQueue.concurrentPerform(iterations: 8) { caller in
+                store.setLocale(CoreLocale(timeZone: zones[caller % 2], firstWeekday: 2))
+            }
+            try #require(try store.progress(now: now).today == store.locale.calendar.startOfDay(for: now))
+        }
     }
 }

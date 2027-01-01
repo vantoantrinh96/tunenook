@@ -35,12 +35,13 @@ final class ProgressStore {
         self.store = store
         self.clock = clock
         progress = ProgressSummary(today: store.locale.calendar.startOfDay(for: clock()))
-        refresh()
+        // Before the first read, so a change that comes during it is not missed.
         observations = [
             store.observe([.sessions, .goals, .settings]) { [weak self] in self?.refreshProgress() },
             store.observe([.tasks, .sessions, .topics]) { [weak self] in self?.refreshReports() },
             store.observeLocale { [weak self] in self?.refresh() },
         ]
+        refresh()
         dayWatch = DayWatch(pause: pause) { [weak self] in self?.checkDay() }
     }
 
@@ -55,18 +56,19 @@ final class ProgressStore {
         _ = heatmapVersion
         let weeks = min(max(weeks, 1), Self.maxHeatmapWeeks)
         if let days = heatmaps[weeks] { return days }
-        let days = readHeatmap(weeks: weeks)
+        // Kept even if it could not be read, so the next notice tries again.
+        let days = readHeatmap(weeks: weeks) ?? []
         heatmaps[weeks] = days
-        return days ?? []
+        return days
     }
 
     /// How the estimates of the tasks done in `range` held up.
     func estimateReport(_ range: EstimateRange) -> EstimateAccuracy {
         _ = reportVersion
         if let report = reports[range] { return report }
-        let report = readReport(range)
+        let report = readReport(range) ?? EstimateAccuracy()
         reports[range] = report
-        return report ?? EstimateAccuracy()
+        return report
     }
 
     // MARK: Private
@@ -114,7 +116,7 @@ final class ProgressStore {
         let daysIntoWeek = (weekday - calendar.calendar.firstWeekday + 7) % 7
         let first = calendar.adding(days: -daysIntoWeek - 7 * (weeks - 1), to: today)
         return store.read("the heatmap") { store throws(CoreStoreError) in
-            try store.heatmap(first...today, now: now)
+            try store.heatmap(from: first, to: today, now: now)
         }
     }
 
