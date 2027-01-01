@@ -34,7 +34,7 @@ pub use crate::store::goals::{Goal, GoalKind};
 pub use crate::store::icons::RewardState;
 pub use crate::store::sessions::{SessionFilter, SessionPage, SessionRow};
 pub use crate::store::settings::{SettingKey, SettingValue, SyncedSettings};
-pub use crate::store::tasks::{NewTask, TaskBoard, TaskBucket, TaskPatch, TaskRow};
+pub use crate::store::tasks::{NewTask, TaskBoard, TaskBucket, TaskList, TaskPatch, TaskRow};
 pub use crate::store::timer::{FollowUp, TimerEvent, TimerOutcome};
 pub use crate::store::topics::TopicRow;
 
@@ -273,9 +273,7 @@ impl Core {
                 |event: &timer::TimerEvent| matches!(event, timer::TimerEvent::SessionEnded { .. });
             let is_saved = events.iter().any(ended);
             let (events, areas) = if is_saved {
-                // For this transaction only: a sync pass on this connection can wait longer.
-                let brief = BriefWait::new(&mut connection)?;
-                self.transact(brief.0, |tx| {
+                self.transact(&mut connection, |tx| {
                     tx.timer = timer;
                     store::timer::save_ended(tx, events, now_ms, &self.device_id(), self.locale())
                 })?
@@ -311,6 +309,8 @@ impl Core {
     /// does. What `body` does to `Write::timer` counts from the commit on and is reported by itself.
     /// If it fails or panics everything is rolled back and nobody is told. `body` must not call the
     /// core: the lock is held.
+    ///
+    /// While another process writes this fails as `Busy` after a short wait, before `body` runs.
     pub(crate) fn write<T>(
         &self,
         body: impl FnOnce(&mut Write<'_>) -> Result<T, CoreError>,
@@ -361,6 +361,17 @@ impl Core {
     }
 }
 
+/// Runs `body`, which only reads, in a transaction, so that all it reads is as of one moment. Without one,
+/// another process may write between two statements.
+pub(crate) fn together<T>(
+    connection: &Connection,
+    body: impl FnOnce(&Connection) -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
+    // Unchecked only in that it does not see to it that there is none open yet.
+    let tx = connection.unchecked_transaction()?;
+    body(&tx)
+}
+
 /// An open write transaction. It derefs to the connection, so statements run on it directly.
 pub(crate) struct Write<'c> {
     tx: Transaction<'c>,
@@ -385,23 +396,6 @@ impl Deref for Write<'_> {
     }
 }
 
-/// A connection that waits only briefly for the write lock, until this is dropped, by a panic too.
-struct BriefWait<'a>(&'a mut Connection);
-
-impl<'a> BriefWait<'a> {
-    fn new(connection: &'a mut Connection) -> Result<Self, CoreError> {
-        connection.busy_timeout(store::TIMER_BUSY_TIMEOUT)?;
-        Ok(Self(connection))
-    }
-}
-
-impl Drop for BriefWait<'_> {
-    fn drop(&mut self) {
-        // What was to be saved is saved or not by now, whatever this says.
-        let _ = self.0.busy_timeout(store::BUSY_TIMEOUT);
-    }
-}
-
 /// A panic elsewhere must not take the core down with it. What the locks guard stays sound: an
 /// unfinished transaction rolls back as the panic passes, and the rest is replaced whole.
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -411,31 +405,136 @@ fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use super::*;
     use crate::store::testing::{Place, at};
 
+    const DAY: i64 = 24 * 3_600_000;
+
+    /// Who can wait for another process runs its command again, as `CoreStore.waiting` does in the app.
+    /// The others get at the connection in between.
     #[test]
-    fn a_panic_while_saving_a_session_gives_the_long_wait_back() {
+    fn who_waits_for_another_process_does_not_hold_the_others_up() {
         let place = Place::new();
         let core = place.open_utc();
-        let patience = |c: &Connection| -> i64 {
-            c.pragma_query_value(None, "busy_timeout", |row| row.get(0))
-                .unwrap()
-        };
-        let panicked = catch_unwind(AssertUnwindSafe(|| {
-            let mut connection = lock(&core.connection);
-            let brief = BriefWait::new(&mut connection).unwrap();
-            core.transact(brief.0, |tx| -> Result<(), CoreError> {
-                assert_eq!(patience(&tx.tx), 250);
-                panic!("while saving");
-            })
-        }));
-        assert!(panicked.is_err());
-        assert_eq!(patience(&lock(&core.connection)), 5_000);
+        let now = at("2026-11-25T12:00");
+        core.timer_start(None, now).unwrap();
+        let other = place.raw();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let tries = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| {
+                let start = Instant::now();
+                loop {
+                    tries.fetch_add(1, Ordering::Relaxed);
+                    match core.set_goal(GoalKind::Sessions, 3, now) {
+                        Err(CoreError::Busy) if start.elapsed() < Duration::from_secs(20) => {
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                        result => break result,
+                    }
+                }
+            });
+            let mut longest = Duration::ZERO;
+            for n in 0..20 {
+                let start = Instant::now();
+                core.timer_tick(now + n).unwrap();
+                core.topics().unwrap();
+                longest = longest.max(start.elapsed());
+                thread::sleep(Duration::from_millis(70));
+            }
+            println!("the longest wait: {longest:?}");
+            // One short wait, with room for a slow machine.
+            assert!(longest < Duration::from_millis(600), "{longest:?}");
+            assert!(tries.load(Ordering::Relaxed) > 1);
+            assert!(!waiting.is_finished());
+            other.execute_batch("ROLLBACK").unwrap();
+            assert_eq!(waiting.join().unwrap(), Ok(()));
+        });
+        assert_eq!(core.current_goal().unwrap().target, 3);
     }
 
-    const DAY: i64 = 24 * 3_600_000;
+    /// In WAL mode no lock another process can take keeps a read out while the store is open.
+    #[test]
+    fn a_read_waits_for_no_other_process() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let now = at("2026-11-25T12:00");
+        core.progress(now).unwrap();
+        // Any wait would be an error at once.
+        let impatient = |c: &Connection| c.busy_timeout(Duration::ZERO).unwrap();
+        impatient(&lock(&core.connection));
+        let reads = || {
+            core.topics().unwrap();
+            core.task_list(None, true, now).unwrap();
+            core.progress_with_days(7, now).unwrap();
+            core.timer_tick(now).unwrap();
+        };
+        for begin in ["BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"] {
+            let other = place.raw();
+            other.execute_batch(begin).unwrap();
+            meta::set(&other, "test", begin).unwrap();
+            reads();
+            assert_eq!(core.write(|_| Ok(())), Err(CoreError::Busy), "{begin}");
+        }
+        // Nor can it have the file for itself.
+        let other = place.raw();
+        impatient(&other);
+        let alone = "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;";
+        assert!(other.execute_batch(alone).is_err());
+        reads();
+        drop(other);
+
+        // A checkpoint that keeps writers out, while it waits for a reader of the log as it was.
+        core.write(|tx| meta::set(tx, "test", "before")).unwrap();
+        let reader = place.raw();
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM meta;")
+            .unwrap();
+        core.write(|tx| meta::set(tx, "test", "after")).unwrap();
+        let other = place.raw();
+        other.busy_timeout(Duration::from_secs(20)).unwrap();
+        thread::scope(|scope| {
+            let checkpoint = scope.spawn(move || {
+                other.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            });
+            while core.write(|_| Ok(())).is_ok() {
+                thread::yield_now();
+            }
+            reads();
+            assert!(!checkpoint.is_finished());
+            drop(reader);
+            assert_eq!(checkpoint.join().unwrap(), Ok(0));
+        });
+        reads();
+    }
+
+    /// Another process writes between two statements.
+    #[test]
+    fn reads_together_are_as_of_one_moment() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let other = place.raw();
+        let value = |c: &Connection| meta::get(c, "test").unwrap();
+        core.read(|c| {
+            together(c, |c| {
+                assert_eq!(value(c), None);
+                meta::set(&other, "test", "1").unwrap();
+                assert_eq!(value(c), None);
+                Ok(())
+            })?;
+            assert_eq!(value(c).as_deref(), Some("1"));
+            Ok(())
+        })
+        .unwrap();
+        // It is over, so a write can follow.
+        assert_eq!(core.write(|_| Ok(())), Ok(()));
+    }
 
     thread_local! {
         /// The connection that holds the write lock until the core waits for it.

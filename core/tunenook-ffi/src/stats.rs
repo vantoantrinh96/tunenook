@@ -41,6 +41,14 @@ pub struct DayCell {
     pub frozen: bool,
 }
 
+/// Where the user stands today, and the days up to it.
+#[derive(uniffi::Record)]
+pub struct ProgressWithDays {
+    pub progress: Progress,
+    /// The last one is today.
+    pub days: Vec<DayCell>,
+}
+
 /// Focus in one week.
 #[derive(Debug, uniffi::Record)]
 pub struct WeekTotal {
@@ -210,6 +218,20 @@ impl Core {
     ) -> Result<Vec<DayCell>, CoreError> {
         let cells = self.inner.heatmap(from_day_ms, to_day_ms, now_ms)?;
         Ok(cells.into_iter().map(Into::into).collect())
+    }
+
+    /// `progress` and the `heatmap` of the last `days` days up to today, as of one moment. `Invalid` for
+    /// more than 400 days; none counts as one.
+    pub fn progress_with_days(
+        &self,
+        days: u32,
+        now_ms: i64,
+    ) -> Result<ProgressWithDays, CoreError> {
+        let (progress, days) = self.inner.progress_with_days(days, now_ms)?;
+        Ok(ProgressWithDays {
+            progress: progress.into(),
+            days: days.into_iter().map(Into::into).collect(),
+        })
     }
 
     /// Focus in each of the last `weeks` weeks, at most 520, the oldest first and this one last.

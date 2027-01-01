@@ -53,7 +53,7 @@ impl Default for Goal {
 impl Core {
     /// The goal set last, or the default.
     pub fn current_goal(&self) -> Result<Goal, CoreError> {
-        self.read(|c| Ok(last_goal(c, i64::MAX)?.unwrap_or_default()))
+        self.read(current)
     }
 
     /// Sets the goal from today's focus day on. Whether past days met theirs never changes. Any
@@ -108,6 +108,11 @@ pub(super) fn store(
         tx.changed(Area::Goals);
     }
     Ok(())
+}
+
+/// The goal set last, or the default.
+pub(super) fn current(c: &Connection) -> Result<Goal, CoreError> {
+    Ok(last_goal(c, i64::MAX)?.unwrap_or_default())
 }
 
 /// The goal of the last entry up to `day`. An entry of a kind this version does not know counts as

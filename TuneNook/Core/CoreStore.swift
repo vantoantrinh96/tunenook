@@ -20,6 +20,10 @@ typealias ImportReport = CoreBindings.ImportReport
 ///   change, so the facades accept it.
 /// - `syncPass` is not. It is `async` and leaves the main actor by itself. Calls made meanwhile wait
 ///   for its transaction.
+///
+/// While another process writes, a command fails as `busy` after a quarter of a second. On the main actor
+/// that is the answer: the views say so, and the timer tries again later. Who can wait longer calls it in
+/// `waiting`.
 final class CoreStore: Sendable {
     private let core: Core
     /// The core holds it too. It doesn't know the store, so there is no cycle.
@@ -28,6 +32,8 @@ final class CoreStore: Sendable {
     /// a notice, and whoever gets it may ask for the locale.
     private let currentLocale: OSAllocatedUnfairLock<(locale: CoreLocale, version: Int)>
     private let hooks: Hooks
+    /// Held for each try in `waiting`, and for the pause after one that failed.
+    private let turn = NSLock()
 
     /// Where tests step in. The app uses none.
     struct Hooks: Sendable {
@@ -60,6 +66,29 @@ final class CoreStore: Sendable {
 
     /// The ID this store stamps its changes with.
     var deviceID: String { core.deviceId() }
+
+    // MARK: Waiting for another process
+
+    /// Runs a command, and again while another process keeps the store `busy`, until five seconds have
+    /// passed. Blocks the thread meanwhile, so it is not for the main one. `command` should only use the store,
+    /// as other callers wait for it, and must not call this again.
+    ///
+    /// A command that was `busy` has done nothing, so all of it can be run again. The core itself waits only
+    /// briefly, as nobody else can use the store meanwhile. A tick of the timer gets in during the pauses,
+    /// and there is one after every failed try, as the callers of this take turns.
+    func waiting<T>(_ command: (CoreStore) throws(CoreStoreError) -> T) throws(CoreStoreError) -> T {
+        let start = ContinuousClock.now
+        while true {
+            turn.lock()
+            defer { turn.unlock() }
+            do {
+                return try command(self)
+            } catch {
+                guard error == .busy, ContinuousClock.now - start < .seconds(5) else { throw error }
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
 
     // MARK: Locale
 
@@ -164,6 +193,14 @@ final class CoreStore: Sendable {
         try call { try TaskBoard($0.taskBoard(topicId: topicID?.uuidString, nowMs: now.milliseconds)) }
     }
 
+    /// The tasks of one topic, or of all, the done ones only if asked for, and every topic. As of one
+    /// moment, whoever writes meanwhile.
+    func taskOverview(topicID: UUID?, withDone: Bool, now: Date) throws(CoreStoreError) -> TaskOverview {
+        try call {
+            try TaskOverview($0.taskList(topicId: topicID?.uuidString, withDone: withDone, nowMs: now.milliseconds))
+        }
+    }
+
     /// The done tasks of one topic, or of all, the last done first.
     func doneTasks(topicID: UUID?, offset: Int = 0, limit: Int, now: Date) throws(CoreStoreError) -> [TaskItem] {
         try call {
@@ -232,14 +269,17 @@ final class CoreStore: Sendable {
     }
 
     /// Sets all of these, and the goal from today on, as one change. If one value is `invalid` nothing is set.
+    /// Returns what all settings and the goal are then.
+    @discardableResult
     func setSettings(
         _ values: [SettingKey: SyncValue], goal: DailyGoal? = nil, now: Date
-    ) throws(CoreStoreError) {
+    ) throws(CoreStoreError) -> (settings: SyncedSettings, goal: DailyGoal) {
         try call {
-            try $0.setSettings(
+            let saved = try $0.setSettings(
                 values: values.map { SettingChange(key: $0.key, value: $0.value.core) },
                 goal: goal.map { Goal(kind: $0.kind.core, target: UInt32(clamping: $0.target)) },
                 nowMs: now.milliseconds)
+            return (SyncedSettings(saved.settings), DailyGoal(saved.goal))
         }
     }
 
@@ -261,6 +301,17 @@ final class CoreStore: Sendable {
 
     func progress(now: Date) throws(CoreStoreError) -> ProgressSummary {
         try call { ProgressSummary(try $0.progress(nowMs: now.milliseconds)) }
+    }
+
+    /// With the last `days` focus days, today last. As of one moment, whoever writes meanwhile. `invalid` for
+    /// more than 400.
+    func progress(
+        days: Int, now: Date
+    ) throws(CoreStoreError) -> (summary: ProgressSummary, days: [HeatmapDay]) {
+        try call {
+            let progress = try $0.progressWithDays(days: UInt32(clamping: days), nowMs: now.milliseconds)
+            return (ProgressSummary(progress.progress), progress.days.map(HeatmapDay.init))
+        }
     }
 
     /// Every focus day from the one `from` is in to the one `to` is in. `invalid` for more than 400, or if
@@ -359,12 +410,15 @@ final class CoreStore: Sendable {
     // MARK: Sync
 
     /// Merges the other Macs' files and returns this Mac's, as a whole or not at all. Runs off the
-    /// main actor. Never start a pass because of a change it reported itself.
+    /// main actor, and waits there while another process writes. Never start a pass because of a change
+    /// it reported itself.
     nonisolated func syncPass(_ input: SyncInput, now: Date) async throws(CoreStoreError) -> SyncOutcome {
         // Detached, so it leaves the caller's actor whatever `nonisolated` comes to mean.
         let result = await Task.detached(priority: Task.currentPriority) {
             Result { () throws(CoreStoreError) in
-                try self.call { SyncOutcome(try $0.syncPass(input: input.core(now: now))) }
+                try self.waiting { store throws(CoreStoreError) in
+                    try store.call { SyncOutcome(try $0.syncPass(input: input.core(now: now))) }
+                }
             }
         }.value
         return try result.get()

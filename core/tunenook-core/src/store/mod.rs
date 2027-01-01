@@ -35,12 +35,13 @@ pub(crate) use resolve::resolve;
 /// that old, and two days before the 1 January that counting back in the Gregorian one gives.
 pub(crate) const DISTANT_PAST_MS: i64 = -62_135_769_600_000;
 
-/// How long a statement waits for another connection's lock before it fails as `Busy`.
-pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a command waits for another connection's lock before it fails as `Busy`. It holds the core's
+/// connection meanwhile, and the host's main thread may want that for a tick of the timer. So it is short
+/// for every command, and who can wait longer runs the command again.
+const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// The same for the timer, whose commands run on the host's main thread, about once a second. The host
-/// tries again later, as the session is not lost.
-pub(crate) const TIMER_BUSY_TIMEOUT: Duration = Duration::from_millis(250);
+/// The same while the store is opened, when nobody else waits for the connection.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The tries at switching to WAL and the pause between them: half a second in all.
 const WAL_TRIES: usize = 50;
@@ -109,7 +110,7 @@ pub(crate) fn open(path: &Path, device_id: &str) -> Result<Opened, CoreError> {
         Some(failure) => rusqlite::Error::SqliteFailure(*failure, None).into(),
         None => CoreError::database("the store's path is not usable"),
     })?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.busy_timeout(OPEN_TIMEOUT)?;
     connection.set_prepared_statement_cache_capacity(STATEMENTS);
     // Before anything is written, so a file that is not for this version stays as it is.
     let tx = connection.transaction()?;
@@ -123,6 +124,7 @@ pub(crate) fn open(path: &Path, device_id: &str) -> Result<Opened, CoreError> {
     connection.pragma_update(None, "foreign_keys", false)?;
     schema::migrate(&mut connection, &schema::MIGRATIONS)?;
     let device_id = seed(&mut connection, device_id)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
     Ok(Opened {
         connection,
         device_id,
@@ -146,7 +148,7 @@ fn use_wal(connection: &Connection) -> Result<(), CoreError> {
             answer => break answer?,
         }
     };
-    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.busy_timeout(OPEN_TIMEOUT)?;
     // SQLite reports a mode it cannot switch to by answering with the one it stays in.
     if mode != "wal" {
         return Err(CoreError::database(format!(
@@ -300,7 +302,7 @@ mod tests {
             assert_eq!(pragma("PRAGMA foreign_keys"), 0);
             assert_eq!(pragma("PRAGMA synchronous"), 1, "NORMAL");
             assert_eq!(pragma("PRAGMA checkpoint_fullfsync"), 1);
-            assert_eq!(pragma("PRAGMA busy_timeout"), 5_000);
+            assert_eq!(pragma("PRAGMA busy_timeout"), 250);
             Ok(())
         })
         .unwrap();

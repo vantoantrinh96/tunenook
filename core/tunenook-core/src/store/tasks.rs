@@ -4,9 +4,9 @@ use std::cmp::Ordering;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::topics::require_topic;
+use super::topics::{self, TopicRow, require_topic};
 use super::{new_id, parse_id};
-use crate::core::{Area, Core, Write};
+use crate::core::{Area, Core, Write, together};
 use crate::error::CoreError;
 use crate::locale::Locale;
 
@@ -60,6 +60,16 @@ pub struct NewTask {
     pub deadline_ms: Option<i64>,
 }
 
+/// The tasks of one topic, or of all, with the topics. All as of one moment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskList {
+    pub board: TaskBoard,
+    /// The last done first. `None` if they were not asked for.
+    pub done: Option<Vec<TaskRow>>,
+    /// Every topic, the oldest first.
+    pub topics: Vec<TopicRow>,
+}
+
 /// What to change of a task; `None` leaves a field as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskPatch {
@@ -79,39 +89,29 @@ impl Core {
     pub fn task_board(&self, topic_id: Option<&str>, now_ms: i64) -> Result<TaskBoard, CoreError> {
         let topic = topic_id.map(parse_id).transpose()?;
         let today = Today::new(self.locale(), now_ms);
-        let in_topic = in_topic(topic.as_deref());
-        let (open, done_count) = self.read(|c| {
-            let mut statement = c.prepare_cached(&open_tasks(in_topic))?;
-            let open = statement
-                .query_map([&topic], |row| today.task_row(row))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let sql = format!("SELECT count(*) FROM tasks t WHERE {in_topic} AND t.is_done = 1");
-            let done_count = c
-                .prepare_cached(&sql)?
-                .query_row([&topic], |row| row.get(0))?;
-            Ok((open, done_count))
-        })?;
-        let mut board = TaskBoard {
-            done_count,
-            ..TaskBoard::default()
-        };
-        for task in open {
-            match task.bucket {
-                Some(TaskBucket::Overdue) => board.overdue.push(task),
-                Some(TaskBucket::Today) => board.today.push(task),
-                Some(TaskBucket::Tomorrow) => board.tomorrow.push(task),
-                None => {}
-            }
-        }
-        board.overdue.sort_by(|a, b| {
-            let no_deadline = |task: &TaskRow| task.deadline_ms.is_none();
-            (no_deadline(a).cmp(&no_deadline(b)))
-                .then_with(|| a.deadline_ms.cmp(&b.deadline_ms))
-                .then_with(|| by_creation(a, b))
-        });
-        board.today.sort_by(by_creation);
-        board.tomorrow.sort_by(by_creation);
-        Ok(board)
+        self.read(|c| board(c, topic.as_deref(), &today))
+    }
+
+    /// `task_board`, all of `done_tasks` if `with_done`, and `topics`, as of one moment.
+    pub fn task_list(
+        &self,
+        topic_id: Option<&str>,
+        with_done: bool,
+        now_ms: i64,
+    ) -> Result<TaskList, CoreError> {
+        let topic = topic_id.map(parse_id).transpose()?;
+        let topic = topic.as_deref();
+        let today = Today::new(self.locale(), now_ms);
+        self.read(|c| {
+            together(c, |c| {
+                let done = with_done.then(|| done(c, topic, 0, u32::MAX, &today));
+                Ok(TaskList {
+                    board: board(c, topic, &today)?,
+                    done: done.transpose()?,
+                    topics: topics::all(c)?,
+                })
+            })
+        })
     }
 
     /// The done tasks of one topic, or of all, the last done first. An unknown topic has none.
@@ -124,24 +124,7 @@ impl Core {
     ) -> Result<Vec<TaskRow>, CoreError> {
         let topic = topic_id.map(parse_id).transpose()?;
         let today = Today::new(self.locale(), now_ms);
-        // The page is cut first, so only its tasks have their sessions counted.
-        let sql = format!(
-            "WITH page AS (
-                 SELECT t.id, coalesce(t.completed_at, t.created_at) AS done_at FROM tasks t
-                 WHERE {} AND t.is_done = 1
-                 ORDER BY done_at DESC, t.id LIMIT ?3 OFFSET ?2
-             )
-             SELECT {} FROM page JOIN tasks t ON t.id = page.id
-             ORDER BY page.done_at DESC, t.id",
-            in_topic(topic.as_deref()),
-            columns()
-        );
-        self.read(|c| {
-            let mut statement = c.prepare_cached(&sql)?;
-            let rows =
-                statement.query_map(params![topic, offset, limit], |row| today.task_row(row))?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })
+        self.read(|c| done(c, topic.as_deref(), offset, limit, &today))
     }
 
     /// `None` if the views show no task with this ID.
@@ -267,6 +250,63 @@ impl Core {
             today.find(tx, &id)?.ok_or(CoreError::NotFound)
         })
     }
+}
+
+fn board(c: &Connection, topic: Option<&str>, today: &Today) -> Result<TaskBoard, CoreError> {
+    let in_topic = in_topic(topic);
+    let mut statement = c.prepare_cached(&open_tasks(in_topic))?;
+    let open = statement
+        .query_map([topic], |row| today.task_row(row))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let sql = format!("SELECT count(*) FROM tasks t WHERE {in_topic} AND t.is_done = 1");
+    let done_count = c
+        .prepare_cached(&sql)?
+        .query_row([topic], |row| row.get(0))?;
+    let mut board = TaskBoard {
+        done_count,
+        ..TaskBoard::default()
+    };
+    for task in open {
+        match task.bucket {
+            Some(TaskBucket::Overdue) => board.overdue.push(task),
+            Some(TaskBucket::Today) => board.today.push(task),
+            Some(TaskBucket::Tomorrow) => board.tomorrow.push(task),
+            None => {}
+        }
+    }
+    board.overdue.sort_by(|a, b| {
+        let no_deadline = |task: &TaskRow| task.deadline_ms.is_none();
+        (no_deadline(a).cmp(&no_deadline(b)))
+            .then_with(|| a.deadline_ms.cmp(&b.deadline_ms))
+            .then_with(|| by_creation(a, b))
+    });
+    board.today.sort_by(by_creation);
+    board.tomorrow.sort_by(by_creation);
+    Ok(board)
+}
+
+fn done(
+    c: &Connection,
+    topic: Option<&str>,
+    offset: u32,
+    limit: u32,
+    today: &Today,
+) -> Result<Vec<TaskRow>, CoreError> {
+    // The page is cut first, so only its tasks have their sessions counted.
+    let sql = format!(
+        "WITH page AS (
+             SELECT t.id, coalesce(t.completed_at, t.created_at) AS done_at FROM tasks t
+             WHERE {} AND t.is_done = 1
+             ORDER BY done_at DESC, t.id LIMIT ?3 OFFSET ?2
+         )
+         SELECT {} FROM page JOIN tasks t ON t.id = page.id
+         ORDER BY page.done_at DESC, t.id",
+        in_topic(topic),
+        columns()
+    );
+    let mut statement = c.prepare_cached(&sql)?;
+    let rows = statement.query_map(params![topic, offset, limit], |row| today.task_row(row))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// A task that is so already keeps its time.
@@ -684,6 +724,31 @@ mod tests {
         assert_eq!(f.core.task_board(Some(&home), 0), Ok(TaskBoard::default()));
         assert!(matches!(
             f.core.task_board(Some("x"), 0),
+            Err(CoreError::Invalid { .. })
+        ));
+    }
+
+    #[test]
+    fn a_task_list_is_its_parts() {
+        let f = Fixture::new();
+        f.add("work", None, CREATED);
+        f.add_done("work done", None, NOW);
+        let home = f.core.add_topic("Home", "#43AA8B", 1).unwrap().id;
+        add_task(&f.core, &home, "home", None, 2);
+        let now = at(NOW);
+        for topic in [None, Some(f.topic.as_str()), Some(&home)] {
+            let list = f.core.task_list(topic, true, now).unwrap();
+            assert_eq!(list.board, f.core.task_board(topic, now).unwrap());
+            assert_eq!(
+                list.done,
+                Some(f.core.done_tasks(topic, 0, 9, now).unwrap())
+            );
+            assert_eq!(list.topics, f.core.topics().unwrap());
+            let open = f.core.task_list(topic, false, now).unwrap();
+            assert_eq!(open, TaskList { done: None, ..list });
+        }
+        assert!(matches!(
+            f.core.task_list(Some("x"), true, now),
             Err(CoreError::Invalid { .. })
         ));
     }

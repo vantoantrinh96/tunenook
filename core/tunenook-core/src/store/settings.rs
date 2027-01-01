@@ -224,12 +224,13 @@ impl Core {
 
     /// Like `set_setting` for each and then `set_goal`, but as one change: all of it is saved or, if
     /// one is `Invalid`, nothing is. An hour the days start at among them counts for the goal.
+    /// Returns all settings and the goal as they are then.
     pub fn set_settings(
         &self,
         values: Vec<(SettingKey, SettingValue)>,
         goal: Option<Goal>,
         now_ms: i64,
-    ) -> Result<(), CoreError> {
+    ) -> Result<(SyncedSettings, Goal), CoreError> {
         for (key, value) in &values {
             check(*key, value)?;
         }
@@ -239,10 +240,10 @@ impl Core {
             for (key, value) in &values {
                 store(tx, *key, value, now_ms, &device_id)?;
             }
-            match goal {
-                Some(goal) => goals::store(tx, goal, now_ms, &locale, &device_id),
-                None => Ok(()),
+            if let Some(goal) = goal {
+                goals::store(tx, goal, now_ms, &locale, &device_id)?;
             }
+            Ok((SyncedSettings::read(tx)?, goals::current(tx)?))
         })
     }
 }
@@ -701,7 +702,8 @@ mod tests {
             now + 1,
         )
         .unwrap();
-        core.set_settings(vec![], None, now + 1).unwrap();
+        let answer = core.set_settings(vec![], None, now + 1).unwrap();
+        assert_eq!(answer, (core.settings().unwrap(), goal));
         assert_eq!(records(&core), before);
         assert!(heard.take().is_empty());
         // Either alone.

@@ -59,6 +59,16 @@ pub struct TaskBoard {
     pub done_count: u32,
 }
 
+/// The tasks of one topic, or of all, with the topics. All as of one moment.
+#[derive(uniffi::Record)]
+pub struct TaskList {
+    pub board: TaskBoard,
+    /// The last done first. `None` if they were not asked for.
+    pub done: Option<Vec<TaskRow>>,
+    /// Every topic, the oldest first.
+    pub topics: Vec<TopicRow>,
+}
+
 #[derive(uniffi::Record)]
 pub struct NewTask {
     pub title: String,
@@ -448,6 +458,13 @@ impl From<core::SettingValue> for SettingValue {
     }
 }
 
+/// What `set_settings` leaves.
+#[derive(uniffi::Record)]
+pub struct SettingsAndGoal {
+    pub settings: SyncedSettings,
+    pub goal: Goal,
+}
+
 impl From<core::SyncedSettings> for SyncedSettings {
     fn from(settings: core::SyncedSettings) -> Self {
         Self {
@@ -571,6 +588,21 @@ impl Core {
         Ok(self.inner.task_board(topic_id.as_deref(), now_ms)?.into())
     }
 
+    /// `task_board`, all of `done_tasks` if `with_done`, and `topics`, as of one moment.
+    pub fn task_list(
+        &self,
+        topic_id: Option<String>,
+        with_done: bool,
+        now_ms: i64,
+    ) -> Result<TaskList, CoreError> {
+        let list = (self.inner).task_list(topic_id.as_deref(), with_done, now_ms)?;
+        Ok(TaskList {
+            board: list.board.into(),
+            done: (list.done).map(|tasks| tasks.into_iter().map(Into::into).collect()),
+            topics: list.topics.into_iter().map(Into::into).collect(),
+        })
+    }
+
     /// The done tasks of one topic, or of all, the last done first. An unknown topic has none.
     pub fn done_tasks(
         &self,
@@ -656,11 +688,15 @@ impl Core {
         values: Vec<SettingChange>,
         goal: Option<Goal>,
         now_ms: i64,
-    ) -> Result<(), CoreError> {
+    ) -> Result<SettingsAndGoal, CoreError> {
         let values = (values.into_iter())
             .map(|change| (change.key.into(), change.value.into()))
             .collect();
-        Ok((self.inner).set_settings(values, goal.map(Into::into), now_ms)?)
+        let (settings, goal) = (self.inner).set_settings(values, goal.map(Into::into), now_ms)?;
+        Ok(SettingsAndGoal {
+            settings: settings.into(),
+            goal: goal.into(),
+        })
     }
 
     /// Changes with `Rewards`, and `achievements` with `Sessions`, `Goals` and `Settings` too.
