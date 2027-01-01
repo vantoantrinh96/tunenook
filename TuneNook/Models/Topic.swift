@@ -17,13 +17,5 @@ final class Topic {
         self.createdAt = createdAt
     }
 
-    var openTasks: [TodoTask] {
-        tasks.filter { !$0.isDone }.sorted { $0.createdAt < $1.createdAt }
-    }
-
-    var doneTasks: [TodoTask] {
-        tasks.filter(\.isDone).sorted { ($0.completedAt ?? $0.createdAt) > ($1.completedAt ?? $1.createdAt) }
-    }
-
     static let palette = TopicPalette.colors
 }

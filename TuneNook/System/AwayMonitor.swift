@@ -8,20 +8,7 @@ struct AwayPolicy: Equatable, Sendable {
     /// 0 turns idle detection off.
     var idleMinutes = 0
 
-    /// Where the version before the core keeps it. Only the MCP tools still do, until Task 14.
-    enum Key {
-        static let pauseOnLock = "away.pauseOnLock"
-        static let idleMinutes = "away.idleMinutes"
-    }
-
     static let idleChoices = [0, 2, 5, 10, 15]
-
-    static func load(from defaults: UserDefaults) -> AwayPolicy {
-        var policy = AwayPolicy()
-        if let value = defaults.object(forKey: Key.pauseOnLock) as? Bool { policy.pauseOnLock = value }
-        policy.idleMinutes = defaults.integer(forKey: Key.idleMinutes)
-        return policy
-    }
 
     /// When the session should be paused as of, given how long there's been no input. Nil keeps it running.
     func idlePauseDate(idleSeconds: TimeInterval, now: Date) -> Date? {

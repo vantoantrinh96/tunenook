@@ -1,22 +1,17 @@
 import Foundation
 import MCP
-import SwiftData
+import os
 import Testing
 @testable import TuneNook
 
 @MainActor
 struct MCPAdapterTests {
-    let container: ModelContainer
+    let temporary: TemporaryStore
     let tools: TuneNookTools
 
     init() throws {
-        container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
-            configurations: .init(isStoredInMemoryOnly: true))
-        let defaults = TestDefaults.make()
-        tools = TuneNookTools(
-            context: container.mainContext, defaults: defaults, goalStore: GoalStore(defaults: defaults),
-            stations: [], isBusy: { _ in false }, deselect: { _ in })
+        temporary = try TemporaryStore(now: .now)
+        tools = TuneNookTools(store: temporary.store, stations: [])
     }
 
     /// Starts `server` on one end of an in-memory pair and returns a connected, initialized client.
@@ -108,6 +103,58 @@ struct MCPAdapterTests {
         await first.disconnect()
         await server.stop()
         await #expect(throws: (any Error).self) { _ = try await connectClient(to: server) }
+        await server.stop()
+    }
+
+    /// Keeps the main thread for itself until every tool has answered.
+    @Test func toolsDoNotNeedTheMainThread() throws {
+        let topic = try JSONDecoder().decode(
+            ID.self, from: tools.call("create_topic", arguments: Data(#"{"name":"T"}"#.utf8))).id
+        let today = temporary.store.locale.calendar.dateComponents([.year, .month, .day], from: .now)
+        let deadline = String(format: "%04d-%02d-%02d", today.year!, today.month!, today.day!)
+        let task = try JSONDecoder().decode(ID.self, from: tools.call("create_task", arguments: Data(
+            #"{"title":"A","topic_id":"\#(topic)","deadline":"\#(deadline)"}"#.utf8))).id
+        let calls = [
+            ("list_topics", "{}"), ("create_topic", #"{"name":"X"}"#), ("update_topic", #"{"id":"\#(topic)","name":"Y"}"#),
+            ("create_task", #"{"title":"B","topic_id":"\#(topic)","deadline":"\#(deadline)"}"#),
+            ("update_task", #"{"id":"\#(task)","done":true}"#), ("delete_task", #"{"id":"\#(task)"}"#),
+            ("list_tasks", "{}"), ("get_settings", "{}"), ("update_settings", #"{"focus_minutes":30}"#),
+            ("list_sessions", "{}"), ("get_progress", "{}"), ("delete_topic", #"{"id":"\#(topic)"}"#),
+        ]
+        #expect(Set(calls.map(\.0)) == Set(TuneNookTools.toolNames))
+        let (done, onMain) = (DispatchSemaphore(value: 0), OSAllocatedUnfairLock(initialState: false))
+        let onThread = TuneNookTools(store: temporary.store, stations: [], now: {
+            if pthread_main_np() != 0 { onMain.withLock { $0 = true } }
+            return Date()
+        })
+        _ = Task.detached {
+            for (name, arguments) in calls { _ = try await onThread.run(name, arguments: Data(arguments.utf8)) }
+            done.signal()
+        }
+        #expect(done.wait(timeout: .now() + 20) == .success)
+        #expect(!onMain.withLock { $0 })
+        #expect(try temporary.store.topics().map(\.name) == ["X"])
+    }
+
+    private struct ID: Decodable { let id: String }
+
+    /// A tool that waits for another process to finish writing, up to five seconds, leaves the main actor free.
+    @Test func aToolWaitingForTheStoreLeavesTheMainActorFree() async throws {
+        let server = await MCPServerFactory.makeServer(tools: tools, version: "1.0.0")
+        let client = try await connectClient(to: server)
+        let other = try OtherConnection(to: temporary.url)
+        try other.lock()
+        let waiting = Task { try await client.callTool(name: "create_topic", arguments: ["name": "Late"]) }
+        // Long enough for the call to be waiting. If that were on the main actor, no turn would come before it
+        // gives up.
+        let start = ContinuousClock.now
+        for _ in 0..<50 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(ContinuousClock.now - start < .seconds(4))
+        try other.unlock()
+        let (content, isError) = try await waiting.value
+        #expect(isError != true)
+        #expect(try text(content).contains("Late"))
+        await client.disconnect()
         await server.stop()
     }
 }

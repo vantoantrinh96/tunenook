@@ -1,40 +1,21 @@
 import Foundation
-import SwiftData
 import Testing
 @testable import TuneNook
 
 @MainActor
 struct SettingsToolsTests {
-    final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
-
-    let container: ModelContainer
-    let defaults: UserDefaults
-    let goalStore: GoalStore
-    let tools: TuneNookTools
-    let clock = Clock()
-    let stations = [
+    let fixture = ToolFixture(stations: [
         RadioStation(id: "a", name: "Alpha", subtitle: "", symbol: "music.note", url: URL(string: "https://example.com/a")!, source: "test"),
         RadioStation(id: "b", name: "Beta", subtitle: "", symbol: "music.note", url: URL(string: "https://example.com/b")!, source: "test"),
-    ]
+    ])
+    var store: CoreStore { fixture.store }
+    /// What the settings window shows.
+    let settings: SettingsStore
 
-    init() throws {
-        container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
-            configurations: .init(isStoredInMemoryOnly: true))
-        defaults = TestDefaults.make()
-        goalStore = GoalStore(defaults: defaults)
-        let clock = self.clock
-        tools = TuneNookTools(
-            context: container.mainContext, defaults: defaults, goalStore: goalStore, stations: stations,
-            isBusy: { _ in false }, deselect: { _ in },
-            now: { clock.now })
-    }
+    init() { settings = SettingsStore(store: fixture.store) }
 
     @discardableResult
-    func call(_ name: String, _ json: String = "{}") throws -> [String: Any] {
-        let data = try tools.call(name, arguments: Data(json.utf8))
-        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-    }
+    func call(_ name: String, _ json: String = "{}") throws -> [String: Any] { try fixture.call(name, json) }
 
     func expectToolError(_ message: String? = nil, _ body: () throws -> Void) {
         do {
@@ -74,18 +55,14 @@ struct SettingsToolsTests {
         #expect(listed == [["id": "a", "name": "Alpha"], ["id": "b", "name": "Beta"]])
     }
 
-    @Test func updateWritesTheSameKeysTheUIReads() throws {
+    @Test func updateReachesTheSettingsWindow() async throws {
         let result = try call("update_settings", #"{"focus_minutes":50,"celebrations":"off","break_music":"stop","break_station_id":"b","pause_on_lock":false,"idle_pause_minutes":5,"auto_start_focus":true}"#)
         #expect(result["focus_minutes"] as? Int == 50)
-        #expect(TimerSettings.load(from: defaults).focusMinutes == 50)
-        #expect(TimerSettings.load(from: defaults).autoStartFocus)
-        #expect(defaults.string(forKey: CelebrationLevel.key) == "off")
-        let rules = MusicRules.load(from: defaults)
-        #expect(rules.breakAction == .stop)
-        #expect(rules.breakStationID == "b")
-        let away = AwayPolicy.load(from: defaults)
-        #expect(!away.pauseOnLock)
-        #expect(away.idleMinutes == 5)
+        #expect(await eventually { settings.focusMinutes == 50 })
+        #expect(settings.timer.autoStartFocus)
+        #expect(settings.celebrationLevel == .off)
+        #expect(settings.musicRules == MusicRules(breakAction: .stop, breakStationID: "b"))
+        #expect(settings.awayPolicy == AwayPolicy(pauseOnLock: false, idleMinutes: 5))
     }
 
     @Test func rangeLimits() {
@@ -98,49 +75,81 @@ struct SettingsToolsTests {
         }
     }
 
-    @Test func oneBadFieldChangesNothing() {
-        expectToolError { try call("update_settings", #"{"focus_minutes":50,"short_break_minutes":99}"#) }
-        #expect(TimerSettings.load(from: defaults).focusMinutes == 25)
+    /// Whichever it is, and wherever it stands among good ones.
+    @Test(arguments: [
+        #""short_break_minutes":99"#, #""daily_goal":{"kind":"minutes","target":20}"#, #""break_music":"loud""#,
+        #""break_station_id":"nope""#, #""celebrations":"loud""#, #""idle_pause_minutes":3"#, #""pause_on_lock":1"#,
+        #""day_start_hour":4"#,
+    ])
+    func oneBadFieldChangesNothing(bad: String) throws {
+        let before = try (store.settings(), store.goal())
+        let notices = store.changeCount(of: [.settings, .goals, .rewards])
+        expectToolError {
+            try call("update_settings", #"{"focus_minutes":50,"auto_start_focus":true,\#(bad),"long_break_minutes":30}"#)
+        }
+        #expect(try (store.settings(), store.goal()) == before)
+        #expect(store.changeCount(of: [.settings, .goals, .rewards]) == notices)
+    }
+
+    /// Also where the tool finds nothing wrong but the store can't save all of it.
+    @Test func aGoalThatCantBeSavedKeepsTheSettingsOut() throws {
+        try OtherConnection(to: fixture.temporary.url).refuseWrites(to: "goals")
+        let notices = store.changeCount(of: [.settings, .goals])
+        expectToolError("Could not save: TuneNook couldn't read or save its data.") {
+            try call("update_settings", #"{"focus_minutes":50,"daily_goal":{"kind":"sessions","target":6}}"#)
+        }
+        #expect(try store.settings().focusMinutes == 25)
+        #expect(store.changeCount(of: [.settings, .goals]) == notices)
+    }
+
+    @Test func manySettingsAreOneChange() throws {
+        let (settings, goals) = (store.changeCount(of: [.settings]), store.changeCount(of: [.goals]))
+        try call("update_settings", #"{"focus_minutes":50,"short_break_minutes":9,"pause_on_lock":false,"daily_goal":{"kind":"sessions","target":6}}"#)
+        #expect(store.changeCount(of: [.settings]) == settings + 1)
+        #expect(store.changeCount(of: [.goals]) == goals + 1)
     }
 
     @Test func emptyArgumentsThrow() {
         expectToolError("Nothing to change.") { try call("update_settings") }
     }
 
-    @Test func goalGoesThroughGoalStore() throws {
+    @Test func goalReachesTheSettingsWindow() async throws {
         try call("update_settings", #"{"daily_goal":{"kind":"sessions","target":6}}"#)
-        #expect(goalStore.current == DailyGoal(kind: .sessions, target: 6))
+        #expect(await eventually { settings.goal == DailyGoal(kind: .sessions, target: 6) })
         expectToolError { try call("update_settings", #"{"daily_goal":{"kind":"sessions","target":17}}"#) }
         expectToolError { try call("update_settings", #"{"daily_goal":{"kind":"minutes","target":100}}"#) }
         expectToolError { try call("update_settings", #"{"daily_goal":{"kind":"minutes","target":615}}"#) }
         expectToolError { try call("update_settings", #"{"daily_goal":{"kind":"hours","target":2}}"#) }
-        #expect(goalStore.current == DailyGoal(kind: .sessions, target: 6))
+        #expect(try store.goal() == DailyGoal(kind: .sessions, target: 6))
     }
 
     @Test func goalChangeDoesNotRewritePastDays() throws {
         let day: TimeInterval = 86_400
-        let start = clock.now
-        try call("update_settings", #"{"daily_goal":{"kind":"minutes","target":60}}"#)
-        clock.now = start.addingTimeInterval(5 * day)
+        let start = fixture.clock.now
+        try call("update_settings", #"{"daily_goal":{"kind":"minutes","target":60},"focus_minutes":60}"#)
+        _ = try store.timerStart(now: start)
+        _ = try store.timerTick(now: start.addingTimeInterval(60 * 60))
+        fixture.clock.now = start.addingTimeInterval(5 * day)
         try call("update_settings", #"{"daily_goal":{"kind":"sessions","target":8}}"#)
-        let past = goalStore.calendar.day(for: start.addingTimeInterval(2 * day))
-        #expect(goalStore.history.goal(on: past) == DailyGoal(kind: .minutes, target: 60))
-        #expect(goalStore.current == DailyGoal(kind: .sessions, target: 8))
+        let days = try #require(try call("get_progress")["days"] as? [[String: Any]])
+        // The day with the session met its own goal, which the new one would not let it.
+        #expect(days.map { $0["goal_met"] as? Bool } == [false, true, false, false, false, false, false])
+        #expect(try store.goal() == DailyGoal(kind: .sessions, target: 8))
     }
 
-    @Test func dayStartHourIsReadOnly() {
+    @Test func dayStartHourIsReadOnly() throws {
         expectToolError("day_start_hour can only be changed in TuneNook's Settings.") {
             try call("update_settings", #"{"day_start_hour":4,"focus_minutes":50}"#)
         }
-        #expect(goalStore.dayStartHour == 0)
-        #expect(TimerSettings.load(from: defaults).focusMinutes == 25)
+        #expect(try store.settings().dayStartHour == 0)
+        #expect(try store.settings().focusMinutes == 25)
     }
 
     @Test func clearBreakStationWithNull() throws {
         try call("update_settings", #"{"break_station_id":"a"}"#)
-        #expect(MusicRules.load(from: defaults).breakStationID == "a")
+        #expect(try store.settings().breakStationID == "a")
         let result = try call("update_settings", #"{"break_station_id":null}"#)
         #expect(result["break_station_id"] is NSNull)
-        #expect(MusicRules.load(from: defaults).breakStationID == nil)
+        #expect(try store.settings().breakStationID == nil)
     }
 }

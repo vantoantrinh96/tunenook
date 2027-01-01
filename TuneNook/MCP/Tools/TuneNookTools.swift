@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 
 /// Something the agent got wrong. The message is shown to the agent verbatim.
 struct ToolError: Error, Equatable {
@@ -8,37 +7,27 @@ struct ToolError: Error, Equatable {
     init(message: String) { self.message = message }
 }
 
-/// The SDK-free tool layer: JSON in, JSON out. Everything runs on the main actor.
-@MainActor
-final class TuneNookTools {
-    let context: ModelContext
-    let defaults: UserDefaults
-    let goalStore: GoalStore
+/// The SDK-free tool layer: JSON in, JSON out.
+///
+/// Any thread may call it, and a call stays on the caller's thread. All it has is set once and `Sendable`, and
+/// what the tools change is in the store, which serializes that itself. Nothing here is of the main actor: the
+/// views and the timer hear of a change from the store.
+///
+/// A write waits up to five seconds while another process writes to the store, so never call it on the main
+/// actor or in an `async` function. Those use `run`.
+final class TuneNookTools: Sendable {
+    let store: CoreStore
     let stations: [RadioStation]
-    let isBusy: (TodoTask) -> Bool
-    let deselect: (TodoTask) -> Void
-    let now: () -> Date
-    let calendar: Calendar
-    /// How a write is saved; tests swap it to make saving fail.
-    var saveContext: (ModelContext) throws -> Void = { try $0.save() }
+    let now: @Sendable () -> Date
 
-    init(context: ModelContext,
-         defaults: UserDefaults,
-         goalStore: GoalStore,
-         stations: [RadioStation],
-         isBusy: @escaping (TodoTask) -> Bool,
-         deselect: @escaping (TodoTask) -> Void,
-         now: @escaping () -> Date = Date.init,
-         calendar: Calendar = .current) {
-        self.context = context
-        self.defaults = defaults
-        self.goalStore = goalStore
+    init(store: CoreStore, stations: [RadioStation], now: @escaping @Sendable () -> Date = { Date() }) {
+        self.store = store
         self.stations = stations
-        self.isBusy = isBusy
-        self.deselect = deselect
         self.now = now
-        self.calendar = calendar
     }
+
+    /// The store's, so that a deadline is on the day the store takes it for, whatever zone the Mac is in by now.
+    var calendar: Calendar { store.locale.calendar }
 
     static let toolNames = [
         "list_topics", "create_topic", "update_topic", "delete_topic",
@@ -73,6 +62,15 @@ final class TuneNookTools {
             throw error
         } catch {
             throw ToolError("The tool failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// `call` on a thread that may wait for the store, which is none of the few that run `async` code.
+    func run(_ name: String, arguments: Data) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try self.call(name, arguments: arguments) })
+            }
         }
     }
 
@@ -143,39 +141,36 @@ final class TuneNookTools {
 
     // MARK: Store
 
-    /// Saves the tool's writes. A failed save is reported, not rolled back: `ModelContext.rollback()`
-    /// traps inside SwiftData on macOS 15 ("A ModelSnapshot must be initialized with a known-keys dictionary").
-    func save() throws {
+    /// Runs a command that changes the store.
+    /// - Parameter missing: what to say if the topic or task is gone by now.
+    func write<T>(
+        orMissing missing: ToolError? = nil, _ command: (CoreStore) throws(CoreStoreError) -> T
+    ) throws(ToolError) -> T {
         do {
-            try saveContext(context)
+            return try command(store)
         } catch {
-            throw ToolError("Could not save: \(error.localizedDescription)")
+            if case .notFound = error, let missing { throw missing }
+            throw Self.notSaved(error)
         }
     }
 
-    func topic(id string: String) throws -> Topic {
-        guard let topic = try row(Topic.self, id: string) else { throw ToolError("No topic with that id.") }
+    static func notSaved(_ error: CoreStoreError) -> ToolError {
+        ToolError("Could not save: \(error.localizedDescription)")
+    }
+
+    static let noTopic = ToolError("No topic with that id.")
+    static let noTask = ToolError("No task with that id.")
+
+    func topic(id string: String) throws -> TopicItem {
+        guard let id = EntityID.decode(string), let topic = try store.topics().first(where: { $0.id == id }) else {
+            throw Self.noTopic
+        }
         return topic
     }
 
-    func task(id string: String) throws -> TodoTask {
-        guard let task = try row(TodoTask.self, id: string) else { throw ToolError("No task with that id.") }
+    func task(id string: String) throws -> TaskItem {
+        guard let id = EntityID.decode(string), let task = try store.task(id, now: now()) else { throw Self.noTask }
         return task
-    }
-
-    /// Finds the live row an id names, matching entity, store and primary key.
-    ///
-    /// Two SwiftData behaviours on macOS 15 rule out the obvious lookups, so this scans the
-    /// entity's rows (a personal list of topics or tasks) and compares canonical encodings:
-    /// - a decoded identifier is never `==` to the live one, even with identical fields;
-    /// - `#Predicate { $0.persistentModelID == id }` misses a row with unsaved changes.
-    /// A predicate on the primary key alone would also match a row of another entity with the same
-    /// row number, so the entity is checked first.
-    private func row<T: PersistentModel>(_ type: T.Type, id string: String) throws -> T? {
-        // A @Model's entity name is its class name (`Schema.entityName(for:)` needs macOS 15).
-        guard let id = EntityID.decode(string), id.entityName == String(describing: T.self) else { return nil }
-        let canonical = EntityID.encode(id)
-        return try context.fetch(FetchDescriptor<T>()).first { EntityID.encode($0.persistentModelID) == canonical }
     }
 
     func cleanName(_ value: String, field: String) throws -> String {

@@ -1,43 +1,20 @@
 import Foundation
-import SwiftData
 import Testing
 @testable import TuneNook
 
 @MainActor
 struct HistoryToolsTests {
-    let container: ModelContainer
-    let context: ModelContext
-    let defaults: UserDefaults
-    let goalStore: GoalStore
-    let tools: TuneNookTools
-    let calendar: Calendar = {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh")!
-        return cal
-    }()
+    let fixture: ToolFixture
+    let calendar: Calendar
     let fixedNow = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// `calendar` is the tool layer's calendar (date-only input, output formatting). Progress days come from
-    /// `GoalStore.calendar`, which is always `Calendar.current`, so progress tests build dates with `Calendar.current`.
-    init(now: Date? = nil, calendar: Calendar? = nil) throws {
-        container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
-            configurations: .init(isStoredInMemoryOnly: true))
-        context = container.mainContext
-        defaults = TestDefaults.make()
-        goalStore = GoalStore(defaults: defaults)
-        let fixed = now ?? fixedNow
-        tools = TuneNookTools(
-            context: context, defaults: defaults, goalStore: goalStore, stations: [],
-            isBusy: { _ in false }, deselect: { _ in },
-            now: { fixed }, calendar: calendar ?? self.calendar)
+    init(now: Date? = nil) {
+        fixture = ToolFixture(now: now ?? fixedNow)
+        calendar = CoreLocale(timeZone: TimeZone(identifier: "Asia/Ho_Chi_Minh")!, firstWeekday: 2).calendar
     }
 
     @discardableResult
-    func call(_ name: String, _ json: String = "{}") throws -> [String: Any] {
-        let data = try tools.call(name, arguments: Data(json.utf8))
-        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-    }
+    func call(_ name: String, _ json: String = "{}") throws -> [String: Any] { try fixture.call(name, json) }
 
     func expectToolError(_ fragment: String? = nil, _ body: () throws -> Void) {
         do {
@@ -50,16 +27,6 @@ struct HistoryToolsTests {
         }
     }
 
-    @discardableResult
-    func addSession(kind: SessionKind = .focus, start: Date, minutes: Double = 25, completed: Bool = true,
-                    task: TodoTask? = nil) throws -> FocusSession {
-        let session = FocusSession(kind: kind, startedAt: start, endedAt: start.addingTimeInterval(minutes * 60),
-                                   activeSeconds: minutes * 60, completed: completed, task: task)
-        context.insert(session)
-        try context.save()
-        return session
-    }
-
     func daysAgo(_ n: Double, from now: Date? = nil) -> Date {
         (now ?? fixedNow).addingTimeInterval(-n * 86_400)
     }
@@ -69,8 +36,8 @@ struct HistoryToolsTests {
     }
 
     @Test func defaultRangeIsLastSevenDays() throws {
-        try addSession(start: daysAgo(2))
-        try addSession(start: daysAgo(10))
+        fixture.addSession(start: daysAgo(2))
+        fixture.addSession(start: daysAgo(10))
         let result = try sessions(call("list_sessions"))
         #expect(result.count == 1)
         #expect(result[0]["kind"] as? String == "focus")
@@ -79,7 +46,7 @@ struct HistoryToolsTests {
     }
 
     @Test func newestFirstWithLimitAndHasMore() throws {
-        for i in 0..<5 { try addSession(start: daysAgo(Double(i) + 0.5)) }
+        for i in 0..<5 { fixture.addSession(start: daysAgo(Double(i) + 0.5)) }
         let result = try call("list_sessions", #"{"limit":2}"#)
         let rows = try sessions(result)
         #expect(rows.count == 2)
@@ -93,22 +60,17 @@ struct HistoryToolsTests {
     }
 
     @Test func filtersByTopicTaskKindAndCompleted() throws {
-        let topicA = Topic(name: "A", colorHex: "#FF0000")
-        let topicB = Topic(name: "B", colorHex: "#00FF00")
-        context.insert(topicA); context.insert(topicB)
-        let taskA = TodoTask(title: "Task A", estimatedSessions: 1)
-        let taskB = TodoTask(title: "Task B", estimatedSessions: 1)
-        context.insert(taskA); context.insert(taskB)
-        taskA.topic = topicA
-        taskB.topic = topicB
-        try context.save()
-        try addSession(start: daysAgo(1), task: taskA)
-        try addSession(start: daysAgo(2), completed: false, task: taskA)
-        try addSession(kind: .shortBreak, start: daysAgo(3), task: taskB)
-        try addSession(start: daysAgo(4), task: taskB)
+        let topicA = fixture.addTopic("A")
+        let topicB = fixture.addTopic("B")
+        let taskA = fixture.addTask("Task A", in: topicA)
+        let taskB = fixture.addTask("Task B", in: topicB)
+        fixture.addSession(start: daysAgo(1), task: taskA)
+        fixture.addSession(start: daysAgo(2), completed: false, task: taskA)
+        fixture.addSession(kind: .shortBreak, start: daysAgo(3), task: taskB)
+        fixture.addSession(start: daysAgo(4), task: taskB)
 
-        let topicId = EntityID.encode(topicA.persistentModelID)
-        let taskId = EntityID.encode(taskB.persistentModelID)
+        let topicId = topicA.uuidString
+        let taskId = taskB.uuidString
         #expect(try sessions(call("list_sessions", #"{"topic_id":"\#(topicId)"}"#)).count == 2)
         #expect(try sessions(call("list_sessions", #"{"task_id":"\#(taskId)"}"#)).count == 2)
         #expect(try sessions(call("list_sessions", #"{"kind":"shortBreak"}"#)).count == 1)
@@ -123,11 +85,9 @@ struct HistoryToolsTests {
     }
 
     @Test func sessionOfDeletedTaskHasNullTask() throws {
-        let task = TodoTask(title: "Gone", estimatedSessions: 1)
-        context.insert(task)
-        try addSession(start: daysAgo(1), task: task)
-        context.delete(task)
-        try context.save()
+        let task = fixture.addTask("Gone", in: fixture.addTopic("T"))
+        fixture.addSession(start: daysAgo(1), task: task)
+        try fixture.store.deleteTask(task, now: fixedNow)
         let row = try #require(try sessions(call("list_sessions")).first)
         #expect(row["task_id"] is NSNull)
         #expect(row["task_title"] is NSNull)
@@ -137,8 +97,8 @@ struct HistoryToolsTests {
 
     @Test func dateOnlyRange() throws {
         let day = calendar.date(from: DateComponents(year: 2026, month: 11, day: 10))!
-        try addSession(start: day.addingTimeInterval(23.5 * 3600))
-        try addSession(start: day.addingTimeInterval(24.5 * 3600))
+        fixture.addSession(start: day.addingTimeInterval(23.5 * 3600))
+        fixture.addSession(start: day.addingTimeInterval(24.5 * 3600))
         let result = try sessions(call("list_sessions", #"{"from":"2026-11-10","to":"2026-11-10"}"#))
         #expect(result.count == 1)
         expectToolError("from") { try call("list_sessions", #"{"from":"yesterday"}"#) }
@@ -146,17 +106,15 @@ struct HistoryToolsTests {
 
     // MARK: Progress
 
-    /// Noon today in the machine's calendar, the one `GoalStore.calendar` uses.
-    static func localNoon() -> Date {
-        Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_800_000_000))!
-    }
+    /// Noon today where the tools count the days.
+    func localNoon() -> Date { calendar.date(bySettingHour: 12, minute: 0, second: 0, of: fixedNow)! }
 
-    @Test func progressMatchesFocusProgress() throws {
-        let now = Self.localNoon()
-        let suite = try HistoryToolsTests(now: now, calendar: .current)
-        suite.goalStore.setGoal(DailyGoal(kind: .minutes, target: 50), now: now)
-        try suite.addSession(start: now.addingTimeInterval(-3 * 3600))
-        try suite.addSession(start: now.addingTimeInterval(-2 * 3600))
+    @Test func progressCountsTodayAgainstItsGoal() throws {
+        let now = localNoon()
+        let suite = HistoryToolsTests(now: now)
+        suite.fixture.addSession(start: now.addingTimeInterval(-3 * 3600))
+        suite.fixture.addSession(start: now.addingTimeInterval(-2 * 3600))
+        try suite.fixture.store.setGoal(DailyGoal(kind: .minutes, target: 50), now: now)
         let result = try suite.call("get_progress")
         let today = try #require(result["today"] as? [String: Any])
         #expect(today["minutes"] as? Int == 50)
@@ -179,11 +137,11 @@ struct HistoryToolsTests {
     }
 
     @Test func progressRespectsDayStartHour() throws {
-        let now = Self.localNoon()
-        let suite = try HistoryToolsTests(now: now, calendar: .current)
-        suite.goalStore.dayStartHour = 4
-        let twoAM = Calendar.current.date(bySettingHour: 1, minute: 35, second: 0, of: now)!
-        try suite.addSession(start: twoAM)  // ends 02:00
+        let now = localNoon()
+        let suite = HistoryToolsTests(now: now)
+        let twoAM = calendar.date(bySettingHour: 1, minute: 35, second: 0, of: now)!
+        suite.fixture.addSession(start: twoAM)  // ends 02:00
+        try suite.fixture.store.setSetting(.dayStartHour, to: .int(4), now: now)
         let result = try suite.call("get_progress")
         let today = try #require(result["today"] as? [String: Any])
         #expect(today["minutes"] as? Int == 0)
@@ -192,9 +150,29 @@ struct HistoryToolsTests {
     }
 
     @Test func historyToolsDoNotWrite() throws {
-        try addSession(start: daysAgo(1))
+        fixture.addSession(start: daysAgo(1))
+        let store = fixture.store
+        let areas: Set<Area> = [.topics, .tasks, .sessions, .goals, .settings, .rewards]
+        let before = store.changeCount(of: areas)
         try call("list_sessions")
         try call("get_progress")
-        #expect(context.hasChanges == false)
+        #expect(store.changeCount(of: areas) == before)
+    }
+
+    // MARK: Agreement with the app
+
+    /// Sessions from before the app recorded the active time count from start to end, in the list as in the
+    /// stats.
+    @Test func anOldSessionCountsTheSameInTheListAndTheStats() throws {
+        let now = localNoon()
+        let suite = HistoryToolsTests(now: now)
+        suite.fixture.addOldSession(start: now.addingTimeInterval(-7200), minutes: 40)
+        suite.fixture.addSession(start: now.addingTimeInterval(-3600))
+        let listed = try sessions(suite.call("list_sessions")).compactMap { $0["active_minutes"] as? Double }
+        #expect(listed == [25, 40])
+        let today = try #require(try suite.call("get_progress")["today"] as? [String: Any])
+        #expect(today["minutes"] as? Int == 65)
+        let shown = ProgressStore(store: suite.fixture.store, clock: { now })
+        #expect(shown.progress.todayTotal.minutes == 65)
     }
 }

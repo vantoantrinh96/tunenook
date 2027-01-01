@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 
 struct TaskDTO: Encodable {
     let id: String
@@ -82,13 +81,19 @@ struct UpdateTaskArgs: Decodable {
 }
 
 extension TuneNookTools {
-    func taskDTO(_ task: TodoTask) -> TaskDTO {
-        TaskDTO(id: EntityID.encode(task.persistentModelID), title: task.title,
-                topicId: task.topic.map { EntityID.encode($0.persistentModelID) }, topicName: task.topic?.name,
+    func taskDTO(_ task: TaskItem, topicName: String?) -> TaskDTO {
+        TaskDTO(id: EntityID.encode(task.id), title: task.title,
+                topicId: EntityID.encode(task.topicID), topicName: topicName,
                 estimatedSessions: task.estimatedSessions, actualSessions: task.actualSessions,
                 done: task.isDone, createdAt: task.createdAt, completedAt: task.completedAt,
-                deadline: task.deadline, group: Self.groupName(task.bucket(now: now(), calendar: calendar)),
-                locked: task.isLocked(now: now(), calendar: calendar))
+                deadline: task.deadline, group: Self.groupName(task.bucket), locked: task.isLocked)
+    }
+
+    /// With the names of their topics.
+    private func taskDTOs(_ tasks: [TaskItem]) throws -> [TaskDTO] {
+        let topics = try store.topics()
+        let names = Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return tasks.map { taskDTO($0, topicName: names[$0.topicID]) }
     }
 
     static func groupName(_ bucket: TaskBucket?) -> String {
@@ -130,12 +135,12 @@ extension TuneNookTools {
         guard ["open", "done", "all"].contains(status) else {
             throw ToolError("status must be open, done or all.")
         }
-        let all = try args.topicId.map { try topic(id: $0).tasks } ?? context.fetch(FetchDescriptor<TodoTask>())
-        // Same ordering as Topic.openTasks / doneTasks.
-        let open = all.filter { !$0.isDone }.sorted { $0.createdAt < $1.createdAt }
-        let done = all.filter(\.isDone).sorted { ($0.completedAt ?? $0.createdAt) > ($1.completedAt ?? $1.createdAt) }
-        let picked = status == "open" ? open : status == "done" ? done : open + done
-        return TaskList(tasks: picked.map(taskDTO))
+        let topicID = try args.topicId.map { try topic(id: $0).id }
+        let now = self.now()
+        // The oldest first, and the last done first.
+        let open = status == "done" ? [] : try store.taskBoard(topicID: topicID, now: now).openTasks
+        let done = status == "open" ? [] : try store.doneTasks(topicID: topicID, limit: .max, now: now)
+        return TaskList(tasks: try taskDTOs(open + done))
     }
 
     func createTask(_ args: CreateTaskArgs) throws -> TaskDTO {
@@ -148,10 +153,11 @@ extension TuneNookTools {
         }
         let deadline = try validDeadline(deadlineString)
         let topic = try topic(id: topicID)
-        let task = TodoTask(title: clean, estimatedSessions: estimate, topic: topic, deadline: deadline, createdAt: now())
-        context.insert(task)
-        try save()
-        return taskDTO(task)
+        let task = try write(orMissing: Self.noTopic) { store throws(CoreStoreError) in
+            try store.addTask(
+                title: clean, estimatedSessions: estimate, topicID: topic.id, deadline: deadline, now: now())
+        }
+        return taskDTO(task, topicName: topic.name)
     }
 
     func updateTask(_ args: UpdateTaskArgs) throws -> TaskDTO {
@@ -166,25 +172,24 @@ extension TuneNookTools {
         case .clear: throw ToolError("deadline cannot be null; a task must be due today or tomorrow.")
         case .set(let string): deadline = try validDeadline(string)
         }
-        if task.isLocked(now: now(), calendar: calendar) {
+        if task.isLocked {
             if args.done == false { throw ToolError("This task is done and its day has passed; it cannot be reopened.") }
             if deadline != nil { throw ToolError("This task is done and its day has passed; its deadline cannot change.") }
         }
-        if let title { task.title = title }
-        if let estimate { task.estimatedSessions = estimate }
-        if let topic { task.topic = topic }
-        if let deadline { task.deadline = deadline }
-        if let done = args.done { task.setDone(done, at: now()) }
-        try save()
-        return taskDTO(task)
+        let changes = TaskChanges(
+            title: title, estimatedSessions: estimate, topicID: topic?.id, deadline: deadline.map { .set($0) },
+            isDone: args.done)
+        let changed = try write(orMissing: Self.noTask) { store throws(CoreStoreError) in
+            try store.updateTask(task.id, changes, now: now())
+        }
+        return try taskDTOs([changed])[0]
     }
 
     func deleteTask(_ args: IDArgs) throws -> Deleted {
         let task = try task(id: requireID(args.id))
-        if isBusy(task) { throw Self.busyError }
-        deselect(task)
-        context.delete(task)
-        try save()
+        try delete(orMissing: Self.noTask) { store throws(CoreStoreError) in
+            try store.deleteTask(task.id, now: now())
+        }
         return Deleted()
     }
 }

@@ -24,6 +24,13 @@ final class OtherConnection {
 
     func unlock() throws { try run("ROLLBACK;") }
 
+    /// Has the store fail every change of a table from now on.
+    func refuseWrites(to table: String) throws {
+        for change in ["INSERT", "UPDATE", "DELETE"] {
+            try run("CREATE TRIGGER refuse_\(table)_\(change) BEFORE \(change) ON \(table) BEGIN SELECT RAISE(ABORT, 'refused'); END;")
+        }
+    }
+
     private func run(_ sql: String) throws {
         try input.fileHandleForWriting.write(contentsOf: Data("\(sql)\nSELECT 'done';\n".utf8))
         // It writes nothing else.

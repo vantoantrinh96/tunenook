@@ -1,28 +1,21 @@
 import Foundation
 import MCP
 import os
-import SwiftData
 import Testing
 @testable import TuneNook
 
 /// Drives `MCPRequestRouter` directly (no sockets): the gate, the request chain and the handler deadline.
 @MainActor
 struct MCPRequestRouterTests {
-    let container: ModelContainer
-    let defaults: UserDefaults
+    let temporary: TemporaryStore
 
     init() throws {
-        container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
-            configurations: .init(isStoredInMemoryOnly: true))
-        defaults = TestDefaults.make()
+        temporary = try TemporaryStore(now: .now)
     }
 
     private func makeRouter(deadline: Duration = MCPRequestRouter.defaultDeadline,
-                            now: @escaping () -> Date = Date.init) async throws -> MCPRequestRouter {
-        let tools = TuneNookTools(
-            context: container.mainContext, defaults: defaults, goalStore: GoalStore(defaults: defaults),
-            stations: [], isBusy: { _ in false }, deselect: { _ in }, now: now)
+                            now: @escaping @Sendable () -> Date = { Date() }) async throws -> MCPRequestRouter {
+        let tools = TuneNookTools(store: temporary.store, stations: [], now: now)
         let router = MCPRequestRouter(
             gate: RequestGate(token: "test-token", port: 47821),
             host: MCPServerHost(tools: tools, version: "1"),
@@ -108,7 +101,7 @@ struct MCPRequestRouterTests {
     @Test func handlerOverTheDeadlineGets503AndTheRouterRecovers() async throws {
         let slow = OSAllocatedUnfairLock(initialState: true)
         let router = try await makeRouter(deadline: .milliseconds(200), now: {
-            // Blocks the main actor inside the tool call, well past the deadline, on the first call only.
+            // Blocks the tool call, well past the deadline, on the first call only.
             if slow.withLock({ value in defer { value = false }; return value }) { Thread.sleep(forTimeInterval: 1) }
             return Date()
         })

@@ -33,10 +33,6 @@ struct DailyGoal: Codable, Equatable, Sendable {
         target > 0 ? Double(achieved(total)) / Double(target) : 0
     }
 
-    func isMet(_ total: DayTotal) -> Bool {
-        achieved(total) >= target
-    }
-
     var unit: String { kind == .minutes ? "min" : "sessions" }
 }
 
@@ -52,13 +48,6 @@ struct GoalHistory: Codable, Equatable, Sendable {
 
     init(entries: [Entry] = []) {
         self.entries = entries.sorted { $0.effectiveFrom < $1.effectiveFrom }
-    }
-
-    var current: DailyGoal { entries.last?.goal ?? .default }
-
-    func goal(on day: Date) -> DailyGoal {
-        // Days before the first explicit goal were judged against the default.
-        entries.last { $0.effectiveFrom <= day }?.goal ?? .default
     }
 
     mutating func set(_ goal: DailyGoal, from day: Date) {
@@ -94,7 +83,6 @@ final class GoalStore {
     }
 
     var calendar: FocusCalendar { FocusCalendar(dayStartHour: dayStartHour) }
-    var current: DailyGoal { history.current }
 
     func setGoal(_ goal: DailyGoal, now: Date = .now) {
         history.set(goal, from: calendar.day(for: now))

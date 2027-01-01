@@ -72,7 +72,7 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
     /// Kept between tries.
     @ObservationIgnored private var store: CoreStore?
 
-    /// - Parameter openOldStore: opens the SwiftData store that the MCP tools and sync still use,
+    /// - Parameter openOldStore: opens the SwiftData store that sync still uses,
     ///   until Task 16. Called once the import is done.
     init(
         place: AppPlace,

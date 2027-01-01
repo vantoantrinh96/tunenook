@@ -172,7 +172,8 @@ final class MCPServerController {
 ///
 /// Requests run one at a time, in arrival order. The stateless transport keys its waiters by JSON-RPC id
 /// alone and every client numbers its ids from 0 or 1, so two clients' requests in flight together could
-/// swap answers or leave one waiting forever. Tools run serially on the main actor anyway.
+/// swap answers or leave one waiting forever. This way the tools run one at a time too,
+/// unless one is still running past its deadline.
 /// An `initialize` request gets a fresh server and transport (the SDK server accepts one handshake);
 /// being in the same chain, it waits for earlier requests and never swaps the transport under one.
 /// Each request is answered within `deadline` of its arrival, or gets a 503.

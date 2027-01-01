@@ -1,22 +1,17 @@
 import Foundation
-import SwiftData
 import Testing
 @testable import TuneNook
 
 @MainActor
 struct MCPServerControllerTests {
-    let container: ModelContainer
+    let temporary: TemporaryStore
     let tools: TuneNookTools
     let defaults: UserDefaults
 
     init() throws {
-        container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
-            configurations: .init(isStoredInMemoryOnly: true))
+        temporary = try TemporaryStore(now: .now)
         defaults = TestDefaults.make()
-        tools = TuneNookTools(
-            context: container.mainContext, defaults: defaults, goalStore: GoalStore(defaults: defaults),
-            stations: [], isBusy: { _ in false }, deselect: { _ in })
+        tools = TuneNookTools(store: temporary.store, stations: [])
     }
 
     private func makeController() -> MCPServerController {

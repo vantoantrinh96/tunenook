@@ -1,51 +1,32 @@
 import Foundation
-import SwiftData
 import Testing
 @testable import TuneNook
 
 @MainActor
 struct TopicTaskToolsTests {
-    final class Box {
-        var busy: Set<PersistentIdentifier> = []
-        var deselected: [PersistentIdentifier] = []
-        var deselectedWasPresent: [Bool] = []
-    }
-
-    let container: ModelContainer
-    let context: ModelContext
-    let tools: TuneNookTools
-    let box = Box()
-    let calendar: Calendar = {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh")!
-        return cal
-    }()
+    let fixture = ToolFixture()
+    var store: CoreStore { fixture.store }
+    let calendar = CoreLocale(timeZone: TimeZone(identifier: "Asia/Ho_Chi_Minh")!, firstWeekday: 2).calendar
     let fixedNow = Date(timeIntervalSince1970: 1_800_000_000)
 
-    init() throws {
-        container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
-            configurations: .init(isStoredInMemoryOnly: true))
-        context = container.mainContext
-        tools = Self.makeTools(context: context, box: box, calendar: calendar, now: fixedNow)
-    }
-
-    static func makeTools(context: ModelContext, box: Box, calendar: Calendar, now: Date) -> TuneNookTools {
-        let defaults = TestDefaults.make()
-        return TuneNookTools(
-            context: context, defaults: defaults, goalStore: GoalStore(defaults: defaults), stations: [],
-            isBusy: { box.busy.contains($0.persistentModelID) },
-            deselect: { task in
-                box.deselected.append(task.persistentModelID)
-                box.deselectedWasPresent.append(!task.isDeleted)
-            },
-            now: { now }, calendar: calendar)
-    }
-
     @discardableResult
-    func call(_ name: String, _ json: String = "{}") throws -> [String: Any] {
-        let data = try tools.call(name, arguments: Data(json.utf8))
-        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    func call(_ name: String, _ json: String = "{}") throws -> [String: Any] { try fixture.call(name, json) }
+
+    func day(_ day: Int, hour: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2027, month: 1, day: day, hour: hour))!
+    }
+
+    /// Every task in the store.
+    func allTasks() throws -> [TaskItem] {
+        let board = try store.taskBoard(topicID: nil, now: fixedNow)
+        return try board.openTasks + store.doneTasks(topicID: nil, limit: 100, now: fixedNow)
+    }
+
+    /// What no tool can do: a deadline that has passed, and a task done on another day.
+    func change(_ id: String, deadline: Date, doneAt: Date? = nil) throws {
+        let id = try #require(UUID(uuidString: id))
+        _ = try store.updateTask(id, TaskChanges(deadline: .set(deadline)), now: fixedNow)
+        if let doneAt { _ = try store.setTaskDone(id, true, now: doneAt) }
     }
 
     func createTopic(_ name: String = "T") throws -> String {
@@ -97,14 +78,14 @@ struct TopicTaskToolsTests {
         } catch let error as ToolError {
             #expect(error.message.contains("estimated_sessions"))
         }
-        #expect(try context.fetch(FetchDescriptor<Topic>()).isEmpty)
+        #expect(try store.topics().isEmpty)
     }
 
     @Test func createTaskWithDeadline() throws {
         let topic = try createTopic()
         let id = try createTask(topic, #"{"title":"Draft","deadline":"2027-01-16"}"#)
         let expected = calendar.date(from: DateComponents(year: 2027, month: 1, day: 16))!
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
+        let task = try #require(try allTasks().first)
         #expect(task.deadline == expected)
         let listed = try #require(try call("list_tasks")["tasks"] as? [[String: Any]])
         #expect(listed.first?["id"] as? String == id)
@@ -122,7 +103,7 @@ struct TopicTaskToolsTests {
         expectToolError("deadline cannot be null; a task must be due today or tomorrow.") {
             try call("update_task", #"{"id":"\#(id)","deadline":null}"#)
         }
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
+        let task = try #require(try allTasks().first)
         #expect(task.deadline == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
         expectToolError { try call("update_task", #"{"id":"\#(id)","deadline":"soon"}"#) }
         expectToolError("deadline must be today (2027-01-15) or tomorrow (2027-01-16).") {
@@ -140,13 +121,13 @@ struct TopicTaskToolsTests {
                 try call("create_task", #"{"title":"x","topic_id":"\#(topic)","deadline":"\#(day)"}"#)
             }
         }
-        #expect(try context.fetch(FetchDescriptor<TodoTask>()).isEmpty)
+        #expect(try allTasks().isEmpty)
     }
 
     @Test func lateTimestampCountsAsThatDay() throws {
         let topic = try createTopic()
         try createTask(topic, #"{"title":"Late","deadline":"2027-01-16T23:30:00+07:00"}"#)
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
+        let task = try #require(try allTasks().first)
         #expect(task.deadline == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
     }
 
@@ -156,7 +137,7 @@ struct TopicTaskToolsTests {
         try createTask(topic, #"{"title":"Utc","deadline":"2027-01-16T23:30:00Z"}"#)
         // 20:00 at -05:00 on the 15th is the 16th here, but the agent meant the 15th.
         try createTask(topic, #"{"title":"West","deadline":"2027-01-15T20:00:00-05:00"}"#)
-        let byTitle = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<TodoTask>()).map { ($0.title, $0.deadline) })
+        let byTitle = Dictionary(uniqueKeysWithValues: try allTasks().map { ($0.title, $0.deadline) })
         #expect(byTitle["Utc"] == calendar.date(from: DateComponents(year: 2027, month: 1, day: 16)))
         #expect(byTitle["West"] == calendar.date(from: DateComponents(year: 2027, month: 1, day: 15)))
         expectToolError { try call("create_task", #"{"title":"x","topic_id":"\#(topic)","deadline":"2027-01-16Tnope"}"#) }
@@ -168,13 +149,8 @@ struct TopicTaskToolsTests {
         try createTask(topic, #"{"title":"tomorrow","deadline":"2027-01-16"}"#)
         let lateID = try createTask(topic, #"{"title":"late","deadline":"2027-01-15"}"#)
         let oldID = try createTask(topic, #"{"title":"old","deadline":"2027-01-15"}"#)
-        let tasks = try context.fetch(FetchDescriptor<TodoTask>())
-        let late = try #require(tasks.first { $0.title == "late" })
-        late.deadline = calendar.date(from: DateComponents(year: 2027, month: 1, day: 10))
-        let old = try #require(tasks.first { $0.title == "old" })
-        old.deadline = late.deadline
-        old.setDone(true, at: calendar.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9))!)
-        _ = (lateID, oldID)
+        try change(lateID, deadline: day(10))
+        try change(oldID, deadline: day(10), doneAt: day(10, hour: 9))
         let listed = try #require(try call("list_tasks", #"{"status":"all"}"#)["tasks"] as? [[String: Any]])
         let info = Dictionary(uniqueKeysWithValues: listed.map { ($0["title"] as! String, ($0["group"] as? String, $0["locked"] as? Bool)) })
         #expect(info["today"]?.0 == "today")
@@ -188,23 +164,21 @@ struct TopicTaskToolsTests {
     @Test func cannotReopenLockedTask() throws {
         let topic = try createTopic()
         let id = try createTask(topic, #"{"title":"Old","deadline":"2027-01-15"}"#)
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
-        task.deadline = calendar.date(from: DateComponents(year: 2027, month: 1, day: 14))
-        task.setDone(true, at: calendar.date(from: DateComponents(year: 2027, month: 1, day: 14, hour: 20))!)
+        try change(id, deadline: day(14), doneAt: day(14, hour: 20))
         expectToolError("This task is done and its day has passed; it cannot be reopened.") {
             try call("update_task", #"{"id":"\#(id)","done":false}"#)
         }
-        #expect(task.isDone)
+        #expect(try allTasks().first?.isDone == true)
         expectToolError("This task is done and its day has passed; its deadline cannot change.") {
             try call("update_task", #"{"id":"\#(id)","deadline":"2027-01-15"}"#)
         }
-        #expect(task.isLocked(now: fixedNow, calendar: calendar))
+        #expect(try allTasks().first?.isLocked == true)
+        #expect(try allTasks().first?.deadline == day(14))
     }
 
     @Test func overdueTaskDoneTodayCanBeReopened() throws {
         let id = try createTask(try createTopic(), #"{"title":"Late","deadline":"2027-01-15"}"#)
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
-        task.deadline = calendar.date(from: DateComponents(year: 2027, month: 1, day: 10))
+        try change(id, deadline: day(10))
         try call("update_task", #"{"id":"\#(id)","done":true}"#)
         let reopened = try call("update_task", #"{"id":"\#(id)","done":false}"#)
         #expect(reopened["done"] as? Bool == false)
@@ -240,7 +214,7 @@ struct TopicTaskToolsTests {
         let done = try call("update_task", #"{"id":"\#(id)","done":true}"#)
         #expect(done["done"] as? Bool == true)
         #expect(done["completed_at"] is String)
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
+        let task = try #require(try allTasks().first)
         #expect(task.completedAt == fixedNow)
         let undone = try call("update_task", #"{"id":"\#(id)","done":false}"#)
         #expect(undone["completed_at"] is NSNull)
@@ -283,27 +257,22 @@ struct TopicTaskToolsTests {
         expectToolError("No topic with that id.") { try call("list_tasks", #"{"topic_id":"nope"}"#) }
     }
 
-    @Test func listTasksOrderMatchesTopicOrdering() throws {
+    @Test func listTasksSortsOpenByCreationAndDoneByCompletion() throws {
         let topic = try createTopic()
-        for title in ["o1", "o2", "d1", "d2"] { _ = try createTask(topic, #"{"title":"\#(title)"}"#) }
-        let tasks = try context.fetch(FetchDescriptor<TodoTask>())
-        func task(_ title: String) -> TodoTask { tasks.first { $0.title == title }! }
         let base = fixedNow
-        task("o2").createdAt = base.addingTimeInterval(10)
-        task("o1").createdAt = base.addingTimeInterval(20)  // o2 is older, so it sorts first
-        task("d1").createdAt = base
-        task("d2").createdAt = base
-        task("d1").setDone(true, at: base.addingTimeInterval(100))
-        task("d2").setDone(true, at: base.addingTimeInterval(200))
-        try context.save()
+        // o2 is older, so it sorts first
+        for (title, made) in [("d1", 0.0), ("d2", 1), ("o2", 10), ("o1", 20)] {
+            fixture.clock.now = base.addingTimeInterval(made)
+            let id = try createTask(topic, #"{"title":"\#(title)"}"#)
+            guard title.hasPrefix("d") else { continue }
+            fixture.clock.now = base.addingTimeInterval(title == "d1" ? 100 : 200)
+            try call("update_task", #"{"id":"\#(id)","done":true}"#)
+        }
         func titles(_ status: String) throws -> [String] {
             try #require(try call("list_tasks", #"{"status":"\#(status)"}"#)["tasks"] as? [[String: Any]]).compactMap { $0["title"] as? String }
         }
         #expect(try titles("open") == ["o2", "o1"])
         #expect(try titles("done") == ["d2", "d1"])
-        let model = try #require(try context.fetch(FetchDescriptor<Topic>()).first)
-        #expect(try titles("open") == model.openTasks.map(\.title))
-        #expect(try titles("done") == model.doneTasks.map(\.title))
     }
 
     @Test func unknownArgumentKeysAreIgnored() throws {
@@ -326,16 +295,15 @@ struct TopicTaskToolsTests {
     @Test func deleteTaskKeepsSessions() throws {
         let topic = try createTopic()
         let id = try createTask(topic)
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
-        let session = FocusSession(kind: .focus, startedAt: .now, endedAt: .now, activeSeconds: 60, completed: true, task: task)
-        context.insert(session)
-        try context.save()
+        let uuid = try #require(UUID(uuidString: id))
+        _ = try store.timerStartFocus(on: uuid, now: fixedNow)
+        _ = try store.timerTick(now: fixedNow.addingTimeInterval(25 * 60))
         let result = try call("delete_task", #"{"id":"\#(id)"}"#)
         #expect(result["deleted"] as? Bool == true)
-        let sessions = try context.fetch(FetchDescriptor<FocusSession>())
+        let sessions = try store.allSessions()
         #expect(sessions.count == 1)
-        #expect(sessions[0].task == nil)
-        #expect(try context.fetch(FetchDescriptor<TodoTask>()).isEmpty)
+        #expect(sessions[0].taskID == nil)
+        #expect(try allTasks().isEmpty)
     }
 
     @Test func deleteTopicCascadesTasks() throws {
@@ -343,34 +311,56 @@ struct TopicTaskToolsTests {
         _ = try createTask(topic)
         _ = try createTask(topic, #"{"title":"B"}"#)
         try call("delete_topic", #"{"id":"\#(topic)"}"#)
-        #expect(try context.fetch(FetchDescriptor<Topic>()).isEmpty)
-        #expect(try context.fetch(FetchDescriptor<TodoTask>()).isEmpty)
-        #expect(box.deselected.count == 2)
+        #expect(try store.topics().isEmpty)
+        #expect(try allTasks().isEmpty)
     }
 
-    @Test func busyTaskCannotBeDeleted() throws {
+    /// Running or paused, and the session goes on.
+    @Test(arguments: [false, true])
+    func busyTaskCannotBeDeleted(isPaused: Bool) throws {
         let topic = try createTopic()
         let id = try createTask(topic)
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
-        box.busy.insert(task.persistentModelID)
+        let uuid = try #require(UUID(uuidString: id))
+        _ = try store.timerStartFocus(on: uuid, now: fixedNow)
+        if isPaused { _ = try store.timerPause(now: fixedNow) }
+        let timer = try store.timerState()
         let message = "A focus session is running on this task. Stop it in TuneNook first."
         expectToolError(message) { try call("delete_task", #"{"id":"\#(id)"}"#) }
         expectToolError(message) { try call("delete_topic", #"{"id":"\#(topic)"}"#) }
-        #expect(try context.fetch(FetchDescriptor<TodoTask>()).count == 1)
-        #expect(try context.fetch(FetchDescriptor<Topic>()).count == 1)
-        #expect(box.deselected.isEmpty)
+        #expect(try allTasks().count == 1)
+        #expect(try store.topics().count == 1)
         let updated = try call("update_task", #"{"id":"\#(id)","title":"New"}"#)
         #expect(updated["title"] as? String == "New")
+        #expect(try store.timerState() == timer)
+        #expect(timer.currentTaskID == uuid)
     }
 
-    @Test func selectedIdleTaskIsDeselectedThenDeleted() throws {
+    /// While another process keeps the store from being written. It takes the five seconds the core waits.
+    @Test func aBusyStoreRefusesADeleteLikeARunningSession() throws {
+        let id = try createTask(try createTopic())
+        let other = try OtherConnection(to: fixture.temporary.url)
+        try other.lock()
+        expectToolError("A focus session is running on this task. Stop it in TuneNook first.") {
+            try call("delete_task", #"{"id":"\#(id)"}"#)
+        }
+        try other.unlock()
+        #expect(try allTasks().count == 1)
+        try call("delete_task", #"{"id":"\#(id)"}"#)
+    }
+
+    /// The timer the app shows lets go of it too, and so it does of one in a deleted topic.
+    @Test(arguments: [false, true])
+    func selectedIdleTaskIsDeselectedThenDeleted(withItsTopic: Bool) async throws {
         let topic = try createTopic()
         let id = try createTask(topic)
-        let task = try #require(try context.fetch(FetchDescriptor<TodoTask>()).first)
-        let pid = task.persistentModelID
-        try call("delete_task", #"{"id":"\#(id)"}"#)
-        #expect(box.deselected == [pid])
-        #expect(box.deselectedWasPresent == [true])
+        let uuid = try #require(UUID(uuidString: id))
+        let (store, clock) = (fixture.store, fixture.clock)
+        let engine = TimerEngine(store: store, settings: SettingsStore(store: store), clock: { clock.now })
+        engine.setCurrentTask(TimerTask(id: uuid, title: "A"))
+        #expect(engine.currentTaskID == uuid)
+        try call(withItsTopic ? "delete_topic" : "delete_task", #"{"id":"\#(withItsTopic ? topic : id)"}"#)
+        #expect(await eventually { engine.currentTaskID == nil })
+        #expect(try store.timerState().currentTaskID == nil)
     }
 
     @Test func staleAndWrongKindIds() throws {
@@ -382,12 +372,10 @@ struct TopicTaskToolsTests {
         expectToolError("No task with that id.") { try call("delete_task", #"{"id":"\#(topic)"}"#) }
         expectToolError("No task with that id.") { try call("delete_task", #"{"id":"not-an-id"}"#) }
         expectToolError("No topic with that id.") { try call("delete_topic", #"{"id":"not-an-id"}"#) }
-        #expect(try context.fetch(FetchDescriptor<Topic>()).count == 1)
+        #expect(try store.topics().count == 1)
     }
 
-    /// Row numbers are dense in both tables, so topic p1 and task p1 both exist here:
-    /// an id of the wrong kind must never resolve to the other table's row with the same number.
-    @Test func wrongKindIdsNeverHitCollidingRows() throws {
+    @Test func wrongKindIdsAreNotFound() throws {
         let topicA = try createTopic("A")
         let topicB = try createTopic("B")
         let task1 = try createTask(topicA, #"{"title":"One"}"#)
@@ -404,51 +392,95 @@ struct TopicTaskToolsTests {
         expectToolError("No topic with that id.") { try call("list_sessions", #"{"topic_id":"\#(task1)"}"#) }
         expectToolError("No task with that id.") { try call("list_sessions", #"{"task_id":"\#(topicB)"}"#) }
 
-        let topics = try context.fetch(FetchDescriptor<Topic>()).map(\.name).sorted()
-        let tasks = try context.fetch(FetchDescriptor<TodoTask>()).map(\.title).sorted()
+        let topics = try store.topics().map(\.name).sorted()
+        let tasks = try allTasks().map(\.title).sorted()
         #expect(topics == ["A", "B"])
         #expect(tasks == ["One", "Two"])
-        #expect(box.deselected.isEmpty)
     }
 
-    /// A failed save must not leave the tool's changes pending in the shared context,
-    /// where the next UI save would write them after the agent was told the call failed.
     @Test func failedSaveIsReportedForEveryWrite() throws {
         let topic = try createTopic("Keep")
         let task = try createTask(topic, #"{"title":"Stay"}"#)
-        struct Refused: Error {}
-        tools.saveContext = { _ in throw Refused() }
-        let refused = "Could not save: \(Refused().localizedDescription)"
+        let other = try OtherConnection(to: fixture.temporary.url)
+        try other.refuseWrites(to: "topics")
+        try other.refuseWrites(to: "tasks")
+        let refused = "Could not save: TuneNook couldn't read or save its data."
 
         expectToolError(refused) { try call("create_topic", #"{"name":"New"}"#) }
         expectToolError(refused) { try call("update_topic", #"{"id":"\#(topic)","name":"Renamed"}"#) }
         expectToolError(refused) { try call("create_task", #"{"title":"New","topic_id":"\#(topic)","deadline":"2027-01-15"}"#) }
         expectToolError(refused) { try call("update_task", #"{"id":"\#(task)","title":"Renamed"}"#) }
         expectToolError(refused) { try call("delete_task", #"{"id":"\#(task)"}"#) }
+        #expect(try store.topics().map(\.name) == ["Keep"])
+        #expect(try allTasks().map(\.title) == ["Stay"])
     }
 
     @Test func idsSurviveReopeningTheStore() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tunenook-\(UUID().uuidString).store")
-        defer {
-            for suffix in ["", "-shm", "-wal"] {
-                try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix))
-            }
-        }
-        var id: String
-        do {
-            let first = try ModelContainer(
-                for: Topic.self, TodoTask.self, FocusSession.self, configurations: .init(url: url))
-            let t = Self.makeTools(context: first.mainContext, box: Box(), calendar: calendar, now: fixedNow)
-            let data = try t.call("create_topic", arguments: Data(#"{"name":"Keep"}"#.utf8))
-            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-            id = try #require(object["id"] as? String)
-        }
-        let second = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self, configurations: .init(url: url))
-        let t = Self.makeTools(context: second.mainContext, box: Box(), calendar: calendar, now: fixedNow)
-        let data = try t.call("update_topic", arguments: Data(#"{"id":"\#(id)","name":"Renamed"}"#.utf8))
+        let id = try createTopic("Keep")
+        let again = try CoreStore(
+            path: fixture.temporary.url, deviceID: "this-mac", locale: fixture.store.locale, now: fixedNow)
+        let data = try TuneNookTools(store: again, stations: []).call(
+            "update_topic", arguments: Data(#"{"id":"\#(id)","name":"Renamed"}"#.utf8))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(object["name"] as? String == "Renamed")
+    }
+
+    // MARK: IDs
+
+    /// What an agent may have kept from 0.17 or before: a `PersistentIdentifier` in base64url, here of the
+    /// first topic and the first task, which are there.
+    @Test func anIdFromBeforeTheUpdateIsNotFound() throws {
+        let topic = try createTopic()
+        let task = try createTask(topic)
+        func old(_ entity: String) -> String {
+            let store = "EBB5E57B-E489-487D-B817-ADACD8D97461"
+            let json = #"{"implementation":{"entityName":"\#(entity)","isTemporary":false,"primaryKey":"p1","storeIdentifier":"\#(store)","uriRepresentation":"x-coredata:\/\/\#(store)\/\#(entity)\/p1"}}"#
+            return Data(json.utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+        let (oldTopic, oldTask) = (old("Topic"), old("TodoTask"))
+        #expect(oldTopic.hasPrefix("eyJpbXBsZW1lbnRhdGlvbiI6"))
+        for (tool, arguments) in [
+            ("update_topic", #"{"id":"\#(oldTopic)","name":"X"}"#), ("delete_topic", #"{"id":"\#(oldTopic)"}"#),
+            ("list_tasks", #"{"topic_id":"\#(oldTopic)"}"#), ("list_sessions", #"{"topic_id":"\#(oldTopic)"}"#),
+            ("create_task", #"{"title":"X","topic_id":"\#(oldTopic)","deadline":"2027-01-15"}"#),
+            ("update_task", #"{"id":"\#(task)","topic_id":"\#(oldTopic)"}"#),
+        ] {
+            expectToolError("No topic with that id.") { try call(tool, arguments) }
+        }
+        for (tool, arguments) in [
+            ("update_task", #"{"id":"\#(oldTask)","title":"X"}"#), ("delete_task", #"{"id":"\#(oldTask)"}"#),
+            ("list_sessions", #"{"task_id":"\#(oldTask)"}"#),
+        ] {
+            expectToolError("No task with that id.") { try call(tool, arguments) }
+        }
+        #expect(try store.topics().map(\.name) == ["T"])
+        #expect(try allTasks().map(\.title) == ["A"])
+    }
+
+    /// Only a whole UUID is an ID, in either case; what comes back is in upper case.
+    @Test func anIdIsAUUIDInEitherCase() throws {
+        let id = try createTopic()
+        #expect(UUID(uuidString: id)?.uuidString == id)
+        #expect(try call("update_topic", #"{"id":"\#(id.lowercased())"}"#)["id"] as? String == id)
+        for other in ["{\(id)}", " \(id)", "\(id)\\n", "\(id)\\u0000", "\(id)0", id.replacingOccurrences(of: "-", with: ""), "urn:uuid:\(id)"] {
+            expectToolError("No topic with that id.") { try call("update_topic", #"{"id":"\#(other)"}"#) }
+        }
+    }
+
+    // MARK: The app
+
+    @Test func aChangeReachesTheTaskList() async throws {
+        let now = fixedNow
+        let shown = TaskStore(store: fixture.store, clock: { now })
+        let topic = try createTopic("Work")
+        let task = try createTask(topic, #"{"title":"Draft"}"#)
+        #expect(await eventually { shown.openTasks.map(\.title) == ["Draft"] && shown.topics.map(\.name) == ["Work"] })
+        try call("update_task", #"{"id":"\#(task)","title":"Final","done":true}"#)
+        #expect(await eventually { shown.openTasks.isEmpty && shown.board.doneCount == 1 })
+        try call("delete_topic", #"{"id":"\#(topic)"}"#)
+        #expect(await eventually { shown.topics.isEmpty && shown.board.doneCount == 0 })
     }
 
     @Test func unknownToolThrows() throws {
