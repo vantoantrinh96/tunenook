@@ -7,7 +7,8 @@ use super::FREE_ICON;
 use super::settings::{SettingKey, SettingValue, SyncedSettings};
 use crate::core::{Area, Core, Write};
 use crate::error::CoreError;
-use crate::rewards::AchievementProgress;
+use crate::rewards::{self, AchievementProgress};
+use crate::stats::days::{self, Rules};
 use crate::stats::progress;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,8 +24,8 @@ pub struct RewardState {
 }
 
 impl Core {
-    /// Changes with `Area::Rewards`, and `achievements` with `Area::Sessions` and `Area::Goals`
-    /// too.
+    /// Changes with `Area::Rewards`, and `achievements` with `Area::Sessions`, `Area::Goals` and
+    /// `Area::Settings` too, as the hour days start at decides which goals were met.
     pub fn reward_state(&self) -> Result<RewardState, CoreError> {
         let now_ms = self.timer_state().now_ms;
         self.read_stats(now_ms, |c, rules| {
@@ -46,6 +47,22 @@ impl Core {
     pub fn select_icon(&self, id: &str, now_ms: i64) -> Result<(), CoreError> {
         let value = SettingValue::Text(id.to_owned());
         self.set_setting(SettingKey::MenuBarIcon, value, now_ms)
+    }
+
+    /// Unlocks what the sessions and goals so far have earned, as of `now_ms`, and returns what was
+    /// not unlocked before, in the order of `rewards::icon_rules`. To be called at launch, for
+    /// icons earned before this version or on another Mac, which are no reason to celebrate.
+    pub fn unlock_earned(&self, now_ms: i64) -> Result<Vec<String>, CoreError> {
+        self.write(|tx| {
+            let rules = Rules::read(tx, self.locale())?;
+            if !days::are_current(tx, &rules)? {
+                days::rebuild(tx, &rules, now_ms)?;
+            }
+            let achievements = progress::achievements(tx, &rules, now_ms)?;
+            let earned = rewards::newly_unlocked(&achievements, &unlocked(tx)?);
+            unlock(tx, &earned)?;
+            Ok(earned)
+        })
     }
 }
 
@@ -89,8 +106,9 @@ pub(crate) fn unlock(tx: &mut Write<'_>, ids: &[String]) -> Result<(), CoreError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stats::days;
     use crate::store::testing::{Place, insert_session, listen};
+
+    const NOW: i64 = 1_800_000_000_000;
 
     fn unlock(core: &Core, ids: &[&str]) {
         let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
@@ -201,6 +219,53 @@ mod tests {
                 longest_streak: 1,
                 goal_days: 1,
             }
+        );
+    }
+
+    #[test]
+    fn nothing_earned_unlocks_nothing() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let heard = listen(&core);
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        insert_session(&core, "s1", None, "focus", false);
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        assert!(heard.take().is_empty());
+        assert_eq!(core.revision(), Ok(0));
+    }
+
+    #[test]
+    fn earned_icons_are_unlocked_once() {
+        let place = Place::new();
+        let core = place.open_utc();
+        core.set_goal(crate::core::GoalKind::Sessions, 1, 0)
+            .unwrap();
+        for n in 0..10 {
+            insert_session(&core, &n.to_string(), None, "focus", true);
+        }
+        // The longest streak counts, however long ago, not the current one.
+        core.write(|tx| {
+            tx.execute(
+                "UPDATE sessions SET ended_at = ended_at + id % 3 * 86400000",
+                [],
+            )?;
+            days::forget(tx)
+        })
+        .unwrap();
+        let before = core.revision().unwrap();
+        let heard = listen(&core);
+        // In the order of the catalogue.
+        assert_eq!(
+            core.unlock_earned(NOW).unwrap(),
+            ["timer", "flame", "leaf"].map(str::to_owned)
+        );
+        assert_eq!(heard.take(), [[Area::Rewards]]);
+        assert_eq!(core.revision(), Ok(before + 1));
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        assert!(heard.take().is_empty());
+        assert_eq!(
+            core.reward_state().unwrap().unlocked_ids,
+            ["flame", "leaf", "note", "timer"]
         );
     }
 }

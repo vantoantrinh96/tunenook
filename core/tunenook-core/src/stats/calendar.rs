@@ -68,7 +68,8 @@ pub(crate) struct DayRange {
 
 /// The focus days of every instant from `first_ms` to `last_ms`, in order and without a gap. There
 /// are two ranges for each change of the zone's clocks: the day it happens on by itself, as its
-/// length or its start is unusual, and the days up to the next change.
+/// length or its start is unusual, and the days up to the next change. The first day is by itself
+/// too if it is no 24 hours long, as the first there is.
 pub(crate) fn day_ranges(
     first_ms: i64,
     last_ms: i64,
@@ -78,11 +79,18 @@ pub(crate) fn day_ranges(
     let shift = day_start(day_start_hour);
     let last = last_ms.saturating_sub(shift);
     let mut day = focus_day(first_ms, locale, day_start_hour);
-    // The start of each range, its day, and whether it repeats; without the shift.
-    let mut starts = vec![(day, day, true)];
     // A change at the very start of the first day counts too.
     let mut after = day.saturating_sub(1);
-    for change in locale.clock_changes(after) {
+    let changes = locale.clock_changes(after);
+    let next = next_day(day, locale);
+    // The start of each range, its day, and whether it repeats; without the shift.
+    let mut starts = if next == day.saturating_add(DAY_MS) {
+        vec![(day, day, true)]
+    } else {
+        after = next;
+        vec![(day, day, false), (next, next, true)]
+    };
+    for change in changes {
         if change > last {
             break;
         }

@@ -313,7 +313,8 @@ pub(crate) fn achievements(
     Today::read(c, rules, now_ms)?.achievements(c)
 }
 
-/// Runs `save`, which saves the completed focus session in `record`, and returns what came of it. Icons it earned are unlocked in the same transaction.
+/// Runs `save`, which saves the completed focus session in `record`, and returns what came of it.
+/// Icons it earned are unlocked in the same transaction.
 pub(crate) fn follow_up(
     tx: &mut Write<'_>,
     rules: &Rules,
@@ -429,6 +430,8 @@ impl Core {
 mod tests {
     use super::*;
     use crate::core::{Area, SettingKey, SettingValue, TimerEvent, TimerOutcome};
+    use crate::locale::Locale;
+    use crate::store::meta;
     use crate::store::testing::{Place, at, listen, strings};
 
     const MINUTE: i64 = 60_000;
@@ -938,6 +941,129 @@ mod tests {
         let outcome = core.timer_tick(start + 25 * MINUTE).unwrap();
         assert_eq!(follow_ups(&outcome).len(), 1);
         assert_as_rebuilt(&core, start + HOUR);
+    }
+
+    /// Times at the ends of what an integer holds, as a damaged file or another app may have left.
+    #[test]
+    fn sessions_at_the_ends_of_time_are_counted() {
+        for (zone, hour) in [("America/New_York", 4), ("nowhere", 0), ("nowhere", 4)] {
+            let place = Place::new();
+            let core = place.open().unwrap();
+            core.set_locale(zone, 3_600, 1);
+            set_day_start(&core, hour);
+            quiet_breaks(&core);
+            core.set_goal(GoalKind::Sessions, 1, at("1965-01-01T12:00"))
+                .unwrap();
+            let past = at("1965-03-01T20:00");
+            let days = [(past, 60.0), (past + DAY, 60.0), (i64::MAX, 60.0)];
+            insert(&core, days.into_iter().chain([(i64::MAX - 1, 60.0)]));
+            let now = at(NOON);
+            let progress = core.progress(now).unwrap();
+            assert_eq!(progress.achievements.total_sessions, 4, "{zone} {hour}");
+            assert_eq!(progress.achievements.goal_days, 2);
+            assert_eq!(core.progress(past).unwrap().today_sessions, 1);
+            let end = core.heatmap(i64::MAX, i64::MAX, now).unwrap();
+            assert_eq!(end[0].sessions, 2);
+
+            // And a session is saved, whether the tables are there or not.
+            assert_eq!(follow_ups(&focus(&core, now, 25)).len(), 1);
+            core.timer_skip_break(now + 30 * MINUTE).unwrap();
+            core.write(|tx| days::forget(tx)).unwrap();
+            assert_eq!(follow_ups(&focus(&core, now + HOUR, 25)).len(), 1);
+            let progress = core.progress(now + 2 * HOUR).unwrap();
+            assert_eq!(progress.today_sessions, 2);
+            assert_eq!(progress.achievements.total_sessions, 6);
+        }
+    }
+
+    /// What the rebuild works out in SQL is what `Rules::focus_day` says, for any time there is.
+    #[test]
+    fn a_rebuild_gives_every_session_its_focus_day() {
+        let (first, last) = Locale::bounds_ms();
+        let times = [
+            i64::MIN,
+            i64::MIN + 1,
+            first - 1,
+            first,
+            first + 30 * HOUR,
+            -4_000_000_000_000,
+            -1,
+            0,
+            at(NOON),
+            last - 30 * HOUR,
+            last,
+            last + HOUR,
+            last + 5 * HOUR,
+            i64::MAX,
+        ];
+        for (zone, offset, hour) in [
+            ("America/New_York", 0, 0),
+            ("America/New_York", 0, 4),
+            ("Asia/Ho_Chi_Minh", 0, 4),
+            ("nowhere", 0, 0),
+            ("nowhere", -7 * 3_600, 4),
+            ("nowhere", 9 * 3_600, 4),
+        ] {
+            let place = Place::new();
+            let core = place.open_utc();
+            core.set_locale(zone, offset, 1);
+            set_day_start(&core, hour);
+            insert(&core, times.map(|time| (time, 1.0)));
+            core.write(|tx| {
+                let rules = Rules::read(tx, core.locale())?;
+                // Long before any session, as the walk would take a step for each day since.
+                days::rebuild(tx, &rules, i64::MIN)?;
+                let mut expected = BTreeMap::new();
+                for time in times {
+                    *expected.entry(rules.focus_day(time)).or_insert(0) += 1;
+                }
+                let found: BTreeMap<i64, u32> = days::totals(tx, i64::MIN, i64::MAX)?
+                    .into_iter()
+                    .map(|(day, total)| (day, total.sessions))
+                    .collect();
+                assert_eq!(found, expected, "{zone} {offset} {hour}");
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn tables_made_by_older_rules_are_made_again() {
+        let place = Place::new();
+        let core = place.open_utc();
+        insert(&core, [(at(NOON), 600.0)]);
+        core.progress(at(NOON)).unwrap();
+        let name = core.read(|c| meta::get(c, meta::STATS)).unwrap().unwrap();
+        assert!(name.starts_with("1 "), "{name}");
+        core.write(|tx| {
+            tx.execute("DELETE FROM focus_days", [])?;
+            meta::set(tx, meta::STATS, &name.replacen('1', "0", 1))
+        })
+        .unwrap();
+        assert_eq!(core.progress(at(NOON)).unwrap().today_sessions, 1);
+    }
+
+    /// The goal changes while the rebuild waits for the store's write lock.
+    #[test]
+    fn a_rebuild_goes_by_the_goal_of_its_own_transaction() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let now = at(NOON);
+        core.set_goal(GoalKind::Sessions, 5, now - 9 * DAY).unwrap();
+        insert(&core, (0..3).map(|n| (now - n * DAY, 600.0)));
+        let other = place.raw();
+        other
+            .execute_batch("BEGIN IMMEDIATE; UPDATE goals SET target = 1;")
+            .unwrap();
+        let progress = std::thread::scope(|scope| {
+            let reading = scope.spawn(|| core.progress(now).unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            other.execute_batch("COMMIT").unwrap();
+            reading.join().unwrap()
+        });
+        assert_eq!(progress.streak_current, 3);
+        assert_as_rebuilt(&core, now);
     }
 
     /// The same calls on ten years of data.

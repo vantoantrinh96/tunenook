@@ -11,6 +11,69 @@
 //! - `golden/stats_streak.json`: 40 histories, 23 written for a rule each and 17 random. Each has
 //!   the goals in the order they were set, the sessions in the order they were added up, and the
 //!   numbers `FocusProgress` had at `nowMs`. Doubles are compared exactly.
+//!
+//! # Making them again
+//!
+//! `JSONEncoder` with `sortedKeys` and `withoutEscapingSlashes` writes each file; times are rounded
+//! to milliseconds. The random numbers are SplitMix64, where `between(a, b)` is
+//! `a + next() % (b - a + 1)`, `percent(n)` is `between(0, 99) < n` and `pick` takes the element at
+//! `between(0, count - 1)`. Calls are made in the order written here, from left to right, and a
+//! condition that fails takes no more of them. The zones are Z = New York, Lord Howe, Ho Chi Minh
+//! City, and calendars are Gregorian with Sunday as the first weekday.
+//!
+//! `stats_days.json`, one generator with seed 20270101 for the three zones of Z in turn:
+//! - 2,000 times `between` the first ms of 2024 and the last of 2027, local time;
+//! - then for each clock change t in those years: for m in -60, -30, -15, 0, 15, 29, 30, 45, 60,
+//!   90, 120, for h in 0, 4, for d in -1, 0, 1: t + m minutes + h hours + d ms; and for n in -1 to
+//!   2, for h in 0, 4, for d in -1, 0, 1: the start of the day n days from t + h hours + d ms.
+//!
+//! `stats_streak.json`. Day n is n days after 1 March 2026. `add(end, minutes)` is a completed
+//! focus session with that active time, started 1,234 ms before `end` less that time; `meet(days)`
+//! adds 25 minutes ending at 12:00 and at 12:30 on each. Unless given, the goal is 50 minutes, set
+//! on day -10 at 12:00, and days start at 0. Goals go through `GoalStore.setGoal`, in order. First
+//! the scripted histories, as name (zone, now): sessions.
+//! - empty (Ho Chi Minh City, day 3 15:00): none, and no goal.
+//! - only breaks (New York, 4 15:00): on days 0-4 a long break of 15 min at 12:00 and a short one
+//!   of 5 at 13:00.
+//! - at the edge of the day, from H (H = 0, 4, and for each New York, Lord Howe; 39 H:00): days
+//!   start at H, goal 2 sessions; on days 0-39 10 min ending 1 ms before, at and 1 ms after H:00.
+//! - goal changes in minutes (Ho Chi Minh City, 11 15:00): meet 0-11; minutes 60 on day 4 at 9:00,
+//!   45 on 6 at 9:00, 90 on 9 at 9:00, 50 on 9 at 20:00.
+//! - goal changes between kinds (Lord Howe, 13 15:00): meet 0-13; at 9:00 sessions 2 on day 3, 3 on
+//!   6, minutes 30 on 8, sessions 1 on 12.
+//! - gaps use freezes (New York, 24 15:00): meet 0-13, 15-19, 21-24.
+//! - gaps break the streak (Ho Chi Minh City, 18 15:00): meet 0-4, 6-12, 15-17.
+//! - a freeze earned at the cap (Lord Howe, 29 15:00): meet 0-20, 23-25, 27-29.
+//! - a freeze earned right after one is used (Ho Chi Minh City, 22 15:00): meet 0-19, 21-22.
+//! - no active time recorded (New York, 8 15:00): goal 30 minutes; on days d = 0-8, 20 min ending
+//!   at 12:00 + 137d ms and 10.01 min at 14:00 + 7919d ms; then session number i (from 0) starts
+//!   331i ms earlier and has 0 active seconds.
+//! - abandoned sessions (Ho Chi Minh City, 7 17:00): meet 0-3; on days 0-7 24 min at 16:00, not
+//!   completed.
+//! - nothing yet today (Lord Howe, 9 8:00): meet 0-8.
+//! - today met, from 4 (New York, 8 15:00): days start at 4; meet 0-8.
+//! - met today only, from 4 (Ho Chi Minh City, 3 15:00): days start at 4; meet 3.
+//! - after midnight, from 4 (Ho Chi Minh City, 9 2:00): days start at 4; meet 0-8.
+//! - all sessions after today (Ho Chi Minh City, 3 15:00): meet 5-7.
+//! - some sessions after today (New York, 4 15:00): meet 0-7.
+//! - a goal of nothing (Lord Howe, 10 15:00): days start at 4, goal 0 sessions; meet 2 and 5.
+//! - levels (Ho Chi Minh City, 8 15:00): goal 100 minutes; on days 0-8 at 12:00 0.5, 1, 32.99, 33,
+//!   65.99, 66, 99.99, 100 and 250 min.
+//! - a midnight the clocks skip (Beirut, 19 15:00, from 20 March 2024): goal 1 session, set on day
+//!   -1; 25 min at 12:00 on days 0-19.
+//!
+//! Then the random ones, number k = 0-16, one generator with seed 5 for all. Zone Z[k % 3]; days
+//! start at 0 if k is even, else at 4.
+//! 1. N = between(30, k % 5 == 0 ? 500 : 150); day 0 is in 2025, in month between(1, 12), on
+//!    between(1, 28); busy = pick(70, 85, 95).
+//! 2. between(0, 4) goals: day between(-5, N), is it minutes = percent(50), hour between(0, 23) and
+//!    17 past, target between(10, 90) minutes or between(1, 4) sessions. Sorted by time.
+//! 3. For each of the N days, if percent(busy), between(1, 6) sessions: end = 0:00 + between(0,
+//!    86399999) ms; active = between(1000, 3000000) ms; pause = percent(20) ? between(0, 600000) :
+//!    0; kind = percent(75) ? focus : pick(shortBreak, longBreak); active seconds = percent(6) ? 0
+//!    : active / 1000; completed = percent(90). It starts at end - active - pause.
+//! 4. Unless k % 4 == 1, the sessions are sorted by their end.
+//! 5. Now is day N - between(0, 3), hour between(0, 23), 42 past.
 
 #![allow(
     clippy::unwrap_used,

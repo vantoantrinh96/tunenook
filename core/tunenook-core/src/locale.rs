@@ -11,6 +11,14 @@ pub(crate) struct Locale {
 }
 
 impl Locale {
+    /// The first and the last time there are. Any beyond them count as these.
+    pub(crate) fn bounds_ms() -> (i64, i64) {
+        (
+            Timestamp::MIN.as_millisecond(),
+            Timestamp::MAX.as_millisecond(),
+        )
+    }
+
     /// `time_zone` is an IANA name. When it is unknown, days are those of the fixed offset.
     /// `first_weekday` runs from 1 (Sunday) to 7 (Saturday); anything else counts as 1.
     pub(crate) fn new(time_zone: &str, utc_offset_seconds: i32, first_weekday: u8) -> Self {

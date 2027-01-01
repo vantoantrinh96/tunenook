@@ -14,7 +14,8 @@ testkit = []
 [dependencies]
 # Only the bundled time zone database, never the host's, so every platform computes the same days.
 jiff = { version = "1.2.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
-# The same database, for its version: days kept in the store are counted anew when it changes.
+# The same database, for its version: days kept in the store are counted anew when it changes. It
+# must move together with jiff's own requirement, or this is the version of another copy.
 jiff-tzdb = "1.0.1"
 # SQLite is compiled in, so every platform runs the same version and none needs it installed.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }

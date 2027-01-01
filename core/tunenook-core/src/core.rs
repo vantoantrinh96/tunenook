@@ -171,9 +171,15 @@ impl Core {
         body: impl FnOnce(&Connection, &Rules) -> Result<T, CoreError>,
     ) -> Result<T, CoreError> {
         let mut connection = lock(&self.connection);
-        let rules = Rules::read(&connection, self.locale())?;
+        let locale = self.locale();
+        let mut rules = Rules::read(&connection, locale.clone())?;
         if !days::are_current(&connection, &rules)? {
-            self.transact(&mut connection, |tx| days::rebuild(tx, &rules, now_ms))?;
+            (rules, _) = self.transact(&mut connection, |tx| {
+                // Read again: another connection may have changed the goal or the hour since.
+                let rules = Rules::read(tx, locale)?;
+                days::rebuild(tx, &rules, now_ms)?;
+                Ok(rules)
+            })?;
         }
         body(&connection, &rules)
     }
