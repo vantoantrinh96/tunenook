@@ -1046,6 +1046,7 @@ dependencies = [
 name = "tunenook-ffi"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
  "tunenook-core",
  "uniffi",
 ]

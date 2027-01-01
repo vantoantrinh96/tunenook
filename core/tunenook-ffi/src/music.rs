@@ -47,6 +47,17 @@ impl From<BreakAction> for music::BreakAction {
     }
 }
 
+impl From<music::BreakAction> for BreakAction {
+    fn from(action: music::BreakAction) -> Self {
+        match action {
+            music::BreakAction::KeepPlaying => Self::KeepPlaying,
+            music::BreakAction::LowerVolume => Self::LowerVolume,
+            music::BreakAction::Stop => Self::Stop,
+            music::BreakAction::SwitchStation => Self::SwitchStation,
+        }
+    }
+}
+
 impl From<MusicMoment> for music::MusicMoment {
     fn from(moment: MusicMoment) -> Self {
         match moment {

@@ -54,6 +54,16 @@ impl From<AchievementProgress> for rewards::AchievementProgress {
     }
 }
 
+impl From<rewards::AchievementProgress> for AchievementProgress {
+    fn from(progress: rewards::AchievementProgress) -> Self {
+        Self {
+            total_sessions: progress.total_sessions,
+            longest_streak: progress.longest_streak,
+            goal_days: progress.goal_days,
+        }
+    }
+}
+
 impl From<Requirement> for rewards::Requirement {
     fn from(requirement: Requirement) -> Self {
         match requirement {
@@ -122,6 +132,16 @@ impl From<CelebrationLevel> for rewards::CelebrationLevel {
             CelebrationLevel::Off => Self::Off,
             CelebrationLevel::Milestones => Self::Milestones,
             CelebrationLevel::EverySession => Self::EverySession,
+        }
+    }
+}
+
+impl From<rewards::CelebrationLevel> for CelebrationLevel {
+    fn from(level: rewards::CelebrationLevel) -> Self {
+        match level {
+            rewards::CelebrationLevel::Off => Self::Off,
+            rewards::CelebrationLevel::Milestones => Self::Milestones,
+            rewards::CelebrationLevel::EverySession => Self::EverySession,
         }
     }
 }
