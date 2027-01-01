@@ -10,8 +10,10 @@
     )
 )]
 
+pub mod error;
 pub mod music;
 pub mod rewards;
+pub mod timer;
 
 /// The version of the core, as declared in its manifest.
 pub fn version() -> &'static str {

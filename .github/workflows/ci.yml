@@ -88,6 +88,20 @@ jobs:
       - name: Test
         run: cargo test --locked -p tunenook-core -p tunenook-ffi
 
+      - name: Benchmark
+        # For information only: timings on a shared runner vary too much to fail a build.
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          cargo bench --locked --bench timer -- --quick | tee "$RUNNER_TEMP/bench.txt"
+          {
+            echo '### Core benchmarks'
+            echo '```'
+            grep 'time:' "$RUNNER_TEMP/bench.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   test:
     name: Test
     # GitHub counts a skipped required check as passed. So this job runs even when an earlier
