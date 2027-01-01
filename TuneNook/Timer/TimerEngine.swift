@@ -53,7 +53,7 @@ final class TimerEngine {
     private(set) var currentTaskTitle: String?
     /// The task as the lists show it. Nil without one, or when it is gone.
     private(set) var currentTask: TaskItem?
-    /// Gone once the session is saved, or after the next command that works.
+    /// Gone once the session is saved, or after the next command or phase end that works.
     private(set) var failure: TimerFailure?
 
     /// Called whenever a phase ends, completed or not, once its session is saved. With the title of its
@@ -203,26 +203,45 @@ final class TimerEngine {
 
     /// Stops the current phase without counting it. A stopped break returns to focus.
     ///
-    /// A phase that is over already counts all the same, and only what came after it is stopped.
+    /// With a session held it tries to save that, no more, as its phase is over.
     func abandon() {
-        guard saveHeldSession() else { return }
-        finish(.stop(at: clock()))
+        guard !isHoldingSession else {
+            retrySaving()
+            return
+        }
+        let date = clock()
+        let isDone = run { store, now throws(CoreStoreError) in try store.timerAbandon(now: now) }
+        if !isDone, isActive { hold(.stop(at: date)) }
     }
 
     /// Ends a break early and moves on to focus.
     func skipBreak() {
-        guard saveHeldSession() else { return }
-        finish(.skip(at: clock()))
+        guard !isHoldingSession else {
+            retrySaving()
+            return
+        }
+        let date = clock()
+        let isDone = run { store, now throws(CoreStoreError) in try store.timerSkipBreak(now: now) }
+        if !isDone, isActive { hold(.skip(at: date)) }
     }
 
     // MARK: A session that could not be saved
 
-    /// Tries to save the session held, if there is one, without waiting for the next time it is due.
+    /// Tries to save the session held, if there is one, without waiting for the next time it is due. Once
+    /// saved, the timer is idle: no phase starts by itself, as none was seen to run since.
     /// - Returns: whether there is none any more.
     @discardableResult
     func retrySaving() -> Bool {
         guard let failure, failure.holdsSession else { return true }
-        return finish(failure.step)
+        let isSaved = switch failure.step {
+        case .phaseEnd, .command:
+            run(at: timeOfHeldPhase) { store, now throws(CoreStoreError) in try store.timerFinishPhase(now: now) }
+        // A stop keeps its time, however long it takes to save it.
+        case .stop(let date), .skip(let date):
+            run(at: date) { store, now throws(CoreStoreError) in try store.timerAbandon(now: now) }
+        }
+        if !isSaved { hold(failure.step) }
+        return isSaved
     }
 
     /// Throws the session held away and leaves the timer idle. Only for a user who has confirmed it.
@@ -235,26 +254,10 @@ final class TimerEngine {
         }
     }
 
-    /// - Returns: whether a command that ends the phase still has one to end.
-    private func saveHeldSession() -> Bool {
-        guard let failure, failure.holdsSession else { return true }
-        // A stop that is being tried again was the same wish.
-        return finish(failure.step) && failure.step == .phaseEnd && isActive
-    }
-
-    /// Ends the phase, or holds on to its session if that can't be saved.
-    @discardableResult
-    private func finish(_ step: TimerFailure.Step) -> Bool {
-        // A stop keeps its time, however long it takes to save it.
-        let isSaved = switch step {
-        case .phaseEnd, .command: run { store, now throws(CoreStoreError) in try store.timerTick(now: now) }
-        case .stop(let date):
-            run(at: date) { store, now throws(CoreStoreError) in try store.timerAbandon(now: now) }
-        case .skip(let date):
-            run(at: date) { store, now throws(CoreStoreError) in try store.timerSkipBreak(now: now) }
-        }
-        if !isSaved, isActive { hold(step) }
-        return isSaved
+    /// Now, but never before the end of the phase: it stays over if the clock is set back.
+    private var timeOfHeldPhase: Date {
+        guard case .running(let endsAt) = status else { return clock() }
+        return max(clock(), endsAt)
     }
 
     private func hold(_ step: TimerFailure.Step) {
@@ -297,13 +300,13 @@ final class TimerEngine {
     }
 
     func tick() {
-        let time = clock()
         if let failure, failure.holdsSession {
             // The time of a stop is the one shown until it is saved.
-            if failure.step == .phaseEnd, now != time { now = time }
+            if failure.step == .phaseEnd, now != timeOfHeldPhase { now = timeOfHeldPhase }
             if isRetryDue { retrySaving() }
             return
         }
+        let time = clock()
         var isOver = false
         if case .running(let endsAt) = status { isOver = time >= endsAt }
         let isDone = run(isTick: true) { store, now throws(CoreStoreError) in try store.timerTick(now: now) }
@@ -338,7 +341,8 @@ final class TimerEngine {
             if !isTick, !isHoldingSession { failure = TimerFailure(step: .command, error: error) }
             return false
         }
-        if let failure, failure.holdsSession || !isTick {
+        // A tick that ended no phase only read the clock.
+        if let failure, failure.holdsSession || !isTick || !outcome.events.isEmpty {
             self.failure = nil
             if failure.holdsSession { onSessionReleased?() }
         }

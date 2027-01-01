@@ -339,6 +339,11 @@ final class CoreStore: Sendable {
         try timer { try $0.timerTick(nowMs: now.milliseconds) }
     }
 
+    /// Saves the phase that has ended, and only that one, and leaves the timer idle.
+    func timerFinishPhase(now: Date) throws(CoreStoreError) -> StoreTimerOutcome {
+        try timer { try $0.timerFinishPhase(nowMs: now.milliseconds) }
+    }
+
     // MARK: Sync
 
     /// Merges the other Macs' files and returns this Mac's, as a whole or not at all. Runs off the

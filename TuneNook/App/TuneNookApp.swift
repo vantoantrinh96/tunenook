@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct TuneNookApp: App {
+    @NSApplicationDelegateAdaptor private var quitGuard: QuitGuard
     private let systemEventLog: SystemEventLog
     private let launchWindow: LaunchWindow<AppServices, UpdaterController>
     @State private var launch: AppLaunch<AppServices, UpdaterController>
@@ -26,6 +27,7 @@ struct TuneNookApp: App {
         self.systemEventLog = systemEventLog
         launchWindow = LaunchWindow(launch: launch)
         _launch = State(initialValue: launch)
+        quitGuard.engine = { launch.app?.engine }
     }
 
     var body: some Scene {

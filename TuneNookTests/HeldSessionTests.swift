@@ -8,9 +8,10 @@ struct HeldSessionTests {
     private let clock = FakeClock()
     private let engines = TestEngines()
 
-    private func makeEngine(autoStartBreaks: Bool = false) throws -> TimerEngine {
+    private func makeEngine(autoStartBreaks: Bool = false, autoStartFocus: Bool = false) throws -> TimerEngine {
         let clock = clock
-        return try engines.make(TimerSettings(autoStartBreaks: autoStartBreaks, autoStartFocus: false)) { clock.now }
+        let settings = TimerSettings(autoStartBreaks: autoStartBreaks, autoStartFocus: autoStartFocus)
+        return try engines.make(settings) { clock.now }
     }
 
     private func sessions() throws -> [SessionItem] { try engines.store.allSessions() }
@@ -147,9 +148,9 @@ struct HeldSessionTests {
         #expect(engine.failure?.step == .phaseEnd)
         try other.unlock()
         engine.abandon()
-        // And the break that started with its end is stopped.
-        #expect(!engine.isActive && engine.phase == .focus)
-        #expect(try sessions().filter { $0.kind == .focus }.map(\.completed) == [true])
+        // And no break starts.
+        #expect(!engine.isActive && engine.phase == .shortBreak)
+        #expect(try sessions().map(\.completed) == [true])
         #expect(engine.completedFocusCount == 1)
     }
 
@@ -217,5 +218,141 @@ struct HeldSessionTests {
             try engine.attempt { $0.setCurrentTask(TimerTask(id: UUID(), title: "Gone")) }
         }
         #expect(engine.failure == nil)
+    }
+
+    /// None of what would have followed was ever on the screen. The defaults start breaks only.
+    @Test(arguments: [(true, true), (true, false), (false, false)])
+    func aPhaseSavedLateIsTheOnlyOne(autoStartBreaks: Bool, autoStartFocus: Bool) throws {
+        let engine = try makeEngine(autoStartBreaks: autoStartBreaks, autoStartFocus: autoStartFocus)
+        let other = try engines.otherConnection()
+        var followUps = 0, scheduled = 0
+        engine.onSessionEnded = { followUps += $2 == nil ? 0 : 1 }
+        engine.start()
+        engine.onRunningScheduled = { _, _ in scheduled += 1 }
+        clock.advance(minutes: 25)
+        let end = clock.now
+        try other.lock()
+        engine.tick()
+        clock.advance(minutes: 91)
+        try other.unlock()
+        engine.tick()
+        #expect(!engine.isActive && engine.failure == nil && engine.phase == .shortBreak)
+        clock.advance(minutes: 91)
+        engine.tick()
+        #expect(try sessions().map(\.endedAt) == [end])
+        #expect(engine.completedFocusCount == 1 && followUps == 1 && scheduled == 0)
+    }
+
+    @Test func aBreakSkippedLateStartsNoFocus() throws {
+        let engine = try makeEngine(autoStartBreaks: true, autoStartFocus: true)
+        let other = try engines.otherConnection()
+        engine.start()
+        clock.advance(minutes: 25)
+        engine.tick()
+        clock.advance(minutes: 1)
+        let skip = clock.now
+        try other.lock()
+        engine.skipBreak()
+        clock.advance(minutes: 41)
+        try other.unlock()
+        engine.tick()
+        #expect(!engine.isActive && engine.phase == .focus)
+        clock.advance(minutes: 41)
+        engine.tick()
+        let saved = try sessions().sorted { $0.startedAt < $1.startedAt }
+        #expect(saved.map(\.kind) == [.focus, .shortBreak])
+        #expect(saved.last?.endedAt == skip)
+        // One that saves at once starts the next as ever.
+        engine.start()
+        clock.advance(minutes: 25)
+        engine.tick()
+        engine.skipBreak()
+        #expect(engine.isRunning && engine.phase == .focus)
+    }
+
+    @Test func aPhaseThatIsOverStaysOverIfTheClockIsSetBack() throws {
+        let engine = try makeEngine()
+        let other = try engines.otherConnection()
+        engine.start()
+        clock.advance(minutes: 25)
+        let end = clock.now
+        try other.lock()
+        engine.tick()
+        wait(-1200)
+        engine.tick()
+        #expect(engine.remaining == 0 && engine.isHoldingSession)
+        try other.unlock()
+        #expect(engine.retrySaving())
+        #expect(!engine.isActive)
+        #expect(try sessions().map(\.endedAt) == [end])
+    }
+
+    @Test func aPhaseThatIsSavedEndsTheNoticeOfAnEarlierCommand() throws {
+        let engine = try makeEngine()
+        engine.start()
+        engine.setCurrentTask(TimerTask(id: UUID(), title: "Gone"))
+        #expect(engine.failure?.step == .command)
+        clock.advance(minutes: 25)
+        engine.tick()
+        #expect(engine.failure == nil)
+    }
+
+    // MARK: Quitting
+
+    @Test func quittingAsksOnlyWithASessionThatCannotBeSaved() throws {
+        #expect(QuitGuard.mayQuit(nil) { _ in .stay })
+        let engine = try makeEngine()
+        #expect(QuitGuard.mayQuit(engine) { _ in .stay })
+        let other = try engines.otherConnection()
+        engine.start()
+        #expect(QuitGuard.mayQuit(engine) { _ in .stay })
+        clock.advance(minutes: 25)
+        try other.lock()
+        engine.tick()
+        #expect(!QuitGuard.mayQuit(engine) { _ in .stay })
+        #expect(engine.isHoldingSession)
+        #expect(QuitGuard.mayQuit(engine) { _ in .quit })
+
+        // The last try saves it, so there is nothing to ask.
+        try other.unlock()
+        #expect(QuitGuard.mayQuit(engine) { _ in .stay })
+        #expect(try sessions().count == 1)
+    }
+
+    @Test func theQuestionEndsOnceTheSessionIsSavedOrALogoutHasWaited() throws {
+        let engine = try makeEngine()
+        let other = try engines.otherConnection()
+        engine.start()
+        clock.advance(minutes: 25)
+        try other.lock()
+        engine.tick()
+        let limit = QuitGuard.systemQuitLimit
+        #expect(QuitGuard.answer(for: engine, waited: limit - 1, isSystemQuit: true) == nil)
+        #expect(QuitGuard.answer(for: engine, waited: limit, isSystemQuit: true) == .stay)
+        #expect(QuitGuard.answer(for: engine, waited: limit, isSystemQuit: false) == nil)
+        try other.unlock()
+        wait(60)
+        #expect(QuitGuard.answer(for: engine, waited: limit, isSystemQuit: true) == .quit)
+        #expect(try sessions().count == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func anUpdateDoesNotRelaunchOverAHeldSession(isStopped: Bool) throws {
+        let engine = try makeEngine()
+        let other = try engines.otherConnection()
+        engine.start()
+        clock.advance(minutes: isStopped ? 10 : 25)
+        try other.lock()
+        if isStopped { engine.abandon() } else { engine.tick() }
+        #expect(engine.isHoldingSession)
+        #expect(UpdateGate.shouldPostponeRelaunch(isActive: engine.isActive))
+        try other.unlock()
+        engine.retrySaving()
+        #expect(!UpdateGate.shouldPostponeRelaunch(isActive: engine.isActive))
+    }
+
+    @Test func aFullDiskIsNamed() {
+        let reason = "DiskFull (13): database or disk is full"
+        #expect(CoreStoreError.database(reason: reason).localizedDescription.contains("disk may be full"))
     }
 }
