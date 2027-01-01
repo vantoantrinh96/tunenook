@@ -8,41 +8,39 @@ import Observation
 @MainActor
 @Observable
 final class TaskStore {
-    /// Which tasks to show.
-    enum Filter: Hashable, Sendable {
-        case all
-        case topic(UUID)
-
-        var topicID: UUID? {
-            switch self {
-            case .all: nil
-            case .topic(let id): id
-            }
-        }
-    }
-
     /// How many done tasks one `loadMoreDone` adds.
-    static let donePage = 50
+    static let donePage = 200
 
     /// Every topic, the oldest first.
     private(set) var topics: [TopicItem] = []
     /// The open tasks that pass `filter`.
     private(set) var board = TaskBoard()
+    /// Every open task whatever the filter, the oldest first. For the timer's menu and the deadlines.
+    private(set) var openTasks: [TaskItem] = []
     /// The done tasks that pass `filter`, the last done first. Empty until `loadMoreDone`.
     private(set) var doneTasks: [TaskItem] = []
+    /// The task in the editor. Kept up to date, and nil once it is gone.
+    private(set) var edited: TaskItem?
     /// The start of the day `board` is for.
     private(set) var today: Date
     /// Falls back to all once its topic is gone.
-    var filter: Filter = .all {
+    var filter: TopicFilter = .all {
         didSet {
             guard filter != oldValue else { return }
             doneLimit = min(doneLimit, Self.donePage)
-            refreshTasks()
+            showBoard()
+            // Never those of the topic before.
+            if !refreshDone(now: clock()) { doneTasks = [] }
         }
     }
 
     var hasMoreDone: Bool { doneTasks.count < board.doneCount }
 
+    /// The calendar whose days the tasks are sorted into.
+    var calendar: Calendar { store.locale.calendar }
+
+    /// The tasks of all topics. `board` is taken from it, so that one query serves both.
+    @ObservationIgnored private var wholeBoard = TaskBoard()
     @ObservationIgnored private let store: CoreStore
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private var doneLimit = 0
@@ -73,9 +71,44 @@ final class TaskStore {
         refreshTasks()
     }
 
-    func loadMoreDone() {
+    func topic(_ id: UUID) -> TopicItem? { topics.first { $0.id == id } }
+
+    // MARK: Done tasks
+
+    /// Loads the first page of the done tasks, or one more.
+    /// - Returns: false if they can't be read, and then nothing has changed.
+    @discardableResult
+    func loadMoreDone() -> Bool {
+        let limit = doneLimit
         doneLimit += Self.donePage
-        refreshDone(now: clock())
+        if refreshDone(now: clock()) { return true }
+        doneLimit = limit
+        return false
+    }
+
+    /// For each row of a done task that comes on screen: the last one loads the next page. Telling of it
+    /// again does nothing, as it is not the last any more.
+    /// - Returns: false if the page can't be read.
+    @discardableResult
+    func doneTaskAppeared(_ id: UUID) -> Bool {
+        guard id == doneTasks.last?.id, hasMoreDone else { return true }
+        return loadMoreDone()
+    }
+
+    /// Stops reading the done tasks until the next `loadMoreDone`.
+    func hideDone() {
+        doneLimit = 0
+        if !doneTasks.isEmpty { doneTasks = [] }
+    }
+
+    // MARK: The editor
+
+    func edit(_ id: UUID) throws(CoreStoreError) {
+        edited = try existing(id)
+    }
+
+    func endEditing() {
+        if edited != nil { edited = nil }
     }
 
     // MARK: Topics
@@ -97,8 +130,12 @@ final class TaskStore {
         try run { now throws(CoreStoreError) in try store.deleteTopic(id, now: now) }
     }
 
+    /// Moves the tasks of `source` to `target` and deletes `source`. The filter goes along.
     func mergeTopic(_ source: UUID, into target: UUID) throws(CoreStoreError) {
-        try run { now throws(CoreStoreError) in try store.mergeTopic(source, into: target, now: now) }
+        try run { now throws(CoreStoreError) in
+            try store.mergeTopic(source, into: target, now: now)
+            if filter == .topic(source) { filter = .topic(target) }
+        }
     }
 
     // MARK: Tasks
@@ -134,6 +171,13 @@ final class TaskStore {
         try run { now throws(CoreStoreError) in _ = try store.setTaskDone(id, done, now: now) }
     }
 
+    /// Ticks the task off, or reopens it, whichever a click on it as shown means. A task that is locked by
+    /// now, as the list was drawn before midnight, stays done.
+    func toggleDone(_ task: TaskItem) throws(CoreStoreError) {
+        guard try !existing(task.id).isLocked else { return refresh() }
+        try setDone(!task.isDone, task.id)
+    }
+
     /// `taskInUse` while a focus session on the task is in progress.
     func deleteTask(_ id: UUID) throws(CoreStoreError) {
         try run { now throws(CoreStoreError) in try store.deleteTask(id, now: now) }
@@ -141,39 +185,72 @@ final class TaskStore {
 
     // MARK: Private
 
-    private func run<T>(_ command: (Date) throws(CoreStoreError) -> T) throws(CoreStoreError) -> T {
-        let result = try command(clock())
+    /// Read anew, whatever the lists show. One that is gone also leaves them.
+    private func existing(_ id: UUID) throws(CoreStoreError) -> TaskItem {
+        if let task = try store.task(id, now: clock()) { return task }
         refresh()
-        return result
+        throw .notFound
+    }
+
+    private func run<T>(_ command: (Date) throws(CoreStoreError) -> T) throws(CoreStoreError) -> T {
+        do {
+            let result = try command(clock())
+            refresh()
+            return result
+        } catch {
+            // Something shown here is gone, and its notice is still to come.
+            if error == .notFound { refresh() }
+            throw error
+        }
     }
 
     private func refreshTopics() {
         guard let topics = store.read("topics", { store throws(CoreStoreError) in try store.topics() }) else { return }
         if self.topics != topics { self.topics = topics }
-        if let id = filter.topicID, !topics.contains(where: { $0.id == id }) { filter = .all }
+        filter = filter.keeping(topics)
+        // It counts the done tasks by these.
+        showBoard()
     }
 
     private func refreshTasks() {
         let now = clock()
-        let topicID = filter.topicID
         refreshDone(now: now)
+        refreshEdited(now: now)
         let board = store.read("the task board") { store throws(CoreStoreError) in
-            try store.taskBoard(topicID: topicID, now: now)
+            try store.taskBoard(topicID: nil, now: now)
         }
         // `today` stays behind if this failed, so the next look at the clock tries again.
         guard let board else { return }
-        if self.board != board { self.board = board }
+        wholeBoard = board
+        let openTasks = board.openTasks
+        if self.openTasks != openTasks { self.openTasks = openTasks }
+        showBoard()
         let today = store.locale.calendar.startOfDay(for: now)
         if self.today != today { self.today = today }
     }
 
-    private func refreshDone(now: Date) {
-        guard doneLimit > 0 else { return }
+    private func showBoard() {
+        let board = wholeBoard.filtered(by: filter, topics: topics)
+        if self.board != board { self.board = board }
+    }
+
+    /// - Returns: false if they can't be read.
+    @discardableResult
+    private func refreshDone(now: Date) -> Bool {
+        guard doneLimit > 0 else { return true }
         let (topicID, limit) = (filter.topicID, doneLimit)
         let done = store.read("done tasks") { store throws(CoreStoreError) in
             try store.doneTasks(topicID: topicID, limit: limit, now: now)
         }
-        if let done, doneTasks != done { doneTasks = done }
+        guard let done else { return false }
+        if doneTasks != done { doneTasks = done }
+        return true
+    }
+
+    private func refreshEdited(now: Date) {
+        guard let id = edited?.id else { return }
+        let task = store.read("the edited task") { store throws(CoreStoreError) in try store.task(id, now: now) }
+        if let task, edited != task { edited = task }
     }
 
     /// Regroups the tasks on a new day, and returns the seconds until the next one.
@@ -184,5 +261,36 @@ final class TaskStore {
         if day != today { refreshTasks() }
         let next = calendar.date(byAdding: .day, value: 1, to: day) ?? now
         return calendar.startOfDay(for: next).timeIntervalSince(now)
+    }
+}
+
+// What the timer's task needs: the store refuses to delete it while its focus session is in progress.
+extension TaskStore {
+    /// Deletes the task. If it is the timer's, the timer stops, without counting the session, and lets go of it.
+    func deleteTask(_ id: UUID, stopping engine: TimerEngine) throws(CoreStoreError) {
+        try stopping(engine, if: engine.currentTaskID == id) { () throws(CoreStoreError) in try deleteTask(id) }
+    }
+
+    /// Deletes the topic with its tasks. If the timer's is among them, the timer does as for `deleteTask`.
+    func deleteTopic(_ id: UUID, stopping engine: TimerEngine) throws(CoreStoreError) {
+        let hasTimersTask = engine.currentTask?.topicID == id
+        try stopping(engine, if: hasTimersTask) { () throws(CoreStoreError) in try deleteTopic(id) }
+    }
+
+    /// The store is asked first, so a delete that fails for another reason leaves the session alone.
+    private func stopping(
+        _ engine: TimerEngine, if isTimersTask: Bool, _ delete: () throws(CoreStoreError) -> Void
+    ) throws(CoreStoreError) {
+        do {
+            try delete()
+        } catch {
+            guard error == .taskInUse else { throw error }
+            engine.abandon()
+            try delete()
+        }
+        guard isTimersTask else { return }
+        // A break goes with it too. The store has let go of the task already; this has it show at once.
+        engine.abandon()
+        engine.setCurrentTask(nil)
     }
 }

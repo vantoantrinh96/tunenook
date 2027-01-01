@@ -12,7 +12,7 @@ struct FocusHeatmap: View {
     private let gap: CGFloat = 3
 
     var body: some View {
-        let columns = weekColumns
+        let columns = Self.columns(of: days, weeks: weeks)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: gap) {
                 weekdayLabels
@@ -100,8 +100,9 @@ struct FocusHeatmap: View {
         }
     }
 
-    /// Columns of 7 days, ending with the week that contains today.
-    private var weekColumns: [[HeatmapDay]] {
+    /// The last `weeks` weeks of `days`, which start with a whole one, as columns of 7 days. The last ends
+    /// with today.
+    static func columns(of days: [HeatmapDay], weeks: Int) -> [[HeatmapDay]] {
         stride(from: 0, to: days.count, by: 7)
             .map { Array(days[$0..<min($0 + 7, days.count)]) }
             .suffix(weeks)

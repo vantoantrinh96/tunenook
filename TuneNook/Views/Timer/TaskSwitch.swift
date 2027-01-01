@@ -13,21 +13,25 @@ extension TimerEngine {
     /// Switches straight away when nothing is at stake; otherwise returns the switch to confirm.
     /// - Parameter startNow: whether a free switch also starts focus. A confirmed switch always does,
     ///   so the user keeps focusing on the new task.
-    func requestSwitch(to task: TimerTask, startNow: Bool) -> TaskSwitch? {
+    func requestSwitch(to task: TimerTask, startNow: Bool) throws(CoreStoreError) -> TaskSwitch? {
         if isTaskLocked, currentTaskID != task.id {
             return TaskSwitch(from: currentTaskTitle ?? "", to: task, remaining: remaining)
         }
+        try attempt { $0.switchTask(to: task, startNow: startNow) }
+        return nil
+    }
+
+    /// Stops the current session without counting it and starts a fresh one on the new task.
+    func confirm(_ change: TaskSwitch) throws(CoreStoreError) {
+        try attempt { $0.startFocus(on: change.to) }
+    }
+
+    private func switchTask(to task: TimerTask, startNow: Bool) {
         if startNow {
             startFocus(on: task)
         } else {
             selectTask(task)
         }
-        return nil
-    }
-
-    /// Stops the current session without counting it and starts a fresh one on the new task.
-    func confirm(_ change: TaskSwitch) {
-        startFocus(on: change.to)
     }
 }
 
@@ -36,7 +40,7 @@ extension View {
     func taskSwitchConfirmation(
         _ pending: Binding<TaskSwitch?>,
         engine: TimerEngine,
-        onConfirm: @escaping () -> Void = {}
+        failure: Binding<CommandFailure?>
     ) -> some View {
         alert(
             "Switch task and reset the timer?",
@@ -44,8 +48,7 @@ extension View {
             presenting: pending.wrappedValue
         ) { change in
             Button("Reset & Start", role: .destructive) {
-                engine.confirm(change)
-                onConfirm()
+                failure.attempt("Couldn't switch the task") { try engine.confirm(change) }
             }
             Button("Keep Current Task", role: .cancel) {}
         } message: { change in

@@ -7,22 +7,21 @@ import Observation
 final class ProgressStore {
     /// How many weeks `weeklyTotals` covers.
     static let weeks = 12
-    /// The most weeks one heatmap can have: the store gives 400 days at a time.
-    static let maxHeatmapWeeks = 57
+    /// How many weeks `heatmap` covers: as many as its widest view shows. Narrower ones take the end of it.
+    static let heatmapWeeks = 52
 
     private(set) var progress: ProgressSummary
     /// Focus in each of the last `weeks` weeks, the oldest first.
     private(set) var weeklyTotals: [WeekTotal] = []
+    /// The focus days of the last `heatmapWeeks` weeks up to today, the first being the first day of its week.
+    private(set) var heatmap: [HeatmapDay] = []
+    /// How the estimates of the tasks done in the range on screen held up. Nil until they are read. Once
+    /// they have left the screen they stay as they were.
+    private(set) var estimates: EstimateAccuracy?
 
-    /// Go up when a kept heatmap or report changes. Views depend on these, as the results themselves are
-    /// filled in while a view is being drawn, which must not count as a change.
-    private var heatmapVersion = 0
-    private var reportVersion = 0
-    @ObservationIgnored private var heatmaps: [Int: [HeatmapDay]] = [:]
-    @ObservationIgnored private var reports: [EstimateRange: EstimateAccuracy] = [:]
-    /// What a view asked for and could not be read. The next notice tries again, and so does the next view.
-    @ObservationIgnored private var failedHeatmaps: Set<Int> = []
-    @ObservationIgnored private var failedReports: Set<EstimateRange> = []
+    @ObservationIgnored private var estimateRange: EstimateRange?
+    /// How many views show the estimates. While one gives way to another it may be two.
+    @ObservationIgnored private var estimateViews = 0
 
     @ObservationIgnored private let store: CoreStore
     @ObservationIgnored private let clock: () -> Date
@@ -41,7 +40,7 @@ final class ProgressStore {
         // Before the first read, so a change that comes during it is not missed.
         observations = [
             store.observe([.sessions, .goals, .settings]) { [weak self] in self?.refreshProgress() },
-            store.observe([.tasks, .sessions, .topics]) { [weak self] in self?.refreshReports() },
+            store.observe([.tasks, .sessions, .topics]) { [weak self] in self?.refreshEstimates() },
             store.observeLocale { [weak self] in self?.refresh() },
         ]
         refresh()
@@ -51,7 +50,7 @@ final class ProgressStore {
     /// Reads everything again. What can't be read stays as it is.
     func refresh() {
         refreshProgress()
-        refreshReports()
+        refreshEstimates()
     }
 
     /// The days and weeks the numbers are counted in.
@@ -59,31 +58,29 @@ final class ProgressStore {
         FocusCalendar(calendar: store.locale.calendar, dayStartHour: dayStartHour)
     }
 
-    /// The focus days of the last `weeks` weeks up to today, the first being the first day of its week.
-    func heatmap(weeks: Int) -> [HeatmapDay] {
-        _ = heatmapVersion
-        let weeks = min(max(weeks, 1), Self.maxHeatmapWeeks)
-        if let days = heatmaps[weeks] { return days }
-        guard let days = readHeatmap(weeks: weeks) else {
-            failedHeatmaps.insert(weeks)
-            return []
-        }
-        failedHeatmaps.remove(weeks)
-        heatmaps[weeks] = days
-        return days
+    /// For a view of the heatmap that came on screen: tries again if it could not be read before.
+    func heatmapAppeared() {
+        if heatmap.isEmpty { refreshHeatmap() }
     }
 
-    /// How the estimates of the tasks done in `range` held up.
-    func estimateReport(_ range: EstimateRange) -> EstimateAccuracy {
-        _ = reportVersion
-        if let report = reports[range] { return report }
-        guard let report = readReport(range) else {
-            failedReports.insert(range)
-            return EstimateAccuracy()
-        }
-        failedReports.remove(range)
-        reports[range] = report
-        return report
+    // MARK: Estimates
+
+    /// For a view of the estimates that came on screen. They are only read while there is one, as they take
+    /// longer than all the rest. What could not be read before is tried again.
+    func estimatesAppeared(_ range: EstimateRange) {
+        estimateViews += 1
+        showEstimates(range)
+    }
+
+    func estimatesDisappeared() {
+        estimateViews = max(0, estimateViews - 1)
+    }
+
+    func showEstimates(_ range: EstimateRange) {
+        let report = readReport(range)
+        // Never those of another range.
+        if report != nil || range != estimateRange, estimates != report { estimates = report }
+        estimateRange = range
     }
 
     // MARK: Private
@@ -104,41 +101,25 @@ final class ProgressStore {
         }
         if let weeks, weeklyTotals != weeks { weeklyTotals = weeks }
 
-        var heatmaps = heatmaps
-        for weeks in failedHeatmaps.union(heatmaps.keys) {
-            guard let days = readHeatmap(weeks: weeks) else { continue }
-            heatmaps[weeks] = days
-            failedHeatmaps.remove(weeks)
-        }
-        if self.heatmaps != heatmaps {
-            self.heatmaps = heatmaps
-            heatmapVersion += 1
-        }
-        // The ranges of the reports end today.
-        if isNewDay { refreshReports() }
+        refreshHeatmap()
+        // The ranges of the estimates end today.
+        if isNewDay { refreshEstimates() }
     }
 
-    private func refreshReports() {
-        var reports = reports
-        for range in failedReports.union(reports.keys) {
-            guard let report = readReport(range) else { continue }
-            reports[range] = report
-            failedReports.remove(range)
-        }
-        if self.reports != reports {
-            self.reports = reports
-            reportVersion += 1
-        }
-    }
-
-    private func readHeatmap(weeks: Int) -> [HeatmapDay]? {
+    private func refreshHeatmap() {
         let (calendar, today, now) = (calendar, progress.today, clock())
         let weekday = calendar.calendar.component(.weekday, from: today)
         let daysIntoWeek = (weekday - calendar.calendar.firstWeekday + 7) % 7
-        let first = calendar.adding(days: -daysIntoWeek - 7 * (weeks - 1), to: today)
-        return store.read("the heatmap") { store throws(CoreStoreError) in
+        let first = calendar.adding(days: -daysIntoWeek - 7 * (Self.heatmapWeeks - 1), to: today)
+        let days = store.read("the heatmap") { store throws(CoreStoreError) in
             try store.heatmap(from: first, to: today, now: now)
         }
+        if let days, heatmap != days { heatmap = days }
+    }
+
+    private func refreshEstimates() {
+        guard estimateViews > 0, let estimateRange else { return }
+        showEstimates(estimateRange)
     }
 
     private func readReport(_ range: EstimateRange) -> EstimateAccuracy? {

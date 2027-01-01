@@ -4,9 +4,10 @@ import SwiftData
 /// Everything that runs once the app has its data, wired together.
 @MainActor
 final class AppServices {
-    /// Still behind the task views, the MCP tools and sync, until Task 16.
+    /// Still behind the MCP tools and sync, until Task 16.
     let container: ModelContainer
     let settings: SettingsStore
+    let tasks: TaskStore
     let progress: ProgressStore
     let engine: TimerEngine
     let radio: RadioPlayer
@@ -31,16 +32,14 @@ final class AppServices {
 
     init(store: CoreStore, container: ModelContainer, defaults: UserDefaults, baselineURL: URL) {
         let localeObserver = CoreLocaleObserver(store: store)
-        // For rows from before 0.9, which the task views and sync still show and read.
+        // For rows from before 0.9, which the MCP tools and sync still read.
         _ = try? SyncIDBackfill.run(in: container.mainContext)
         let wakeGuard = WakeGuard()
         wakeGuard.start()
         let settings = SettingsStore(store: store)
+        let tasks = TaskStore(store: store)
         let progress = ProgressStore(store: store)
         let engine = TimerEngine(store: store, settings: settings)
-        engine.latestTitle = { [context = container.mainContext] id in
-            try? context.fetch(FetchDescriptor<TodoTask>(predicate: #Predicate { $0.syncID == id })).first?.title
-        }
         let radio = RadioPlayer(selectedID: settings.selectedStationID, onSelect: { [weak settings] id in
             do {
                 try settings?.set(.selectedStationID, to: id)
@@ -136,6 +135,7 @@ final class AppServices {
 
         self.container = container
         self.settings = settings
+        self.tasks = tasks
         self.progress = progress
         self.engine = engine
         self.radio = radio

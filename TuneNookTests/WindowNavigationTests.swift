@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TuneNook
 
@@ -6,8 +7,13 @@ struct WindowNavigationTests {
     @Test func opensOnFocusWithProgressFolded() {
         let navigation = WindowNavigation(defaults: TestDefaults.make())
         #expect(navigation.screen == .focus)
-        #expect(navigation.filter == .all)
         #expect(!navigation.progressOpen)
+    }
+
+    /// The filter is the facade's, which lives as long as the navigation does.
+    @Test func opensOnAllTopics() throws {
+        let temporary = try TemporaryStore(now: .now)
+        #expect(TaskStore(store: temporary.store).filter == .all)
     }
 
     @Test func todayCardOpensProgressAndItStaysOpenNextTime() {

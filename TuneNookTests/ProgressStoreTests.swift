@@ -27,11 +27,11 @@ struct ProgressStoreTests {
 
     @Test func progressRefreshesWhenASessionEnds() async throws {
         #expect(progress.progress.todayTotal == .zero)
-        #expect(progress.heatmap(weeks: 2).last?.total == .zero)
+        #expect(progress.heatmap.last?.total == .zero)
         #expect(progress.weeklyTotals.count == ProgressStore.weeks)
         try focus()
         #expect(await eventually { progress.progress.todayTotal == DayTotal(seconds: 1500, sessions: 1) })
-        #expect(progress.heatmap(weeks: 2).last?.total.sessions == 1)
+        #expect(progress.heatmap.last?.total.sessions == 1)
         #expect(progress.weeklyTotals.last?.sessions == 1)
     }
 
@@ -45,32 +45,86 @@ struct ProgressStoreTests {
 
     /// 15 January 2027 is a Friday, and weeks start on Monday here.
     @Test func aHeatmapStartsWithAWholeWeek() throws {
-        let days = progress.heatmap(weeks: 3)
-        #expect(days.count == 2 * 7 + 5)
+        let days = progress.heatmap
+        #expect(days.count == (ProgressStore.heatmapWeeks - 1) * 7 + 5)
         #expect(days.last?.day == progress.progress.today)
         #expect(CoreLocale.utc.calendar.component(.weekday, from: try #require(days.first).day) == 2)
-        #expect(progress.heatmap(weeks: 1000).count == (ProgressStore.maxHeatmapWeeks - 1) * 7 + 5)
+        #expect(FocusHeatmap.columns(of: days, weeks: 3).map(\.count) == [7, 7, 5])
+    }
+
+    /// `ViewThatFits` tries every width.
+    @Test func everyWidthOfTheHeatmapComesFromOneRead() async throws {
+        let counter = ReadCounter()
+        let temporary = try TemporaryStore(now: clock.now, hooks: counter.hooks)
+        let (store, now) = (temporary.store, clock.now)
+        for day in [0, 1, 6, 40, 100, 200, 300, 360] {
+            let start = now.addingTimeInterval(TimeInterval(-day * 86_400 - 1500))
+            _ = try store.timerStart(now: start)
+            _ = try store.timerTick(now: start.addingTimeInterval(1500))
+            _ = try store.timerSkipBreak(now: start.addingTimeInterval(1500))
+        }
+        let progress = ProgressStore(store: store, clock: { now })
+        let days = progress.heatmap
+        #expect(days.count { $0.total.sessions > 0 } == 8)
+        for weeks in [52, 39, 26, 13] {
+            let shown = FocusHeatmap.columns(of: progress.heatmap, weeks: weeks)
+            #expect(shown.count == weeks)
+            let first = try #require(shown.first?.first).day
+            #expect(CoreLocale.utc.calendar.component(.weekday, from: first) == 2)
+            #expect(shown.flatMap { $0 } == (try store.heatmap(from: first, to: progress.progress.today, now: now)))
+        }
+        #expect(counter.count("the heatmap") == 1)
     }
 
     @Test func aFinishedTaskRefreshesTheEstimates() async throws {
-        #expect(progress.estimateReport(.month) == EstimateAccuracy())
+        #expect(progress.estimates == nil)
+        progress.estimatesAppeared(.month)
+        #expect(progress.estimates == EstimateAccuracy())
         let topic = try store.addTopic(name: "Work", colorHex: "#E5533D", now: clock.now)
         let task = try store.addTask(
             title: "Write", estimatedSessions: 3, topicID: topic.id, deadline: nil, now: clock.now)
         try focus(on: task.id)
         _ = try store.setTaskDone(task.id, true, now: clock.now)
-        #expect(await eventually { progress.estimateReport(.month).overall.tasks == 1 })
-        let report = progress.estimateReport(.month)
+        #expect(await eventually { progress.estimates?.overall.tasks == 1 })
+        let report = try #require(progress.estimates)
         #expect(report.overall.under == 1)
         #expect(report.topics.map(\.topicID) == [topic.id])
         #expect(report.misses.map(\.title) == ["Write"])
+    }
+
+    @Test func onlyTheEstimatesOnScreenAreRead() async throws {
+        let counter = ReadCounter()
+        let temporary = try TemporaryStore(now: clock.now, hooks: counter.hooks)
+        let (store, now) = (temporary.store, clock.now)
+        let progress = ProgressStore(store: store, clock: { now })
+        let tasks = TaskStore(store: store, clock: { now })
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        #expect(await eventually { tasks.topics.count == 1 })
+        #expect(counter.count("the estimate report") == 0)
+
+        progress.estimatesAppeared(.month)
+        progress.showEstimates(.all)
+        #expect(counter.count("the estimate report") == 2)
+        // A card that opens before the last one has gone.
+        progress.estimatesAppeared(.all)
+        progress.estimatesDisappeared()
+        let reads = counter.count("the estimate report")
+        try tasks.addTask(title: "Write", topicID: topic.id, deadline: nil)
+        // One notice, one read: of one range.
+        #expect(await eventually { counter.count("the estimate report") == reads + 1 })
+
+        progress.estimatesDisappeared()
+        let boards = counter.count("the task board")
+        try store.deleteTopic(topic.id, now: now)
+        #expect(await eventually { counter.count("the task board") > boards })
+        #expect(counter.count("the estimate report") == reads + 1)
     }
 
     /// A view that showed a result is told when it changes, and not by the first read itself.
     @Test func readersOfAHeatmapAreToldOfAChange() async throws {
         var isTold = false
         withObservationTracking {
-            _ = progress.heatmap(weeks: 2)
+            _ = progress.heatmap
         } onChange: {
             MainActor.assumeIsolated { isTold = true }
         }
@@ -125,15 +179,15 @@ struct ProgressStoreTests {
         _ = try store.timerTick(now: now)
         let progress = ProgressStore(store: store, clock: { now })
         let summary = progress.progress
-        // Each is read once only, as a view does: another read would hide that nothing was kept.
+        progress.estimatesAppeared(.all)
         var isHeatmapTold = false, isReportTold = false
         withObservationTracking {
-            #expect(progress.heatmap(weeks: 2).isEmpty)
+            #expect(progress.heatmap.isEmpty)
         } onChange: {
             MainActor.assumeIsolated { isHeatmapTold = true }
         }
         withObservationTracking {
-            #expect(progress.estimateReport(.all) == EstimateAccuracy())
+            #expect(progress.estimates == nil)
         } onChange: {
             MainActor.assumeIsolated { isReportTold = true }
         }
@@ -141,11 +195,12 @@ struct ProgressStoreTests {
         try store.setSetting(.focusMinutes, to: .int(30), now: now)
         _ = try store.setTaskDone(task.id, true, now: now)
         #expect(await eventually { isHeatmapTold && isReportTold })
-        #expect(progress.heatmap(weeks: 2).last?.total.sessions == 1)
-        #expect(progress.estimateReport(.all).overall.tasks == 1)
+        #expect(progress.heatmap.last?.total.sessions == 1)
+        #expect(progress.estimates?.overall.tasks == 1)
         #expect(progress.progress == summary)
     }
-    /// Without any notice, as when a view is drawn again.
+
+    /// Without any notice, as when a view is opened again.
     @Test func aReadThatFailedIsTriedAgainByTheNextView() throws {
         let (heatmap, report, now) = (FirstCall(), FirstCall(), clock.now)
         let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { _, what throws(CoreStoreError) in
@@ -160,9 +215,12 @@ struct ProgressStoreTests {
         _ = try store.timerTick(now: now)
         _ = try store.setTaskDone(task.id, true, now: now)
         let progress = ProgressStore(store: store, clock: { now })
-        #expect(progress.heatmap(weeks: 2).isEmpty)
-        #expect(!progress.heatmap(weeks: 2).isEmpty)
-        #expect(progress.estimateReport(.all) == EstimateAccuracy())
-        #expect(progress.estimateReport(.all).overall.tasks == 1)
+        #expect(progress.heatmap.isEmpty)
+        progress.estimatesAppeared(.all)
+        #expect(progress.estimates == nil)
+        progress.estimatesAppeared(.all)
+        progress.heatmapAppeared()
+        #expect(!progress.heatmap.isEmpty)
+        #expect(progress.estimates?.overall.tasks == 1)
     }
 }

@@ -1,28 +1,26 @@
-import SwiftData
 import SwiftUI
 
-/// Picks the topic that a topic is folded into. The merge itself is left to
-/// `onChoose`, and nothing here reads the source after the sheet opens: once it
-/// is merged it is deleted, and a redraw must not touch it.
+/// Picks the topic that a topic is folded into. The merge itself is left to `onChoose`. The sheet goes
+/// on telling of the source as it was when it opened.
 struct MergeTopicSheet: View {
-    var onChoose: (Topic) -> Void
+    let source: TopicItem
+    var onChoose: (UUID) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Topic.createdAt) private var topics: [Topic]
+    @Environment(TaskStore.self) private var tasks
 
-    private let sourceID: PersistentIdentifier
     @State private var sourceName: String
     @State private var taskCount: Int
-    @State private var chosen: Topic?
+    @State private var chosen: UUID?
 
-    init(source: Topic, onChoose: @escaping (Topic) -> Void) {
+    init(source: TopicItem, onChoose: @escaping (UUID) -> Void) {
+        self.source = source
         self.onChoose = onChoose
-        sourceID = source.persistentModelID
         _sourceName = State(initialValue: source.name)
-        _taskCount = State(initialValue: source.tasks.count)
+        _taskCount = State(initialValue: source.openTasks + source.doneTasks)
     }
 
-    private var others: [Topic] { topics.filter { $0.persistentModelID != sourceID } }
+    private var others: [TopicItem] { tasks.topics.filter { $0.id != source.id } }
 
     static func summary(taskCount: Int, sourceName: String) -> String {
         let tasks = taskCount == 1 ? "1 task" : "\(taskCount) tasks"
@@ -41,7 +39,6 @@ struct MergeTopicSheet: View {
                     Text(topic.name)
                         .lineLimit(1)
                 }
-                .tag(topic)
             }
             .frame(height: 200)
             Text(Self.summary(taskCount: taskCount, sourceName: sourceName))

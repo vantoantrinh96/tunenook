@@ -29,7 +29,6 @@ final class WindowNavigation {
     static let progressOpenKey = "tasks.progressOpen"
 
     var screen: MainScreen = .focus
-    var filter: TopicFilter = .all
     /// Whether the Progress section on Tasks is unfolded. Remembered between launches.
     var progressOpen: Bool {
         didSet { defaults.set(progressOpen, forKey: Self.progressOpenKey) }

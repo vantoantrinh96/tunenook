@@ -1,4 +1,3 @@
-import SwiftData
 import SwiftUI
 
 /// Every topic's stats, folded away until asked for.
@@ -38,32 +37,28 @@ struct ProgressSection: View {
 
 private struct StatsView: View {
     @Environment(ProgressStore.self) private var store
-    // Task 13 moves the tasks over: until then a session counts for the numbers and not for its task.
-    @Query(sort: \Topic.createdAt) private var topics: [Topic]
-    @Query(filter: #Predicate<TodoTask> { $0.isDone }) private var doneTasks: [TodoTask]
-
-    /// As many weeks as the widest heatmap has.
-    private static let weeks = 52
+    @Environment(TaskStore.self) private var tasks
 
     var body: some View {
         let progress = store.progress
-        let days = store.heatmap(weeks: Self.weeks)
+        let days = store.heatmap
         VStack(alignment: .leading, spacing: 20) {
             tiles(progress)
             card("Focus history") {
                 // Show as many weeks as the window has room for.
                 ViewThatFits(in: .horizontal) {
-                    FocusHeatmap(days: days, weeks: Self.weeks, calendar: store.calendar)
+                    FocusHeatmap(days: days, weeks: ProgressStore.heatmapWeeks, calendar: store.calendar)
                     FocusHeatmap(days: days, weeks: 39, calendar: store.calendar)
                     FocusHeatmap(days: days, weeks: 26, calendar: store.calendar)
                     FocusHeatmap(days: days, weeks: 13, calendar: store.calendar)
                 }
+                .onAppear { store.heatmapAppeared() }
             }
             card("Focus by week") {
                 WeeklyFocusChart(weeks: store.weeklyTotals)
             }
             deadlines(today: progress.today)
-            EstimateCard(tasks: doneTasks, today: progress.today, calendar: store.calendar)
+            EstimateCard()
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
@@ -133,16 +128,14 @@ private struct StatsView: View {
 
     @ViewBuilder
     private func deadlines(today: Date) -> some View {
-        let dated = topics
-            .flatMap(\.openTasks)
-            .filter { $0.deadline != nil }
-            .sorted { $0.deadline! < $1.deadline! }
+        // Of every topic, whatever the list above shows.
+        let dated = TopicTaskGroup.byDeadline(tasks.openTasks, topics: tasks.topics)
         if !dated.isEmpty {
             card("Deadlines") {
                 VStack(spacing: 10) {
                     ForEach(dated) { task in
-                        DeadlineRow(task: task, calendar: store.calendar, today: today)
-                        if task != dated.last { Divider() }
+                        DeadlineRow(task: task, topic: tasks.topic(task.topicID), calendar: store.calendar, today: today)
+                        if task.id != dated.last?.id { Divider() }
                     }
                 }
             }
@@ -178,7 +171,8 @@ private struct StatTile<Content: View>: View {
 }
 
 private struct DeadlineRow: View {
-    let task: TodoTask
+    let task: TaskItem
+    let topic: TopicItem?
     let calendar: FocusCalendar
     let today: Date
 
@@ -188,11 +182,11 @@ private struct DeadlineRow: View {
         let daysLeft = calendar.daysBetween(today, deadline) + 1
         HStack {
             Circle()
-                .fill(Color(hex: task.topic?.colorHex ?? Topic.palette.last!))
+                .fill(Color(hex: topic?.colorHex ?? TopicPalette.colors.last!))
                 .frame(width: 10, height: 10)
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title)
-                Text("\(task.topic.map { "\($0.name) · " } ?? "")Due \(deadline.formatted(date: .abbreviated, time: .omitted)) · \(remaining) ♪ left")
+                Text("\(topic.map { "\($0.name) · " } ?? "")Due \(deadline.formatted(date: .abbreviated, time: .omitted)) · \(remaining) ♪ left")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

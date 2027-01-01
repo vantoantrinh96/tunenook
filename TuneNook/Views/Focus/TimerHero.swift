@@ -1,4 +1,3 @@
-import SwiftData
 import SwiftUI
 
 /// The timer as a ring that empties, next to the task, the controls and today's goal.
@@ -8,23 +7,25 @@ struct TimerHero: View {
     let ringSize: CGFloat
 
     @Environment(TimerEngine.self) private var engine
+    @State private var failure: CommandFailure?
 
     var body: some View {
         HStack(spacing: 40) {
             TimerRing()
                 .frame(width: ringSize, height: ringSize)
             VStack(alignment: .leading, spacing: 16) {
-                CurrentTask()
+                CurrentTask(failure: $failure)
                 controls
                 TodayCard()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .failureAlert($failure)
     }
 
     private var controls: some View {
         HStack(spacing: 10) {
-            Button(action: engine.toggle) {
+            Button { attempt { $0.toggle() } } label: {
                 Label(primaryTitle, systemImage: engine.isRunning ? "pause.fill" : "play.fill")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 32)
@@ -34,13 +35,17 @@ struct TimerHero: View {
             .keyboardShortcut(toggleShortcut)
 
             if engine.phase.isBreak {
-                Button(action: engine.skipBreak) { Text("Skip").frame(minHeight: 32) }
+                Button { attempt { $0.skipBreak() } } label: { Text("Skip").frame(minHeight: 32) }
             } else if engine.isActive {
-                Button(role: .destructive, action: engine.abandon) { Text("Stop").frame(minHeight: 32) }
+                Button(role: .destructive) { attempt { $0.abandon() } } label: { Text("Stop").frame(minHeight: 32) }
                     .help("Stop without counting this session")
             }
         }
         .controlSize(.large)
+    }
+
+    private func attempt(_ command: (TimerEngine) -> Void) {
+        $failure.attempt("Couldn't change the timer") { try engine.attempt(command) }
     }
 
     private var primaryTitle: String {
@@ -106,19 +111,12 @@ private struct CycleDots: View {
 
 private struct CurrentTask: View {
     @Environment(TimerEngine.self) private var engine
-    @Query(sort: \Topic.createdAt) private var topics: [Topic]
-    /// Not through the topics, as a task may have none.
-    @Query private var tasks: [TodoTask]
+    @Environment(TaskStore.self) private var tasks
+    @Binding var failure: CommandFailure?
     @State private var pendingSwitch: TaskSwitch?
 
-    /// Task 13 removes it: the row comes from the core then.
-    private var currentTask: TodoTask? {
-        guard let id = engine.currentTaskID else { return nil }
-        return tasks.first { $0.syncID == id }
-    }
-
     var body: some View {
-        let currentTask = currentTask
+        let currentTask = engine.currentTask
         VStack(alignment: .leading, spacing: 8) {
             Text("Focusing on")
                 .font(.callout)
@@ -126,15 +124,13 @@ private struct CurrentTask: View {
             HStack(spacing: 10) {
                 if let task = currentTask {
                     Button {
-                        // Re-checked here: the window may have been drawn before midnight.
-                        guard !task.isLocked() else { return }
-                        task.setDone(!task.isDone)
+                        $failure.attempt("Couldn't update the task") { try tasks.toggleDone(task) }
                     } label: {
                         Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
                     }
                     .buttonStyle(.borderless)
-                    .disabled(task.isLocked())
-                    .help(task.isLocked() ? "Done tasks from a past day can't be reopened"
+                    .disabled(task.isLocked)
+                    .help(task.isLocked ? "Done tasks from a past day can't be reopened"
                           : task.isDone ? "Mark as not done" : "Mark task done")
                     Text(task.title)
                         .fontWeight(.semibold)
@@ -151,7 +147,7 @@ private struct CurrentTask: View {
             .font(.title2)
             if let task = currentTask {
                 HStack(spacing: 8) {
-                    if let topic = task.topic {
+                    if let topic = tasks.topic(task.topicID) {
                         TopicDot(topic: topic)
                         Text(topic.name).lineLimit(1)
                     }
@@ -161,27 +157,33 @@ private struct CurrentTask: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .taskSwitchConfirmation($pendingSwitch, engine: engine)
+        .taskSwitchConfirmation($pendingSwitch, engine: engine, failure: $failure)
     }
 
     private var taskMenu: some View {
         Menu {
-            ForEach(topics) { topic in
-                let open = topic.openTasks
-                if !open.isEmpty {
+            // Of every topic, whatever the Tasks screen lists.
+            ForEach(TopicTaskGroup.groups(tasks.openTasks, topics: tasks.topics, includeEmpty: false)) { group in
+                if let topic = group.topic {
                     Section(topic.name) {
-                        ForEach(open) { task in
+                        ForEach(group.tasks) { task in
                             Button(task.title) {
-                                pendingSwitch = engine.requestSwitch(to: task.timerTask, startNow: false)
+                                $failure.attempt("Couldn't switch the task") {
+                                    pendingSwitch = try engine.requestSwitch(to: task.timerTask, startNow: false)
+                                }
                             }
-                            .disabled(task.syncID == engine.currentTaskID)
+                            .disabled(task.id == engine.currentTaskID)
                         }
                     }
                 }
             }
             if engine.currentTaskID != nil && !engine.isTaskLocked {
                 Divider()
-                Button("Clear Task") { engine.setCurrentTask(nil) }
+                Button("Clear Task") {
+                    $failure.attempt("Couldn't clear the task") {
+                        try engine.attempt { $0.setCurrentTask(nil) }
+                    }
+                }
             }
         } label: {
             Image(systemName: "list.bullet")

@@ -167,7 +167,7 @@ struct TimerEngineTests {
         engine.start()
         clock.advance(minutes: 5)
         #expect(!engine.isTaskLocked)
-        #expect(engine.requestSwitch(to: task, startNow: false) == nil)
+        #expect(try engine.requestSwitch(to: task, startNow: false) == nil)
 
         #expect(engine.currentTaskID == task.id)
         #expect(engine.isRunning)
@@ -182,12 +182,12 @@ struct TimerEngineTests {
         clock.advance(minutes: 5)
         engine.pause()
 
-        let change = engine.requestSwitch(to: second, startNow: false)
+        let change = try engine.requestSwitch(to: second, startNow: false)
         #expect(change != nil)
         #expect(engine.currentTaskID == first.id)
         #expect(engine.isPaused)
 
-        engine.confirm(change!)
+        try engine.confirm(change!)
         #expect(engine.currentTaskID == second.id)
         #expect(engine.isRunning)
         #expect(engine.remaining == 25 * 60)
@@ -202,7 +202,7 @@ struct TimerEngineTests {
         engine.tick()
         engine.start()
         let review = try engines.task("Review")
-        #expect(engine.requestSwitch(to: review, startNow: false) == nil)
+        #expect(try engine.requestSwitch(to: review, startNow: false) == nil)
         #expect(engine.phase == .shortBreak)
         #expect(engine.isRunning)
     }
@@ -313,45 +313,30 @@ struct TimerEngineTests {
         #expect(engine.remaining == 50 * 60)
     }
 
-    /// Until Task 13 the views make tasks the core doesn't have.
-    @Test func aTaskTheCoreDoesNotKnowStartsWithoutATask() throws {
+    /// As when it was deleted on another Mac a moment ago.
+    @Test func aTaskThatIsGoneLeavesTheTimerAsItWas() throws {
         let (engine, recorder) = try makeEngine()
-        let unknown = TodoTask(title: "New", estimatedSessions: 1).timerTask
-        engine.startFocus(on: unknown)
-        #expect(engine.isRunning)
-        #expect(engine.currentTaskID == nil)
-        #expect(!engine.isTaskLocked)
-        clock.advance(minutes: 25)
-        engine.tick()
-        #expect(recorder.records.map(\.completed) == [true])
-        #expect(recorder.records[0].taskID == nil)
-
-        // In a break, idle or running, it starts focus as for any other task.
-        for isRunning in [false, true] {
-            #expect(engine.phase == .shortBreak)
-            if isRunning { engine.start() }
-            engine.startFocus(on: unknown)
-            #expect(engine.phase == .focus)
-            #expect(engine.isRunning)
-            clock.advance(minutes: 25)
-            engine.tick()
+        let task = try engines.task("Write")
+        engine.start(task: task)
+        let gone = TimerTask(id: UUID(), title: "Gone")
+        for command: (TimerEngine) -> Void in [
+            { $0.start(task: gone) }, { $0.setCurrentTask(gone) }, { $0.selectTask(gone) }, { $0.startFocus(on: gone) },
+        ] {
+            #expect(throws: CoreStoreError.notFound) { try engine.attempt(command) }
         }
-    }
+        #expect(throws: CoreStoreError.notFound) {
+            try engine.confirm(#require(try engine.requestSwitch(to: gone, startNow: true)))
+        }
+        #expect(engine.isRunning)
+        #expect(engine.currentTaskID == task.id)
+        #expect(recorder.records.isEmpty)
 
-    @Test func aTaskTheCoreDoesNotKnowStillStopsTheOneBefore() throws {
-        let (engine, _) = try makeEngine()
-        engine.start(task: try engines.task("A"))
-        let log = logCallbacks(of: engine)
-        engine.startFocus(on: TodoTask(title: "New", estimatedSessions: 1).timerTask)
-        #expect(log.entries == [
-            .cancelled(isPaused: false),
-            .ended(.focus, completed: false, task: "A", currentTask: "A"),
-            .scheduled(.focus, currentTask: nil),
-        ])
-        engine.start(task: try engines.task("B"))
-        engine.selectTask(TodoTask(title: "New", estimatedSessions: 1).timerTask)
+        // Idle, it does not start without a task either, and an earlier failure is not told again.
+        engine.abandon()
+        #expect(throws: CoreStoreError.notFound) { try engine.requestSwitch(to: gone, startNow: true) }
         #expect(!engine.isActive)
-        #expect(engine.currentTaskID == nil)
+        try engine.attempt { $0.toggle() }
+        #expect(engine.isRunning)
     }
 
     @Test func theTimerFollowsWhatOthersChange() async throws {
@@ -365,11 +350,32 @@ struct TimerEngineTests {
 
     @Test func aRenamedTaskEndsUnderItsNewName() throws {
         let (engine, _) = try makeEngine()
-        engine.start(task: try engines.task("Old"))
+        let task = try engines.task("Old")
+        engine.start(task: task)
         let log = logCallbacks(of: engine)
-        engine.latestTitle = { _ in "New" }
+        _ = try engines.store.updateTask(task.id, TaskChanges(title: "New"), now: clock.now)
         engine.abandon()
         #expect(log.entries.last == .ended(.focus, completed: false, task: "New", currentTask: "New"))
+    }
+
+    @Test func theTimersTaskIsKeptUpToDate() async throws {
+        let (engine, _) = try makeEngine()
+        let task = try engines.task("Write")
+        engine.selectTask(task)
+        #expect(engine.currentTask?.title == "Write")
+        _ = try engines.store.updateTask(task.id, TaskChanges(title: "Edit", isDone: true), now: clock.now)
+        #expect(await eventually { engine.currentTask?.title == "Edit" })
+        #expect(engine.currentTaskTitle == "Edit")
+        #expect(engine.currentTask?.isDone == true)
+        // It can't be reopened from the next day on, and the timer's tick notices the day.
+        #expect(engine.currentTask?.isLocked == false)
+        clock.advance(minutes: 24 * 60)
+        engine.tick()
+        #expect(engine.currentTask?.isLocked == true)
+
+        try engines.store.deleteTask(task.id, now: clock.now)
+        #expect(await eventually { engine.currentTaskID == nil })
+        #expect(engine.currentTask == nil && engine.currentTaskTitle == nil)
     }
 
     // MARK: Callbacks

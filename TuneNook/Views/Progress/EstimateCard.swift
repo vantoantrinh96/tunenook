@@ -1,6 +1,5 @@
 import AppKit
 import Charts
-import SwiftData
 import SwiftUI
 
 // MARK: Weekly focus
@@ -83,14 +82,11 @@ enum EstimateRange: String, CaseIterable, Identifiable {
 
 /// Compares estimated with actual sessions on finished tasks: overall, per topic, and the biggest misses.
 struct EstimateCard: View {
-    let tasks: [TodoTask]
-    let today: Date
-    let calendar: FocusCalendar
-
+    @Environment(ProgressStore.self) private var store
+    @Environment(TaskStore.self) private var tasks
     @AppStorage("estimateRange") private var range: EstimateRange = .quarter
 
     var body: some View {
-        let report = EstimateReport(tasks: tasks, since: range.start(today: today, calendar: calendar))
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Estimate accuracy").font(.headline)
@@ -102,16 +98,21 @@ struct EstimateCard: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            if let ratio = report.overall.ratio {
-                overview(report.overall, ratio: ratio)
-                if !report.topics.isEmpty { topics(report) }
-                if !report.misses.isEmpty { misses(report) }
-            } else {
-                Text("Finish a few tasks with the timer running to see how your estimates hold up.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            if let report = store.estimates {
+                if let ratio = report.overall.ratio {
+                    overview(report.overall, ratio: ratio)
+                    if !report.topics.isEmpty { topics(report) }
+                    if !report.misses.isEmpty { misses(report) }
+                } else {
+                    Text("Finish a few tasks with the timer running to see how your estimates hold up.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+        .onAppear { store.estimatesAppeared(range) }
+        .onChange(of: range) { store.showEstimates(range) }
+        .onDisappear { store.estimatesDisappeared() }
     }
 
     private func overview(_ summary: EstimateSummary, ratio: Double) -> some View {
@@ -130,15 +131,14 @@ struct EstimateCard: View {
         }
     }
 
-    private func topics(_ report: EstimateReport) -> some View {
+    private func topics(_ report: EstimateAccuracy) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("By topic").font(.subheadline.weight(.medium))
-            ForEach(report.topics, id: \.topic.persistentModelID) { row in
+            ForEach(report.topics) { row in
+                let topic = tasks.topic(row.topicID)
                 HStack {
-                    Circle()
-                        .fill(Color(hex: row.topic.colorHex))
-                        .frame(width: 10, height: 10)
-                    Text(row.topic.name).lineLimit(1)
+                    TopicDot(topic: topic, size: 10)
+                    Text(topic?.name ?? "No topic").lineLimit(1)
                     Spacer()
                     Text("\(row.summary.tasks) tasks · \(row.summary.estimated) → \(row.summary.actual) ♪")
                         .font(.caption.monospacedDigit())
@@ -151,21 +151,21 @@ struct EstimateCard: View {
         }
     }
 
-    private func misses(_ report: EstimateReport) -> some View {
+    private func misses(_ report: EstimateAccuracy) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Biggest misses").font(.subheadline.weight(.medium))
-            ForEach(report.misses, id: \.persistentModelID) { task in
+            ForEach(report.misses) { task in
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(task.title).lineLimit(1)
-                        if let topic = task.topic {
+                        if let topic = tasks.topic(task.topicID) {
                             Text(topic.name)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
-                    SessionBadge(actual: task.actualSessions, estimated: task.estimatedSessions)
+                    SessionBadge(actual: task.actual, estimated: task.estimated)
                 }
             }
         }
@@ -229,47 +229,6 @@ extension EstimateOutcome {
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return NSColor(Color(hex: isDark ? dark : light))
         })
-    }
-}
-
-/// The estimate numbers for one range, built from SwiftData tasks.
-@MainActor
-struct EstimateReport {
-    struct TopicRow {
-        let topic: Topic
-        let summary: EstimateSummary
-    }
-
-    let overall: EstimateSummary
-    let topics: [TopicRow]
-    let misses: [TodoTask]
-
-    init(tasks: [TodoTask], since: Date?, missLimit: Int = 5) {
-        let pairs = tasks
-            .filter(\.isDone)
-            .map { task in
-                (task, EstimateSample(
-                    estimated: task.estimatedSessions,
-                    actual: task.actualSessions,
-                    completedAt: task.completedAt ?? task.createdAt,
-                    group: task.topic?.persistentModelID
-                ))
-            }
-            .filter { EstimateStats.isEligible($0.1, since: since) }
-        let samples = pairs.map(\.1)
-        overall = EstimateStats.summary(samples)
-
-        let topicsByID = Dictionary(pairs.compactMap(\.0.topic).map { ($0.persistentModelID, $0) }) { a, _ in a }
-        topics = EstimateStats.byGroup(samples)
-            .compactMap { id, summary in topicsByID[id].map { TopicRow(topic: $0, summary: summary) } }
-            // Most tasks first, then by name.
-            .sorted { ($0.summary.tasks, $1.topic.name) > ($1.summary.tasks, $0.topic.name) }
-
-        misses = pairs
-            .filter { $0.1.miss > 0 }
-            .sorted { EstimateStats.isWorseMiss($0.1, than: $1.1) }
-            .prefix(missLimit)
-            .map(\.0)
     }
 }
 

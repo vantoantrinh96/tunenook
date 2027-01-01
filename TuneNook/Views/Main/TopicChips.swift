@@ -1,37 +1,32 @@
-import SwiftData
 import SwiftUI
 
 /// All, then every topic, then a button for a new one. Picking filters the task list;
 /// right-clicking a topic edits, merges or deletes it.
 struct TopicChips: View {
-    @Binding var filter: TopicFilter
-    let topics: [Topic]
-
-    @Environment(\.modelContext) private var context
+    @Environment(TaskStore.self) private var tasks
     @Environment(TimerEngine.self) private var engine
 
     @State private var editing: TopicDraft?
-    @State private var pendingDelete: Topic?
-    @State private var merging: Topic?
-    @State private var mergeError: String?
+    @State private var pendingDelete: TopicItem?
+    @State private var merging: TopicItem?
+    @State private var failure: CommandFailure?
 
     var body: some View {
         FlowLayout {
-            ChipButton(selected: filter == .all) { filter = .all } label: { Text("All") }
-            ForEach(topics) { topic in
-                ChipButton(selected: filter == .topic(topic)) { filter = .topic(topic) } label: {
+            ChipButton(selected: tasks.filter == .all) { tasks.filter = .all } label: { Text("All") }
+            ForEach(tasks.topics) { topic in
+                ChipButton(selected: tasks.filter == .topic(topic.id)) { tasks.filter = .topic(topic.id) } label: {
                     TopicDot(topic: topic)
                     Text(topic.name)
-                    let open = topic.openTasks.count
-                    if open > 0 {
-                        Text("\(open)")
+                    if topic.openTasks > 0 {
+                        Text("\(topic.openTasks)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
                 .contextMenu {
                     Button("Edit…") { editing = TopicDraft(topic: topic) }
-                    if topics.count > 1 {
+                    if tasks.topics.count > 1 {
                         Button("Merge into…") { merging = topic }
                     }
                     Button("Delete…", role: .destructive) { pendingDelete = topic }
@@ -49,74 +44,46 @@ struct TopicChips: View {
             .accessibilityLabel("New topic")
         }
         .sheet(item: $editing) { draft in
-            TopicEditor(draft: draft) { saved in
-                if draft.topic == nil { filter = .topic(saved) }
-            }
+            TopicEditor(draft: draft) { tasks.filter = .topic($0.id) }
         }
         .sheet(item: $merging) { source in
-            MergeTopicSheet(source: source) { target in merge(source, into: target) }
-        }
-        .onChange(of: topics) { _, live in
-            // Deleted elsewhere, by an agent or sync: close whatever still points at it.
-            func gone(_ topic: Topic?) -> Bool {
-                topic.map { topic in !live.contains { $0.persistentModelID == topic.persistentModelID } } ?? false
+            MergeTopicSheet(source: source) { target in
+                merging = nil
+                $failure.attempt("Couldn't merge the topics") { try tasks.mergeTopic(source.id, into: target) }
             }
-            if gone(editing?.topic) { editing = nil }
-            if gone(merging) { merging = nil }
-            if gone(pendingDelete) { pendingDelete = nil }
         }
-        .alert("Couldn't merge the topics", isPresented: Binding(
-            get: { mergeError != nil }, set: { if !$0 { mergeError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(mergeError ?? "")
+        .onChange(of: tasks.topics) { _, live in
+            // Deleted elsewhere, by an agent or sync: close whatever still points at it.
+            func current(_ topic: TopicItem?) -> TopicItem? { topic.flatMap { old in live.first { $0.id == old.id } } }
+            if let topic = editing?.topic, current(topic) == nil { editing = nil }
+            merging = current(merging)
+            pendingDelete = current(pendingDelete)
         }
+        .failureAlert($failure)
         .confirmationDialog(
             "Delete “\(pendingDelete?.name ?? "")” and all its tasks?",
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if let topic = pendingDelete { delete(topic) }
+                guard let topic = pendingDelete else { return }
+                $failure.attempt("Couldn't delete the topic") {
+                    try tasks.deleteTopic(topic.id, stopping: engine)
+                }
             }
         } message: {
             Text("Past session history is kept.")
         }
     }
-
-    /// Closes the sheet and moves the filter off the source first, so nothing
-    /// on screen reads the source once the merge has deleted it.
-    private func merge(_ source: Topic, into target: Topic) {
-        merging = nil
-        let wasSelected = filter == .topic(source)
-        if wasSelected { filter = .topic(target) }
-        do {
-            try TopicMerger.merge(source, into: target, context: context, defaults: .standard)
-        } catch {
-            if wasSelected { filter = .topic(source) }
-            mergeError = error.localizedDescription
-        }
-    }
-
-    private func delete(_ topic: Topic) {
-        if topic.tasks.contains(where: { $0.syncID == engine.currentTaskID }) {
-            engine.abandon()
-            engine.setCurrentTask(nil)
-        }
-        if filter == .topic(topic) { filter = .all }
-        context.delete(topic)
-        try? context.save()
-        pendingDelete = nil
-    }
 }
 
 struct TopicDot: View {
-    let topic: Topic?
+    let topic: TopicItem?
+    var size: CGFloat = 9
 
     var body: some View {
         Circle()
             .fill(topic.map { Color(hex: $0.colorHex) } ?? Color.secondary)
-            .frame(width: 9, height: 9)
+            .frame(width: size, height: size)
     }
 }

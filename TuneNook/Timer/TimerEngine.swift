@@ -30,6 +30,8 @@ final class TimerEngine {
     private(set) var now: Date
     private(set) var currentTaskID: UUID?
     private(set) var currentTaskTitle: String?
+    /// The task as the lists show it. Nil without one, or when it is gone.
+    private(set) var currentTask: TaskItem?
 
     /// Called whenever a phase ends, completed or not, once its session is saved. With the title of its
     /// task, and for a completed focus session what it led to.
@@ -39,14 +41,12 @@ final class TimerEngine {
     /// Called when a running phase stops before its end date.
     @ObservationIgnored var onRunningCancelled: (() -> Void)?
 
-    /// The title a task has now. Task 13 removes it: until then tasks are renamed in SwiftData, which
-    /// the core doesn't hear of.
-    @ObservationIgnored var latestTitle: ((UUID) -> String?)?
-
     @ObservationIgnored private let store: CoreStore
     @ObservationIgnored private let settingsStore: SettingsStore
     @ObservationIgnored private let clock: () -> Date
-    @ObservationIgnored private var observation: CoreStore.Observation?
+    @ObservationIgnored private var observations: [CoreStore.Observation] = []
+    /// The start of the day `currentTask` was read on, which decides whether it is locked.
+    @ObservationIgnored private var taskDay: Date?
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     /// Of the last command, so a tick that goes on failing is logged once.
     @ObservationIgnored private var lastError: CoreStoreError?
@@ -57,7 +57,11 @@ final class TimerEngine {
         self.clock = clock
         now = clock()
         // For what changes the timer besides its commands, such as another time zone.
-        observation = store.observe([.timer]) { [weak self] in self?.refresh() }
+        observations = [
+            store.observe([.timer]) { [weak self] in self?.refresh() },
+            store.observe([.tasks, .sessions]) { [weak self] in self?.refreshTask() },
+            store.observeLocale { [weak self] in self?.refreshTask() },
+        ]
         refresh()
     }
 
@@ -102,14 +106,15 @@ final class TimerEngine {
 
     /// Starts the current phase. Passing a task switches the active task.
     func start(task: TimerTask? = nil) {
-        if let task { setCurrentTask(task) }
+        if let task, !setCurrentTask(task) { return }
         run { store, now throws(CoreStoreError) in try store.timerStart(now: now) }
     }
 
     /// Replaces the task and leaves a session in progress alone; `selectTask` stops one that belongs to
     /// another task.
-    func setCurrentTask(_ task: TimerTask?) {
-        let task = known(task)
+    /// - Returns: whether the store carried it out.
+    @discardableResult
+    func setCurrentTask(_ task: TimerTask?) -> Bool {
         run(switchingTo: .some(task)) { store, _ throws(CoreStoreError) in
             try store.timerSetCurrentTask(task?.id)
         }
@@ -119,7 +124,6 @@ final class TimerEngine {
     /// it is stopped without counting and the timer resets.
     func selectTask(_ task: TimerTask?) {
         guard task?.id != currentTaskID else { return }
-        let task = known(task)
         run(switchingTo: .some(task)) { store, now throws(CoreStoreError) in
             try store.timerSelectTask(task?.id, now: now)
         }
@@ -127,7 +131,6 @@ final class TimerEngine {
 
     /// Starts a focus session on `task`, abandoning any phase in progress.
     func startFocus(on task: TimerTask) {
-        guard let task = known(task) else { return startFocusWithoutTask() }
         run(switchingTo: .some(task)) { store, now throws(CoreStoreError) in
             try store.timerStartFocus(on: task.id, now: now)
         }
@@ -157,6 +160,14 @@ final class TimerEngine {
         run { store, now throws(CoreStoreError) in try store.timerSkipBreak(now: now) }
     }
 
+    /// Runs a command for a view, which has to tell the user if it fails: the task may have been deleted on
+    /// another Mac a moment ago, say.
+    func attempt(_ command: (TimerEngine) -> Void) throws(CoreStoreError) {
+        lastError = nil
+        command(self)
+        if let lastError { throw lastError }
+    }
+
     // MARK: Ticking
 
     func startTicking() {
@@ -171,32 +182,6 @@ final class TimerEngine {
 
     func tick() {
         run { store, now throws(CoreStoreError) in try store.timerTick(now: now) }
-    }
-
-    // MARK: Tasks the core doesn't know
-
-    /// Nil for a task the core doesn't have, so that the session runs and counts without one.
-    ///
-    /// Task 13 removes this and `startFocusWithoutTask`: until then the views make tasks in SwiftData,
-    /// and the core has only those it imported.
-    private func known(_ task: TimerTask?) -> TimerTask? {
-        guard let task else { return nil }
-        do {
-            if try store.task(task.id, now: clock()) != nil { return task }
-            DiagnosticLog.write(.system, "timer: the store doesn't have the task, going on without one")
-            return nil
-        } catch {
-            // The command itself will tell.
-            return task
-        }
-    }
-
-    /// What `timerStartFocus` does, step by step, as that needs a task.
-    private func startFocusWithoutTask() {
-        guard run({ store, now throws(CoreStoreError) in try store.timerAbandon(now: now) }) else { return }
-        setCurrentTask(nil)
-        if phase.isBreak { skipBreak() }
-        start()
     }
 
     // MARK: Private
@@ -222,7 +207,7 @@ final class TimerEngine {
             if now != time { now = time }
             return false
         }
-        if !outcome.events.isEmpty { refreshTitle() }
+        if !outcome.events.isEmpty { refreshTask() }
         let (taskID, title) = (currentTaskID, currentTaskTitle)
         show(outcome.state)
         for event in outcome.events {
@@ -246,18 +231,25 @@ final class TimerEngine {
         let state = store.read("the timer") { store throws(CoreStoreError) in try store.timerState() }
         guard let state else { return }
         show(state)
-        if state.currentTaskID != currentTaskID { show(state.currentTaskID.map(task)) }
+        if state.currentTaskID != currentTaskID { show(state.currentTaskID.map { TimerTask(id: $0, title: "") }) }
     }
 
-    private func task(_ id: UUID) -> TimerTask {
+    /// Reads the task again. One that is gone keeps its title, as its session may still have to end; the
+    /// store lets go of it by itself.
+    private func refreshTask() {
+        guard let currentTaskID else {
+            if currentTask != nil { currentTask = nil }
+            return
+        }
         let time = clock()
-        let item = store.read("the timer's task") { store throws(CoreStoreError) in try store.task(id, now: time) }
-        return TimerTask(id: id, title: latestTitle?(id) ?? item??.title ?? "")
-    }
-
-    private func refreshTitle() {
-        guard let currentTaskID, let title = latestTitle?(currentTaskID) else { return }
-        show(TimerTask(id: currentTaskID, title: title))
+        let item = store.read("the timer's task") { store throws(CoreStoreError) in
+            try store.task(currentTaskID, now: time)
+        }
+        // `taskDay` stays behind if this failed, so the next tick tries again.
+        guard let item else { return }
+        taskDay = store.locale.calendar.startOfDay(for: time)
+        if currentTask != item { currentTask = item }
+        if let item, currentTaskTitle != item.title { currentTaskTitle = item.title }
     }
 
     /// These assign only what changed, so views don't update for nothing. `now` moves on every tick.
@@ -266,15 +258,16 @@ final class TimerEngine {
         if phase != state.phase { phase = state.phase }
         if status != state.status { status = state.status }
         if completedFocusCount != state.completedFocusCount { completedFocusCount = state.completedFocusCount }
+        if currentTaskID != nil, taskDay != store.locale.calendar.startOfDay(for: clock()) { refreshTask() }
     }
 
     private func show(_ task: TimerTask?) {
         if currentTaskID != task?.id { currentTaskID = task?.id }
         if currentTaskTitle != task?.title { currentTaskTitle = task?.title }
+        refreshTask()
     }
 }
 
-extension TodoTask {
-    /// For the timer. Task 13 removes it, with the last view that holds a `TodoTask`.
-    var timerTask: TimerTask { TimerTask(id: syncID, title: title) }
+extension TaskItem {
+    var timerTask: TimerTask { TimerTask(id: id, title: title) }
 }

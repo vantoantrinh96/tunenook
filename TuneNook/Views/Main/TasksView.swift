@@ -1,38 +1,22 @@
-import Combine
-import SwiftData
 import SwiftUI
 
 /// Topics, the tasks they hold by day, and Progress.
 struct TasksView: View {
     @Bindable var navigation: WindowNavigation
 
-    @Environment(\.modelContext) private var context
+    @Environment(TaskStore.self) private var tasks
     @Environment(TimerEngine.self) private var engine
-    @Query(sort: \Topic.createdAt) private var topics: [Topic]
-    @Query(sort: \TodoTask.createdAt) private var allTasks: [TodoTask]
-    @State private var editing: TodoTask?
     @State private var showDone = false
-    /// Start of the current day; moves at midnight so tasks regroup without a relaunch.
-    @State private var today = Calendar.current.startOfDay(for: .now)
+    @State private var failure: CommandFailure?
 
     private static let progressID = "progress"
 
-    /// Never a deleted topic, even before `navigation` has caught up.
-    private var filter: TopicFilter { navigation.filter.keeping(topics) }
-
-    private var tasks: [TodoTask] {
-        switch filter {
-        case .all: allTasks
-        case .topic(let topic): allTasks.filter { $0.topic == topic }
-        }
-    }
-
     var body: some View {
-        let groups = TaskGroups(tasks, now: today)
+        let board = tasks.board
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                TopicChips(filter: $navigation.filter, topics: topics)
-                NewTaskBar(filter: filter, topics: topics, today: today)
+                TopicChips()
+                NewTaskBar(failure: $failure)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
@@ -41,19 +25,19 @@ struct TasksView: View {
             ScrollViewReader { scroller in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if !groups.overdue.isEmpty {
-                            header("Overdue (\(groups.overdue.count))")
-                            rows(groups.overdue)
+                        if !board.overdue.isEmpty {
+                            header("Overdue (\(board.overdue.count))")
+                            rows(board.overdue)
                         }
-                        header("Today (\(groups.today.count))")
-                        rows(groups.today, includeEmpty: true)
-                        if groups.today.isEmpty, filter != .all || topics.isEmpty {
-                            placeholder(topics.isEmpty ? "Nothing for today." : "Nothing for today. Add a task above.")
+                        header("Today (\(board.today.count))")
+                        rows(board.today, includeEmpty: true)
+                        if board.today.isEmpty, tasks.filter != .all || tasks.topics.isEmpty {
+                            placeholder(tasks.topics.isEmpty ? "Nothing for today." : "Nothing for today. Add a task above.")
                         }
-                        header("Tomorrow (\(groups.tomorrow.count))")
-                        rows(groups.tomorrow)
-                        if groups.tomorrow.isEmpty { placeholder("Nothing planned for tomorrow.") }
-                        if !groups.done.isEmpty { done(groups.done) }
+                        header("Tomorrow (\(board.tomorrow.count))")
+                        rows(board.tomorrow)
+                        if board.tomorrow.isEmpty { placeholder("Nothing planned for tomorrow.") }
+                        if board.doneCount > 0 { done }
                         ProgressSection(isOpen: $navigation.progressOpen)
                             .padding(.top, 20)
                             .id(Self.progressID)
@@ -70,26 +54,20 @@ struct TasksView: View {
                 }
             }
         }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
-                .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
-                .receive(on: RunLoop.main)
-        ) { _ in
-            // A new day or a new time zone: regroup the tasks.
-            NSTimeZone.resetSystemTimeZone()
-            today = Calendar.current.startOfDay(for: .now)
-        }
-        .onAppear { today = Calendar.current.startOfDay(for: .now) }
         .navigationTitle("Tasks")
         .navigationSubtitle(subtitle)
-        .sheet(item: $editing) { task in
+        .sheet(item: Binding(get: { tasks.edited }, set: { if $0 == nil { tasks.endEditing() } })) { task in
             TaskEditor(task: task)
         }
-        .onChange(of: allTasks.map(\.persistentModelID)) { _, live in
-            // The task was deleted elsewhere, by an agent say: close its editor.
-            if let task = editing, !live.contains(task.persistentModelID) { editing = nil }
+        .failureAlert($failure)
+        .onAppear {
+            // If this view was kept while it was off screen, the list is still unfolded.
+            if showDone, tasks.doneTasks.isEmpty { showDone = loaded(tasks.loadMoreDone()) }
         }
-        .onChange(of: topics) { navigation.filter = navigation.filter.keeping(topics) }
+        .onDisappear {
+            tasks.endEditing()
+            tasks.hideDone()
+        }
     }
 
     private func header(_ title: String) -> some View {
@@ -110,10 +88,10 @@ struct TasksView: View {
     /// Under All the tasks sit below their topic's name; under one topic they are a plain list.
     /// A stack of its own per day: the outer lazy stack drops views whose IDs repeat, and a topic
     /// can appear under several days.
-    private func rows(_ tasks: [TodoTask], includeEmpty: Bool = false) -> some View {
+    private func rows(_ rows: [TaskItem], includeEmpty: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if filter == .all {
-                ForEach(TopicTaskGroup.groups(tasks, topics: topics, includeEmpty: includeEmpty)) { group in
+            if tasks.filter == .all {
+                ForEach(TopicTaskGroup.groups(rows, topics: tasks.topics, includeEmpty: includeEmpty)) { group in
                     HStack(spacing: 6) {
                         TopicDot(topic: group.topic)
                         Text(group.topic?.name ?? "No topic")
@@ -127,15 +105,23 @@ struct TasksView: View {
                     ForEach(group.tasks) { dividedRow($0) }
                 }
             } else {
-                ForEach(tasks) { dividedRow($0) }
+                ForEach(rows) { dividedRow($0) }
             }
         }
     }
 
+    /// The rows are the lazy stack's own, so the last one only appears once it is scrolled to.
     @ViewBuilder
-    private func done(_ tasks: [TodoTask]) -> some View {
+    private var done: some View {
         Button {
-            withAnimation { showDone.toggle() }
+            withAnimation {
+                if showDone {
+                    showDone = false
+                    tasks.hideDone()
+                } else {
+                    showDone = loaded(tasks.loadMoreDone())
+                }
+            }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right")
@@ -150,18 +136,31 @@ struct TasksView: View {
         .padding(.top, 18)
         .padding(.bottom, 6)
         if showDone {
-            ForEach(tasks) { dividedRow($0, showsTopic: filter == .all) }
+            ForEach(tasks.doneTasks) { task in
+                dividedRow(task, showsTopic: tasks.filter == .all)
+                    .onAppear { loaded(tasks.doneTaskAppeared(task.id)) }
+            }
         }
     }
 
-    private func dividedRow(_ task: TodoTask, showsTopic: Bool = false) -> some View {
-        VStack(spacing: 0) {
+    /// Tells the user if a page could not be read.
+    @discardableResult
+    private func loaded(_ isLoaded: Bool) -> Bool {
+        if !isLoaded {
+            failure = CommandFailure("Couldn't load the done tasks", message: "Try again in a moment.")
+        }
+        return isLoaded
+    }
+
+    private func dividedRow(_ task: TaskItem, showsTopic: Bool = false) -> some View {
+        let topic = tasks.topic(task.topicID)
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if showsTopic {
-                    TopicDot(topic: task.topic)
-                        .help(task.topic?.name ?? "No topic")
+                    TopicDot(topic: topic)
+                        .help(topic?.name ?? "No topic")
                         .accessibilityElement()
-                        .accessibilityLabel(task.topic?.name ?? "No topic")
+                        .accessibilityLabel(topic?.name ?? "No topic")
                 }
                 row(task)
             }
@@ -169,47 +168,43 @@ struct TasksView: View {
         }
     }
 
-    private func row(_ task: TodoTask) -> some View {
-        TaskRow(task: task, today: today)
+    private func row(_ task: TaskItem) -> some View {
+        TaskRow(task: task, failure: $failure)
             .contextMenu {
-                Button("Edit…") { editing = task }
+                Button("Edit…") {
+                    $failure.attempt("Couldn't open the task") { try tasks.edit(task.id) }
+                }
                 if !task.isDone {
                     ForEach(DeadlinePreset.allCases) { preset in
-                        if DeadlinePreset.matching(task.deadline, now: today) != preset {
+                        if DeadlinePreset.matching(task.deadline, now: tasks.today, calendar: tasks.calendar) != preset {
                             Button("Move to \(preset.title)") {
-                                task.deadline = preset.date(from: .now)
-                                try? context.save()
+                                $failure.attempt("Couldn't move the task") {
+                                    try tasks.setDeadline(
+                                        preset.date(from: .now, calendar: tasks.calendar), of: task.id)
+                                }
                             }
                         }
                     }
                 }
-                Button("Delete", role: .destructive) { delete(task) }
+                Button("Delete", role: .destructive) {
+                    $failure.attempt("Couldn't delete the task") {
+                        try tasks.deleteTask(task.id, stopping: engine)
+                    }
+                }
             }
     }
 
     private var subtitle: String {
-        let open = tasks.filter { !$0.isDone }
-        let remaining = open.reduce(0) { $0 + max(0, $1.estimatedSessions - $1.actualSessions) }
-        return "\(open.count) open · \(remaining) ♪ left"
-    }
-
-    private func delete(_ task: TodoTask) {
-        if engine.currentTaskID == task.syncID {
-            engine.abandon()
-            engine.setCurrentTask(nil)
-        }
-        context.delete(task)
-        try? context.save()
+        let board = tasks.board
+        let open = board.overdue.count + board.today.count + board.tomorrow.count
+        return "\(open) open · \(board.remainingSessions) ♪ left"
     }
 }
 
 private struct NewTaskBar: View {
-    let filter: TopicFilter
-    let topics: [Topic]
-    /// Start of the current day, from the list; a new day resets the pick to Today.
-    let today: Date
+    @Binding var failure: CommandFailure?
 
-    @Environment(\.modelContext) private var context
+    @Environment(TaskStore.self) private var tasks
     @State private var title = ""
     @State private var estimate = 1
     @State private var day: DeadlinePreset = .today
@@ -217,9 +212,9 @@ private struct NewTaskBar: View {
     @AppStorage(NewTaskTopic.lastKey) private var lastTopicID = ""
 
     /// The filtered topic, or under All the one picked in the menu.
-    private var topic: Topic? {
-        if case .topic(let topic) = filter { return topic }
-        return NewTaskTopic.pick(from: topics, lastID: lastTopicID)
+    private var topic: TopicItem? {
+        if let id = tasks.filter.topicID { return tasks.topic(id) }
+        return NewTaskTopic.pick(from: tasks.topics, lastID: lastTopicID)
     }
 
     var body: some View {
@@ -231,17 +226,17 @@ private struct NewTaskBar: View {
         }
     }
 
-    private func bar(_ topic: Topic) -> some View {
+    private func bar(_ topic: TopicItem) -> some View {
         HStack(spacing: 10) {
             TextField("Add a task…", text: $title)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit(add)
-            if filter == .all {
+            if tasks.filter == .all {
                 Picker("Topic", selection: Binding(
-                    get: { topic.syncID.uuidString }, set: { lastTopicID = $0 }
+                    get: { topic.id }, set: { lastTopicID = $0.uuidString }
                 )) {
-                    ForEach(topics) { Text($0.name).tag($0.syncID.uuidString) }
+                    ForEach(tasks.topics) { Text($0.name).tag($0.id) }
                 }
                 .labelsHidden()
                 .frame(width: 130)
@@ -258,7 +253,8 @@ private struct NewTaskBar: View {
             Button("Add", action: add)
                 .disabled(trimmed.isEmpty)
         }
-        .onChange(of: today) { day = .today }
+        // A new day resets the pick to Today.
+        .onChange(of: tasks.today) { day = .today }
     }
 
     private var trimmed: String {
@@ -267,10 +263,14 @@ private struct NewTaskBar: View {
 
     private func add() {
         guard !trimmed.isEmpty, let topic else { return }
-        lastTopicID = topic.syncID.uuidString
-        let task = TodoTask(title: trimmed, estimatedSessions: estimate, topic: topic, deadline: day.date(from: .now))
-        context.insert(task)
-        try? context.save()
+        let isAdded = $failure.attempt("Couldn't add the task") {
+            try tasks.addTask(
+                title: trimmed, estimatedSessions: estimate, topicID: topic.id,
+                deadline: day.date(from: .now, calendar: tasks.calendar))
+        }
+        // What was typed stays for another try.
+        guard isAdded else { return }
+        lastTopicID = topic.id.uuidString
         title = ""
         estimate = 1
         focused = true
@@ -292,39 +292,39 @@ private struct DeadlinePicker: View {
 }
 
 private struct TaskRow: View {
-    let task: TodoTask
-    let today: Date
+    let task: TaskItem
+    /// Shown by the list, as the row may be gone with the task.
+    @Binding var failure: CommandFailure?
 
+    @Environment(TaskStore.self) private var tasks
     @Environment(TimerEngine.self) private var engine
     @State private var pendingSwitch: TaskSwitch?
 
-    private var isLocked: Bool { task.isLocked(now: today) }
-
     private var isCurrent: Bool {
-        engine.currentTaskID == task.syncID && engine.isActive && engine.phase == .focus
+        engine.currentTaskID == task.id && engine.isActive && engine.phase == .focus
     }
 
     var body: some View {
         HStack(spacing: 10) {
             Button {
-                // Re-checked here in case the day changed without the list redrawing (e.g. after sleep).
-                guard !task.isLocked() else { return }
-                withAnimation { task.setDone(!task.isDone) }
+                withAnimation {
+                    _ = $failure.attempt("Couldn't update the task") { try tasks.toggleDone(task) }
+                }
             } label: {
                 Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(task.isDone ? Color.green : Color.secondary)
                     .font(.title3)
             }
             .buttonStyle(.plain)
-            .disabled(isLocked)
-            .help(isLocked ? "Done tasks from a past day can't be reopened" : "")
+            .disabled(task.isLocked)
+            .help(task.isLocked ? "Done tasks from a past day can't be reopened" : "")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(task.title)
                     .strikethrough(task.isDone)
                     .foregroundStyle(task.isDone ? .secondary : .primary)
                 // Today and Tomorrow are already the section titles; only show odd deadlines.
-                if !task.isDone, DeadlinePreset.matching(task.deadline, now: today) == nil {
+                if !task.isDone, DeadlinePreset.matching(task.deadline, now: tasks.today, calendar: tasks.calendar) == nil {
                     DueLabel(deadline: task.deadline)
                 }
             }
@@ -341,7 +341,9 @@ private struct TaskRow: View {
 
             if !task.isDone {
                 Button {
-                    pendingSwitch = engine.requestSwitch(to: task.timerTask, startNow: true)
+                    $failure.attempt("Couldn't start the timer") {
+                        pendingSwitch = try engine.requestSwitch(to: task.timerTask, startNow: true)
+                    }
                 } label: {
                     Image(systemName: "play.fill")
                 }
@@ -353,13 +355,15 @@ private struct TaskRow: View {
         .padding(.vertical, 6)
         // The gap between the title and the badge opens the context menu too.
         .contentShape(Rectangle())
-        .taskSwitchConfirmation($pendingSwitch, engine: engine)
+        .taskSwitchConfirmation($pendingSwitch, engine: engine, failure: $failure)
     }
 }
 
 private struct TaskEditor: View {
-    @Bindable var task: TodoTask
+    let task: TaskItem
+    @Environment(TaskStore.self) private var tasks
     @Environment(\.dismiss) private var dismiss
+    @State private var failure: CommandFailure?
     @State private var title = ""
     @State private var estimate = 1
     /// Nil while the task's deadline is neither today nor tomorrow (overdue, none, legacy):
@@ -381,21 +385,21 @@ private struct TaskEditor: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    if day == nil, !task.isLocked() {
+                    if day == nil, !task.isLocked {
                         Text("Pick a day to move it")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
-            .disabled(task.isLocked())
+            .disabled(task.isLocked)
         }
         .formStyle(.grouped)
         .frame(width: 360)
         .onAppear {
             title = task.title
             estimate = task.estimatedSessions
-            day = DeadlinePreset.matching(task.deadline)
+            day = DeadlinePreset.matching(task.deadline, calendar: tasks.calendar)
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -403,16 +407,23 @@ private struct TaskEditor: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    task.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    task.estimatedSessions = estimate
-                    if !task.isLocked(), let deadline = DeadlinePreset.deadlineAfterEdit(original: task.deadline, picked: day) {
-                        task.deadline = deadline
-                    }
-                    dismiss()
+                    if $failure.attempt("Couldn't save the task", save) { dismiss() }
                 }
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .failureAlert($failure)
+    }
+
+    private func save() throws {
+        var changes = TaskChanges(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines), estimatedSessions: estimate)
+        if !task.isLocked,
+           let deadline = DeadlinePreset.deadlineAfterEdit(
+               original: task.deadline, picked: day, calendar: tasks.calendar) {
+            changes.deadline = .set(deadline)
+        }
+        try tasks.updateTask(task.id, changes)
     }
 }
 

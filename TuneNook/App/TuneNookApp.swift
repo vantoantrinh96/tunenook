@@ -58,9 +58,9 @@ struct TuneNookApp: App {
                     .environment(app.youTubeAccount)
                     .environment(app.youTubePlayer)
                     .environment(app.musicSearch)
+                    .environment(app.tasks)
                     .environment(app.progress)
                     .environment(\.stopMusic, app.stopMusic)
-                    .modelContainer(app.container)
             } else {
                 // macOS may open the windows of the last time again.
                 LaunchView(launch: launch)
@@ -80,7 +80,6 @@ struct TuneNookApp: App {
                     .environment(app.mcpServer)
                     .environment(app.syncController)
                     .environment(app.youTubeAccount)
-                    .modelContainer(app.container)
             } else {
                 LaunchView(launch: launch)
             }
