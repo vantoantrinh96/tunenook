@@ -362,6 +362,18 @@ mod tests {
         assert_eq!(names(&merge_at_t0(&[&a])), ["recent", "live"]);
     }
 
+    /// Exactly 90 days are not past the window, but for the rounding of seconds. Counted from 2001,
+    /// as in Swift, these are kept; counted from 1970 they would come out as longer.
+    #[test]
+    fn the_window_is_measured_in_seconds_since_2001() {
+        let now_ms = 274_754_462_299;
+        let ms = now_ms - 90 * DAY;
+        assert!(!is_past_window(ms, now_ms));
+        assert!(is_past_window(ms - 1, now_ms));
+        let since_1970 = now_ms as f64 / 1000.0 - ms as f64 / 1000.0;
+        assert!(since_1970 > TOMBSTONE_SECONDS);
+    }
+
     #[test]
     fn result_carries_identity() {
         let expected = DeviceSnapshot {
@@ -472,6 +484,7 @@ mod tests {
     #[test]
     fn tombstones_are_not_resolved() {
         let live_goal = goal(-DAY, "focus", 2, meta(0, "A"));
+        let earlier_goal = goal(-2 * DAY, "focus", 4, meta(0, "A"));
         let settings = [
             ("a", setting(Int(1), meta(0, "A"))),
             ("b", setting(Int(2), gone(0, "A"))),
@@ -480,7 +493,11 @@ mod tests {
             topics: vec![deleted("x"), live("live")],
             tasks: vec![task("t", Some("live"), gone(0, "A"))],
             sessions: vec![session("s", None, gone(0, "A"))],
-            goals: vec![goal(0, "focus", 3, gone(0, "A")), live_goal.clone()],
+            goals: vec![
+                goal(0, "focus", 3, gone(0, "A")),
+                live_goal.clone(),
+                earlier_goal.clone(),
+            ],
             unlocked_icons: vec!["note".to_owned(), "bolt".to_owned()],
             ..with_settings("A", settings)
         });
@@ -489,7 +506,7 @@ mod tests {
             tasks: vec![],
             sessions: vec![],
             settings: [("a".to_owned(), Int(1))].into(),
-            goals: vec![live_goal],
+            goals: vec![earlier_goal, live_goal],
             unlocked_icons: vec!["bolt".to_owned(), "note".to_owned()],
         };
         assert_eq!(state, expected);
@@ -592,7 +609,7 @@ mod tests {
                     }
                     let deleted = random.percent(if in_chain { 98 } else { 30 * (n.min(1)) });
                     let mut record = topic(&format!("topic {n}"), "n", stamp(random, deleted));
-                    // Topic 25 does not exist.
+                    // Topic 24 does not exist.
                     let into = if in_chain {
                         n - 1
                     } else {
@@ -625,12 +642,15 @@ mod tests {
             .collect()
     }
 
+    /// What `hops` gives for a loop: more than there are topics.
+    const LOOP: usize = 30;
+
     /// How many merges lead from the topic to where they end.
     fn hops(snapshot: &DeviceSnapshot, start: &str) -> usize {
         let find = |id: &str| snapshot.topics.iter().find(|t| t.id == id);
         let mut at = find(start);
         let mut hops = 0;
-        while let Some(topic) = at.filter(|t| t.meta.deleted && hops < 30) {
+        while let Some(topic) = at.filter(|t| t.meta.deleted && hops < LOOP) {
             at = topic.merged_into.as_deref().and_then(find);
             hops += 1;
         }
@@ -654,8 +674,15 @@ mod tests {
                 }
             }
         }
-        // The data is of use only if it has chains up to the limit and past it.
-        for expected in [(0, false), (0, true), (1, false), (16, false), (17, true)] {
+        // The data is of use only if it has chains up to the limit and past it, and loops.
+        for expected in [
+            (0, false),
+            (0, true),
+            (1, false),
+            (16, false),
+            (17, true),
+            (LOOP, true),
+        ] {
             assert!(seen.contains(&expected), "{expected:?} of {seen:?}");
         }
         assert!(!seen.contains(&(17, false)));

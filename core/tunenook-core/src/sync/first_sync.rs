@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::snapshot::{compare, same};
+use super::snapshot::{canonical, compare};
 use super::{DeviceSnapshot, SyncGoal, SyncMeta, SyncSetting, SyncValue};
 use crate::core::SettingKey;
 
@@ -62,8 +62,10 @@ pub fn differences(local: &DeviceSnapshot, remote: &DeviceSnapshot) -> Vec<Diffe
         .collect()
 }
 
-/// `local` with the chosen side's value for each difference, all stamped as changed here at `now_ms`,
-/// so that they win the merge that follows.
+/// `local` with the chosen side's value for each difference, all stamped as changed here at `now_ms`.
+/// So they win the merge that follows, unless the other side's stamp is later than `now_ms`, from a
+/// clock that is ahead, or is the same and from a larger device ID. Then its value wins, whatever
+/// was chosen, as in Swift.
 pub fn choose(
     use_this_device: bool,
     local: &DeviceSnapshot,
@@ -84,11 +86,15 @@ pub fn choose(
         };
         result.settings.insert(key.to_owned(), setting);
     }
+    // The first record of the day, as in Swift, even if it is a deleted one.
+    let mut places: HashMap<i64, usize> = HashMap::new();
+    for (place, goal) in local.goals.iter().enumerate() {
+        places.entry(goal.day_ms).or_insert(place);
+    }
     for (here, there) in differing_goals(local, remote) {
         let chosen = if use_this_device { here } else { there };
-        // The first record of the day, as in Swift, even if it is a deleted one.
-        let place = result.goals.iter_mut().find(|g| g.day_ms == here.day_ms);
-        if let Some(goal) = place {
+        let place = places.get(&here.day_ms).copied();
+        if let Some(goal) = place.and_then(|place| result.goals.get_mut(place)) {
             *goal = SyncGoal {
                 meta: meta.clone(),
                 ..chosen.clone()
@@ -108,25 +114,43 @@ fn differing_settings<'a>(
         .filter(|key| !known.contains(key))
         .collect();
     others.sort_by(|a, b| compare(a, b));
+    let (local, remote) = (Keys::new(&local.settings), Keys::new(&remote.settings));
     (known.into_iter().chain(others))
         .filter_map(|key| {
-            let (key, here) = find(&local.settings, key)?;
-            let (_, there) = find(&remote.settings, key)?;
+            let (key, here) = local.find(key)?;
+            let (_, there) = remote.find(key)?;
             let differ = !here.meta.deleted && !there.meta.deleted && !here.same_content(there);
             differ.then_some((key, here, there))
         })
         .collect()
 }
 
-/// The setting whose key is equal to `key` for Swift.
-fn find<'a>(
+/// Settings to look up by keys that are equal for Swift.
+struct Keys<'a> {
     settings: &'a BTreeMap<String, SyncSetting>,
-    key: &str,
-) -> Option<(&'a str, &'a SyncSetting)> {
-    let (key, setting) = settings
-        .get_key_value(key)
-        .or_else(|| settings.iter().find(|(other, _)| same(other, key)))?;
-    Some((key, setting))
+    /// The first of those that are equal.
+    by_canonical: HashMap<String, (&'a str, &'a SyncSetting)>,
+}
+
+impl<'a> Keys<'a> {
+    fn new(settings: &'a BTreeMap<String, SyncSetting>) -> Self {
+        let mut by_canonical = HashMap::with_capacity(settings.len());
+        for (key, setting) in settings {
+            (by_canonical.entry(canonical(key))).or_insert((key.as_str(), setting));
+        }
+        Self {
+            settings,
+            by_canonical,
+        }
+    }
+
+    /// The very key comes before one that is only equal to it.
+    fn find(&self, key: &str) -> Option<(&'a str, &'a SyncSetting)> {
+        match self.settings.get_key_value(key) {
+            Some((key, setting)) => Some((key, setting)),
+            None => self.by_canonical.get(&canonical(key)).copied(),
+        }
+    }
 }
 
 /// Both goals of each day, by day.
@@ -152,6 +176,8 @@ fn differing_goals<'a>(
 /// description, these check the key and the values behind it.
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
     use crate::store::DISTANT_PAST_MS;
     use crate::sync::merge;
@@ -292,5 +318,48 @@ mod tests {
         assert_eq!(Goal::from(&chosen.goals[0]), a_goal("sessions", 6));
         let merged = merge(&[&chosen, &remote], &chosen, NOW);
         assert_eq!(merged.settings[FOCUS].value, Int(25));
+    }
+
+    /// Of two keys equal to Swift the very one counts, then the first.
+    #[test]
+    fn keys_are_looked_up_as_swift_compares_them() {
+        let (composed, decomposed) = ("caf\u{E9}", "cafe\u{301}");
+        let with = |id: &str, settings: &[(&str, i64)]| DeviceSnapshot {
+            settings: (settings.iter())
+                .map(|(key, value)| ((*key).to_owned(), setting(Int(*value), untouched(id))))
+                .collect(),
+            ..snapshot(id)
+        };
+        let there = |here: &[(&str, i64)], there: &[(&str, i64)]| -> Vec<SyncValue> {
+            (differences(&with("A", here), &with("B", there)).into_iter())
+                .map(|difference| match difference {
+                    Difference::Setting { there, .. } => there,
+                    Difference::Goal { .. } => panic!("{difference:?}"),
+                })
+                .collect()
+        };
+        let both = [(decomposed, 2), (composed, 3)];
+        assert_eq!(there(&[(composed, 1)], &both), [Int(3)]);
+        assert_eq!(there(&[(decomposed, 1)], &both), [Int(2)]);
+        assert_eq!(there(&[(composed, 1)], &[(decomposed, 2)]), [Int(2)]);
+    }
+
+    /// Time that grew with the square of the number would be minutes here.
+    #[test]
+    fn many_settings_and_goals_are_compared_quickly() {
+        let many = |id: &str, prefix: &str, target: i64| DeviceSnapshot {
+            settings: (0..50_000)
+                .map(|n| (format!("{prefix}{n}"), setting(Int(n), untouched(id))))
+                .collect(),
+            goals: (0..50_000)
+                .map(|n| goal(n * DAY, "minutes", target, untouched(id)))
+                .collect(),
+            ..snapshot(id)
+        };
+        let (here, there) = (many("A", "a", 1), many("B", "b", 2));
+        let start = Instant::now();
+        assert_eq!(differences(&here, &there).len(), 50_000);
+        assert_eq!(choose(false, &here, &there, NOW).goals[49_999].target, 2);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }
