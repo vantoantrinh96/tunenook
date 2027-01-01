@@ -61,17 +61,22 @@ enum LegacyImporter {
     /// - Parameter oldStoreURL: nil if there is no such file. Then, and if it is empty, the baseline is left
     ///   out: compared with it, everything would count as deleted, on the other Macs too.
     static func run(
-        into store: CoreStore, defaults: LegacyDefaults, oldStoreURL: URL?, baselineURL: URL, now: Date
+        into store: CoreStore, defaults: LegacyDefaults, oldStoreURL: URL?, baselineURL: URL, temporaryURL: URL,
+        now: Date, isAnotherRunning: () -> Bool
     ) throws -> ImportReport {
-        guard let oldStoreURL else {
-            return try store.importLegacy(
-                legacyData(LegacyStore.Rows(), defaults: defaults, baseline: nil, now: now))
+        let data: LegacyData
+        if let oldStoreURL {
+            let baseline = try baseline(at: baselineURL)
+            data = try LegacyStore.read(at: oldStoreURL, baseline: baseline, temporaryURL: temporaryURL) { rows in
+                legacyData(
+                    rows ?? LegacyStore.Rows(), defaults: defaults, baseline: rows == nil ? nil : baseline, now: now)
+            }
+        } else {
+            data = legacyData(LegacyStore.Rows(), defaults: defaults, baseline: nil, now: now)
         }
-        let baseline = try baseline(at: baselineURL)
-        return try store.importLegacy(LegacyStore.read(at: oldStoreURL, baseline: baseline) { rows in
-            legacyData(
-                rows ?? LegacyStore.Rows(), defaults: defaults, baseline: rows == nil ? nil : baseline, now: now)
-        })
+        // Reading takes a while, and an earlier version started meanwhile may have changed what was read.
+        guard !isAnotherRunning() else { throw ImportProblem.otherInstance }
+        return try store.importLegacy(data)
     }
 
     /// Nil only if there is no such file. One that can't be read now may be readable later, while an import

@@ -8,6 +8,7 @@ struct TimerHero: View {
 
     @Environment(TimerEngine.self) private var engine
     @State private var failure: CommandFailure?
+    @State private var isAskingToDiscard = false
 
     var body: some View {
         HStack(spacing: 40) {
@@ -15,12 +16,38 @@ struct TimerHero: View {
                 .frame(width: ringSize, height: ringSize)
             VStack(alignment: .leading, spacing: 16) {
                 CurrentTask(failure: $failure)
-                controls
+                if let failure = engine.failure { TimerFailureNotice(failure: failure) }
+                if engine.isHoldingSession { heldControls } else { controls }
                 TodayCard()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .failureAlert($failure)
+        .discardConfirmation($isAskingToDiscard, engine: engine)
+    }
+
+    /// While a session is still to be saved there is nothing else the timer can do.
+    private var heldControls: some View {
+        HStack(spacing: 10) {
+            Button { engine.retrySaving() } label: {
+                Label("Try Again", systemImage: "arrow.clockwise")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(engine.phase.tint)
+            Button(role: .destructive) { isAskingToDiscard = true } label: {
+                Text("Discard…").frame(minHeight: 32)
+            }
+            .help("Lose this session and free the timer")
+        }
+        .controlSize(.large)
+    }
+
+    /// Ends the phase. If its session can't be saved, the user decides what becomes of it.
+    private func end(_ command: (TimerEngine) -> Void) {
+        command(engine)
+        isAskingToDiscard = engine.isHoldingSession
     }
 
     private var controls: some View {
@@ -35,9 +62,9 @@ struct TimerHero: View {
             .keyboardShortcut(toggleShortcut)
 
             if engine.phase.isBreak {
-                Button { attempt { $0.skipBreak() } } label: { Text("Skip").frame(minHeight: 32) }
+                Button { end { $0.skipBreak() } } label: { Text("Skip").frame(minHeight: 32) }
             } else if engine.isActive {
-                Button(role: .destructive) { attempt { $0.abandon() } } label: { Text("Stop").frame(minHeight: 32) }
+                Button(role: .destructive) { end { $0.abandon() } } label: { Text("Stop").frame(minHeight: 32) }
                     .help("Stop without counting this session")
             }
         }

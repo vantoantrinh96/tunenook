@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 import Testing
 @testable import TuneNook
 
@@ -276,10 +275,7 @@ struct TimerEngineTests {
 
     // MARK: The store
 
-    /// The engine and its settings, and a SwiftData store where nothing may arrive.
     @Test func theTimerRunsOnTheCoreAndRecordsTheSession() throws {
-        let old = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self, configurations: .init(isStoredInMemoryOnly: true))
         let (engine, recorder) = try makeEngine()
         let task = try engines.task("Write")
         let start = clock.now
@@ -294,7 +290,6 @@ struct TimerEngineTests {
         #expect(sessions.first?.startedAt == start)
         #expect(sessions.first?.completed == true)
         #expect(recorder.records.count == 1)
-        #expect(try old.mainContext.fetchCount(FetchDescriptor<FocusSession>()) == 0)
     }
 
     @Test func changingFocusMinutesInSettingsChangesTheNextPhase() throws {

@@ -12,7 +12,10 @@ struct AppPlace {
     var defaults: UserDefaults
     var locale: () -> CoreLocale = { .current }
     var now: () -> Date = Date.init
-    var isAnotherRunning: () -> Bool
+    /// Asked off the main actor too.
+    var isAnotherRunning: @Sendable () -> Bool
+    /// Where an import keeps its copy of the old store.
+    var temporaryURL: URL
 
     /// The user's own data. Never for tests, which share the container with the installed app.
     static func live() -> AppPlace {
@@ -22,10 +25,11 @@ struct AppPlace {
             baselineURL: URL.applicationSupportDirectory
                 .appendingPathComponent("TuneNook", isDirectory: true)
                 .appendingPathComponent("sync-baseline.json"),
-            defaults: .standard, isAnotherRunning: isAnotherTuneNookRunning)
+            defaults: .standard, isAnotherRunning: isAnotherTuneNookRunning,
+            temporaryURL: FileManager.default.temporaryDirectory)
     }
 
-    private static func isAnotherTuneNookRunning() -> Bool {
+    private nonisolated static func isAnotherTuneNookRunning() -> Bool {
         guard let id = Bundle.main.bundleIdentifier else { return false }
         let own = ProcessInfo.processInfo.processIdentifier
         return NSRunningApplication.runningApplications(withBundleIdentifier: id)
@@ -33,13 +37,22 @@ struct AppPlace {
     }
 }
 
+/// The updater as the launch needs it. The app's is `UpdaterController`.
+@MainActor
+protocol LaunchUpdater: AnyObject {
+    var canCheckForUpdates: Bool { get }
+    func checkForUpdates()
+}
+
 /// Opens the user's data, imports that of the earlier version if there is any, and only then builds the app.
 /// Until then nothing else may touch the store, so there is no timer, no sync and no MCP server.
 ///
-/// `App` is what the app runs on. Tests put something smaller in its place.
+/// The updater runs after a failure too, as a newer version may be the way out.
+///
+/// `App` is what the app runs on. Tests put something smaller in its place, and in that of the updater.
 @MainActor
 @Observable
-final class AppLaunch<App> {
+final class AppLaunch<App, Updater: LaunchUpdater> {
     private enum State {
         /// The data of the earlier version is being taken over. Once per user.
         case updating
@@ -48,10 +61,14 @@ final class AppLaunch<App> {
     }
 
     private var state = State.updating
+    /// Made when the first try is over, one way or the other, and kept from then on: a second one would be a
+    /// second Sparkle. Not before, so that no update gets in the way of an import.
+    private(set) var updater: Updater?
 
     @ObservationIgnored private let place: AppPlace
     @ObservationIgnored private let openOldStore: () throws -> ModelContainer
-    @ObservationIgnored private let build: (CoreStore, ModelContainer) -> App
+    @ObservationIgnored private let makeUpdater: () -> Updater
+    @ObservationIgnored private let build: (CoreStore, ModelContainer, Updater) -> App
     /// Kept between tries.
     @ObservationIgnored private var store: CoreStore?
 
@@ -60,10 +77,12 @@ final class AppLaunch<App> {
     init(
         place: AppPlace,
         openOldStore: @escaping () throws -> ModelContainer,
-        build: @escaping (CoreStore, ModelContainer) -> App
+        makeUpdater: @escaping () -> Updater,
+        build: @escaping (CoreStore, ModelContainer, Updater) -> App
     ) {
         self.place = place
         self.openOldStore = openOldStore
+        self.makeUpdater = makeUpdater
         self.build = build
     }
 
@@ -82,6 +101,9 @@ final class AppLaunch<App> {
     /// Done on return, unless there may be something to import.
     func start() {
         state = .updating
+        let isAnotherRunning = place.isAnotherRunning()
+        // Another one could be at an import right now.
+        if !isAnotherRunning { LegacyStore.removeLeftovers(in: place.temporaryURL) }
         let defaults = LegacyDefaults(place.defaults)
         let store: CoreStore
         do {
@@ -93,19 +115,21 @@ final class AppLaunch<App> {
             return fail(.opening(error, storeURL: place.storeURL))
         }
         // The other one may be the earlier version, which would go on writing to the old store.
-        guard !place.isAnotherRunning() else {
+        guard !isAnotherRunning else {
             return fail(ImportFailure(
                 cause: .alreadyRunning, detail: "another instance is running", oldStoreURL: place.oldStoreURL))
         }
         let (oldStoreURL, baselineURL, now) = (place.oldStoreURL, place.baselineURL, place.now())
+        let (temporaryURL, asksAgain) = (place.temporaryURL, place.isAnotherRunning)
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 ImportGate.run(
-                    store: store, defaults: defaults, oldStoreURL: oldStoreURL, baselineURL: baselineURL, now: now)
+                    store: store, defaults: defaults, oldStoreURL: oldStoreURL, baselineURL: baselineURL,
+                    temporaryURL: temporaryURL, now: now, isAnotherRunning: asksAgain)
             }.value
             switch result {
             case .ready: finish(store)
-            case .failed(let failure): state = .failed(failure)
+            case .failed(let failure): show(failure)
             }
         }
     }
@@ -128,11 +152,23 @@ final class AppLaunch<App> {
         } catch {
             DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
         }
-        state = .ready(build(store, container))
+        state = .ready(build(store, container, startedUpdater()))
     }
 
     private func fail(_ failure: ImportFailure) {
         DiagnosticLog.write(.system, "launch failed, \(failure.cause): \(failure.detail)")
+        show(failure)
+    }
+
+    private func show(_ failure: ImportFailure) {
+        _ = startedUpdater()
         state = .failed(failure)
+    }
+
+    private func startedUpdater() -> Updater {
+        if let updater { return updater }
+        let updater = makeUpdater()
+        self.updater = updater
+        return updater
     }
 }

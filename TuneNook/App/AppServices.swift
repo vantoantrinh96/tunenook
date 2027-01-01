@@ -13,7 +13,6 @@ final class AppServices {
     let radio: RadioPlayer
     let launchAtLogin = LaunchAtLogin()
     let hotKeys: HotKeyCenter
-    let updater: UpdaterController
     let mcpServer: MCPServerController
     let syncController: SyncController
     let youTubeAccount: YouTubeAccount
@@ -30,7 +29,10 @@ final class AppServices {
     private let nowPlaying: NowPlayingController
     private let wakeGuard: WakeGuard
 
-    init(store: CoreStore, container: ModelContainer, defaults: UserDefaults, baselineURL: URL) {
+    init(
+        store: CoreStore, container: ModelContainer, defaults: UserDefaults, baselineURL: URL,
+        notifications: NotificationService, updater: UpdaterController
+    ) {
         let localeObserver = CoreLocaleObserver(store: store)
         // For rows from before 0.9, which the MCP tools and sync still read.
         _ = try? SyncIDBackfill.run(in: container.mainContext)
@@ -40,14 +42,9 @@ final class AppServices {
         let tasks = TaskStore(store: store)
         let progress = ProgressStore(store: store)
         let engine = TimerEngine(store: store, settings: settings)
-        let radio = RadioPlayer(selectedID: settings.selectedStationID, onSelect: { [weak settings] id in
-            do {
-                try settings?.set(.selectedStationID, to: id)
-            } catch {
-                DiagnosticLog.write(.system, "store: could not save the station: \(error)")
-            }
+        let radio = RadioPlayer(selectedID: settings.selectedStationID, onSelect: { [weak settings] in
+            settings?.saveStation($0) ?? false
         })
-        let notifications = NotificationService()
         // Only for the MCP tools and sync, until Tasks 14 and 15: they still read and write the old defaults.
         let goalStore = GoalStore(defaults: defaults)
         let rewards = RewardStore(defaults: defaults)
@@ -88,7 +85,7 @@ final class AppServices {
             radio: radio, youtube: youTubePlayer, sources: musicSources,
             playBlockReason: { [weak wakeGuard] in wakeGuard?.playBlockReason })
         nowPlaying.start()
-        let updater = UpdaterController(engine: engine, notifications: notifications)
+        updater.follow(engine)
         let hotKeys = HotKeyCenter { [weak engine] in engine?.toggle() }
         let mcpTools = TuneNookTools(
             context: container.mainContext,
@@ -140,7 +137,6 @@ final class AppServices {
         self.engine = engine
         self.radio = radio
         self.hotKeys = hotKeys
-        self.updater = updater
         self.mcpServer = mcpServer
         self.syncController = syncController
         self.youTubeAccount = youTubeAccount

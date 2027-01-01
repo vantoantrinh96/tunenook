@@ -28,15 +28,21 @@ final class RadioPlayer {
     var outputVolume: Float { player.volume }
     var selectedStationID: String {
         didSet {
-            guard oldValue != selectedStationID else { return }
-            onSelect(selectedStationID)
+            guard oldValue != selectedStationID, !isGoingBack else { return }
+            guard onSelect(selectedStationID) else {
+                isGoingBack = true
+                selectedStationID = oldValue
+                isGoingBack = false
+                return
+            }
             if state != .stopped { play() }
         }
     }
 
-    /// Called with each station picked after the start, to save it. Never with the first station that
-    /// stands in while none is picked.
-    @ObservationIgnored private let onSelect: (String) -> Void
+    /// Called with each station picked after the start, to save it, and returns whether it was: if not, the
+    /// radio goes back to the one before. Never with the first station that stands in while none is picked.
+    @ObservationIgnored private let onSelect: (String) -> Bool
+    @ObservationIgnored private var isGoingBack = false
     /// Called when the radio is about to come on from off. Not for fades or station switches while on.
     @ObservationIgnored var onWillPlay: (() -> Void)?
     @ObservationIgnored private let player = AVPlayer()
@@ -50,7 +56,7 @@ final class RadioPlayer {
     init(
         stations: [RadioStation] = RadioStation.bundled(),
         selectedID: String? = nil,
-        onSelect: @escaping (String) -> Void = { _ in }
+        onSelect: @escaping (String) -> Bool = { _ in true }
     ) {
         self.stations = stations
         self.onSelect = onSelect
@@ -120,7 +126,8 @@ final class RadioPlayer {
         // Already on air: playing it again would undo a quieter break.
         if isOn, playingStationID == id, selectedStationID == id { return }
         selectedStationID = id
-        play()
+        // Not if it could not be saved.
+        if selectedStationID == id { play() }
     }
 
     /// Picks the next or previous station, wrapping around. Keeps playing if the radio is on.

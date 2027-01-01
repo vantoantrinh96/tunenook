@@ -36,11 +36,33 @@ enum LegacyStore {
         return attributes[.size] as? Int != 0
     }
 
+    private static let copyPrefix = "tunenook-import-"
+
+    /// Removes the copies left by an app that was quit during its import. Only for when no other one is at it.
+    static func removeLeftovers(in temporaryURL: URL) {
+        let files = FileManager.default
+        let folder = temporaryURL.path(percentEncoded: false)
+        for name in (try? files.contentsOfDirectory(atPath: folder)) ?? [] where name.hasPrefix(copyPrefix) {
+            let path = temporaryURL.appendingPathComponent(name).path(percentEncoded: false)
+            // Of the entry itself: a link is none of ours, wherever it leads.
+            guard let type = try? files.attributesOfItem(atPath: path)[.type] as? FileAttributeType,
+                  type == .typeDirectory else { continue }
+            do {
+                try files.removeItem(atPath: path)
+                DiagnosticLog.write(.system, "import: removed the copy of one that did not finish")
+            } catch {
+                DiagnosticLog.write(.system, "import: could not remove an old copy: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// Calls `body` with the rows of the store at `url`, which are gone once it returns. With nil if the
     /// file is an empty database: no version ever made its tables in it.
-    static func read<T>(at url: URL, baseline: Data?, _ body: (Rows?) throws -> T) throws -> T {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tunenook-import-\(UUID().uuidString)", isDirectory: true)
+    static func read<T>(
+        at url: URL, baseline: Data?, temporaryURL: URL, _ body: (Rows?) throws -> T
+    ) throws -> T {
+        let folder = temporaryURL
+            .appendingPathComponent("\(copyPrefix)\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let copy = try copyStore(at: url, to: folder)

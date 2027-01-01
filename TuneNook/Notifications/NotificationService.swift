@@ -12,6 +12,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     private nonisolated static let awayCategory = "tunenook.away"
     private nonisolated static let resumeAction = "resume"
     private nonisolated static let updateID = "tunenook.update"
+    private nonisolated static let notSavedID = "tunenook.not-saved"
 
     /// Called when the user taps "Resume Focus" on the away notification.
     var onResumeRequested: (() -> Void)?
@@ -74,6 +75,22 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         let id = "tunenook.phase-end.\(UUID().uuidString)"
         pendingPhaseEndID = id
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+    }
+
+    /// The system has shown that the phase is over by the time the app knows that it could not save it.
+    func notifyPhaseEndNotSaved(_ kind: SessionKind) {
+        if let id = pendingPhaseEndID { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+        cancel()
+        let content = UNMutableNotificationContent()
+        content.title = kind == .focus ? "Focus session not saved yet" : "Break not saved yet"
+        content.body = "TuneNook keeps trying. Leave it open until then."
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: Self.notSavedID, content: content, trigger: nil))
+    }
+
+    func clearNotSaved() {
+        center.removeDeliveredNotifications(withIdentifiers: [Self.notSavedID])
+        center.removePendingNotificationRequests(withIdentifiers: [Self.notSavedID])
     }
 
     func notifyGoalReached(streak: Int) {

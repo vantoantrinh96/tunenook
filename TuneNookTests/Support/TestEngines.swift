@@ -9,6 +9,9 @@ final class TestEngines {
     /// The store of the last timer made.
     var store: CoreStore { stores.last!.store }
 
+    /// Another connection to that store.
+    func otherConnection() throws -> OtherConnection { try OtherConnection(to: stores.last!.url) }
+
     func make(
         _ settings: TimerSettings = TimerSettings(), locale: CoreLocale = .utc, clock: @escaping () -> Date
     ) throws -> TimerEngine {

@@ -4,20 +4,23 @@ import SwiftUI
 
 struct TuneNookApp: App {
     private let systemEventLog: SystemEventLog
-    private let launchWindow: LaunchWindow<AppServices>
-    @State private var launch: AppLaunch<AppServices>
+    private let launchWindow: LaunchWindow<AppServices, UpdaterController>
+    @State private var launch: AppLaunch<AppServices, UpdaterController>
 
     init() {
         let systemEventLog = SystemEventLog()
         systemEventLog.start()
         DiagnosticLog.write(.system, "core \(CoreInfo.version)")
         let place = AppPlace.live()
+        let notifications = NotificationService()
         let launch = AppLaunch(
             place: place,
             openOldStore: { try ModelContainer(for: Topic.self, TodoTask.self, FocusSession.self) },
-            build: { store, container in
+            makeUpdater: { UpdaterController(notifications: notifications) },
+            build: { store, container, updater in
                 AppServices(
-                    store: store, container: container, defaults: place.defaults, baselineURL: place.baselineURL)
+                    store: store, container: container, defaults: place.defaults, baselineURL: place.baselineURL,
+                    notifications: notifications, updater: updater)
             })
         launch.start()
         self.systemEventLog = systemEventLog
@@ -27,13 +30,18 @@ struct TuneNookApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            if let app = launch.app {
+            if let app = launch.app, let updater = launch.updater {
                 MenuBarMenu()
-                    .environment(app.updater)
+                    .environment(app.engine)
+                    .environment(updater)
                     .environment(app.syncController)
             } else {
-                // Without the data there is nothing to do here but to get back to the window.
+                // Without the data there is little to do here.
                 Button("Show TuneNook", action: launchWindow.show)
+                if let updater = launch.updater {
+                    Button("Check for Updates…") { updater.checkForUpdates() }
+                        .disabled(!updater.canCheckForUpdates)
+                }
                 Divider()
                 Button("Quit TuneNook") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
@@ -69,14 +77,14 @@ struct TuneNookApp: App {
         .defaultSize(width: 1000, height: 820)
 
         Settings {
-            if let app = launch.app {
+            if let app = launch.app, let updater = launch.updater {
                 SettingsView()
                     .environment(app.radio)
                     .environment(app.musicSources)
                     .environment(app.settings)
                     .environment(app.launchAtLogin)
                     .environment(app.hotKeys)
-                    .environment(app.updater)
+                    .environment(updater)
                     .environment(app.mcpServer)
                     .environment(app.syncController)
                     .environment(app.youTubeAccount)

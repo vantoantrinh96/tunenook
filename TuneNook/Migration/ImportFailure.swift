@@ -10,6 +10,8 @@ enum ImportProblem: Error, Equatable {
     case newerVersion
     /// SwiftData left some out.
     case rowsMissing(expected: String, found: String)
+    /// Another copy of the app was started meanwhile, and may have changed the old store since it was read.
+    case otherInstance
 }
 
 /// Why TuneNook can't start with the user's data, for `ImportFailedView`: mostly because that of the earlier
@@ -49,6 +51,7 @@ struct ImportFailure: Equatable, Sendable {
         case ImportProblem.newerVersion: (cause, detail) = (.newerVersion, "unknown columns")
         case ImportProblem.rowsMissing(let expected, let found):
             (cause, detail) = (.rejected, "the file has \(expected), but \(found) could be read")
+        case ImportProblem.otherInstance: (cause, detail) = (.alreadyRunning, "another instance is running")
         case CoreStoreError.importFailed(let reason), CoreStoreError.invalid(let reason):
             (cause, detail) = (.rejected, reason)
         case CoreStoreError.schemaTooNew: (cause, detail) = (.newerVersion, "a newer store")

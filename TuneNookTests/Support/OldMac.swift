@@ -15,6 +15,8 @@ final class OldMac {
     var baselineURL: URL { folder.appendingPathComponent("sync-baseline.json") }
     /// Where the core store goes.
     var newStoreURL: URL { root.appendingPathComponent("new/tunenook.sqlite") }
+    /// Where an import keeps its copy.
+    var temporaryURL: URL { root.appendingPathComponent("temporary", isDirectory: true) }
     private let root: URL
 
     /// With the files of a fixture, or none.
@@ -22,7 +24,7 @@ final class OldMac {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("tunenook-tests-\(UUID().uuidString)", isDirectory: true)
         folder = root.appendingPathComponent("old", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: temporaryURL, withIntermediateDirectories: true)
         guard let fixture else {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             return
@@ -60,10 +62,12 @@ final class OldMac {
         return failure
     }
 
-    func run(_ store: CoreStore, now: Date = importTime) -> ImportGate.Result {
+    func run(
+        _ store: CoreStore, now: Date = importTime, isAnotherRunning: () -> Bool = { false }
+    ) -> ImportGate.Result {
         ImportGate.run(
             store: store, defaults: LegacyDefaults(defaults), oldStoreURL: storeURL, baselineURL: baselineURL,
-            now: now)
+            temporaryURL: temporaryURL, now: now, isAnotherRunning: isAnotherRunning)
     }
 
     /// An open and already filled core store.

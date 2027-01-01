@@ -579,4 +579,31 @@ struct LegacyImportTests {
         #expect(withoutFile.oldFiles == nil)
         #expect(!ImportFailure(cause: .rejected, detail: "", oldStoreURL: nil).nextStep.contains("file"))
     }
+
+    /// The one before the copy is made is `AppLaunch`'s.
+    @Test func anInstanceStartedDuringTheImportStopsIt() throws {
+        let mac = try OldMac("legacy")
+        let store = try mac.open()
+        var copies: [String] = []
+        let result = mac.run(store, isAnotherRunning: {
+            // Asked once the copy is read and gone.
+            copies = (try? FileManager.default.contentsOfDirectory(atPath: mac.temporaryURL.path)) ?? ["?"]
+            return true
+        })
+        guard case .failed(let failure) = result else {
+            Issue.record("it was imported")
+            return
+        }
+        #expect(failure.cause == .alreadyRunning && copies.isEmpty)
+        try store.expectNothing()
+        #expect(mac.run(store) == .ready)
+    }
+
+    @Test(arguments: ["music.breakStationID", "radio.selectedStationID"])
+    func anEmptyStationIsImportedAsNone(key: String) throws {
+        let mac = try OldMac("legacy")
+        mac.defaults.set("", forKey: key)
+        let settings = try mac.imported().settings()
+        #expect((key == "music.breakStationID" ? settings.breakStationID : settings.selectedStationID) == nil)
+    }
 }

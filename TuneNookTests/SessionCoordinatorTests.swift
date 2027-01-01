@@ -7,10 +7,14 @@ private final class NotificationSpy: SessionNotifications {
     var scheduled: [String?] = []
     var cancels = 0
     var streaks: [Int] = []
+    var notSaved: [SessionKind] = []
+    var clears = 0
 
     func schedulePhaseEnd(_ kind: SessionKind, at date: Date, taskTitle: String?) { scheduled.append(taskTitle) }
     func cancel() { cancels += 1 }
     func notifyGoalReached(streak: Int) { streaks.append(streak) }
+    func notifyPhaseEndNotSaved(_ kind: SessionKind) { notSaved.append(kind) }
+    func clearNotSaved() { clears += 1 }
 }
 
 @MainActor
@@ -94,5 +98,35 @@ struct SessionCoordinatorTests {
         clock.advance(minutes: 5)
         engine.tick()
         #expect(youtube.volume == 1)
+    }
+
+    @Test func aPhaseEndThatIsNotSavedIsNotAnnouncedAsDone() throws {
+        let other = try OtherConnection(to: temporary.url)
+        engine.start()
+        clock.advance(minutes: 25)
+        try other.lock()
+        engine.tick()
+        engine.retrySaving()
+        #expect(notifications.notSaved == [.focus])
+        #expect(shown.celebrations.isEmpty && notifications.clears == 0)
+        #expect(youtube.volume == 1)
+
+        try other.unlock()
+        engine.retrySaving()
+        #expect(notifications.clears == 1)
+        #expect(!shown.celebrations.isEmpty)
+        #expect(youtube.volume == MusicRules.breakVolume)
+    }
+
+    @Test func aStopThatIsNotSavedTakesTheAnnouncementBackAndDiscardingStopsTheMusic() async throws {
+        let other = try OtherConnection(to: temporary.url)
+        engine.start()
+        try other.lock()
+        engine.abandon()
+        #expect(notifications.cancels == 1)
+        #expect(notifications.notSaved.isEmpty)
+        engine.discardSession()
+        #expect(await eventually { !youtube.isPlaying })
+        #expect(shown.celebrations.isEmpty)
     }
 }

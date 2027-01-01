@@ -7,6 +7,7 @@ import Testing
 /// told otherwise.
 final class TemporaryStore {
     let store: CoreStore
+    let url: URL
     private let folder: URL
 
     init(
@@ -14,8 +15,9 @@ final class TemporaryStore {
     ) throws {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("tunenook-tests-\(UUID().uuidString)", isDirectory: true)
+        url = folder.appendingPathComponent("tunenook.sqlite")
         store = try CoreStore(
-            path: folder.appendingPathComponent("tunenook.sqlite"), deviceID: deviceID, locale: locale, now: now,
+            path: url, deviceID: deviceID, locale: locale, now: now,
             hooks: hooks)
     }
 

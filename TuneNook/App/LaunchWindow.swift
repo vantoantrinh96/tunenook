@@ -2,12 +2,15 @@ import AppKit
 import SwiftUI
 
 /// What there is to see until the app has its data: that it is being updated, or why it can't be.
-struct LaunchView<App>: View {
-    let launch: AppLaunch<App>
+struct LaunchView<App, Updater: LaunchUpdater>: View {
+    let launch: AppLaunch<App, Updater>
 
     var body: some View {
         if let failure = launch.failure {
-            ImportFailedView(failure: failure, onRetry: launch.retry, onQuit: { NSApp.terminate(nil) })
+            ImportFailedView(
+                failure: failure, canCheckForUpdates: launch.updater?.canCheckForUpdates == true,
+                onCheckForUpdates: { launch.updater?.checkForUpdates() },
+                onRetry: launch.retry, onQuit: { NSApp.terminate(nil) })
         } else if launch.isUpdating {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
@@ -22,13 +25,13 @@ struct LaunchView<App>: View {
 /// Shows `LaunchView` in a window of its own while the launch is not done. The app starts without any window
 /// and SwiftUI can only open one from a view, so this one is AppKit's.
 @MainActor
-final class LaunchWindow<App> {
-    private let launch: AppLaunch<App>
+final class LaunchWindow<App, Updater: LaunchUpdater> {
+    private let launch: AppLaunch<App, Updater>
     private var window: NSWindow?
     /// An update shorter than this shows nothing.
     private static var patience: Duration { .milliseconds(300) }
 
-    init(launch: AppLaunch<App>) {
+    init(launch: AppLaunch<App, Updater>) {
         self.launch = launch
         follow()
         Task { [weak self] in

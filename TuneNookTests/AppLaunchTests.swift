@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 import Testing
 @testable import TuneNook
@@ -9,11 +10,26 @@ struct AppLaunchTests {
     struct App {
         let store: CoreStore
         let container: ModelContainer
+        let updater: Updater
     }
+
+    final class Updater: LaunchUpdater {
+        let canCheckForUpdates = true
+        var checks = 0
+        func checkForUpdates() { checks += 1 }
+    }
+
+    typealias Launch = AppLaunch<App, Updater>
 
     @MainActor
     final class World {
-        var isAnotherRunning = false
+        /// Asked off the main actor too.
+        let another = OSAllocatedUnfairLock(initialState: false)
+        var isAnotherRunning: Bool {
+            get { another.withLock { $0 } }
+            set { another.withLock { $0 = newValue } }
+        }
+        var updaters = 0
         var built = 0
         /// Thrown by the SwiftData store, once.
         var containerError: (any Error)?
@@ -21,13 +37,14 @@ struct AppLaunchTests {
 
     let world = World()
 
-    private func makeLaunch(_ mac: OldMac) -> AppLaunch<App> {
-        let world = world
+    private func makeLaunch(_ mac: OldMac) -> Launch {
+        let (world, another) = (world, world.another)
         return AppLaunch(
             place: AppPlace(
                 storeURL: mac.newStoreURL, oldStoreURL: mac.storeURL, baselineURL: mac.baselineURL,
                 defaults: mac.defaults, locale: { .utc }, now: { importTime },
-                isAnotherRunning: { world.isAnotherRunning }),
+                isAnotherRunning: { another.withLock { $0 } },
+                temporaryURL: mac.temporaryURL),
             openOldStore: {
                 if let error = world.containerError {
                     world.containerError = nil
@@ -37,13 +54,17 @@ struct AppLaunchTests {
                     for: Topic.self, TodoTask.self, FocusSession.self,
                     configurations: .init(isStoredInMemoryOnly: true))
             },
-            build: { store, container in
+            makeUpdater: {
+                world.updaters += 1
+                return Updater()
+            },
+            build: { store, container, updater in
                 world.built += 1
-                return App(store: store, container: container)
+                return App(store: store, container: container, updater: updater)
             })
     }
 
-    private func started(_ mac: OldMac) async -> AppLaunch<App> {
+    private func started(_ mac: OldMac) async -> Launch {
         let launch = makeLaunch(mac)
         launch.start()
         #expect(await eventually { !launch.isUpdating })
@@ -163,5 +184,59 @@ struct AppLaunchTests {
         #expect(try store.rewardState().unlockedIDs.contains("timer"))
         // Nothing is left that the first session could celebrate.
         #expect(try store.unlockEarned(now: importTime).isEmpty)
+    }
+
+    @Test func aFailedLaunchCanStillBeUpdated() async throws {
+        world.isAnotherRunning = true
+        let launch = await started(try OldMac("legacy"))
+        #expect(launch.failure != nil)
+        let updater = try #require(launch.updater)
+        #expect(updater.canCheckForUpdates)
+        // As the button and the menu do.
+        updater.checkForUpdates()
+        #expect(updater.checks == 1)
+
+        // The app gets the same one: two would be two of Sparkle.
+        launch.retry()
+        #expect(launch.failure != nil)
+        world.isAnotherRunning = false
+        launch.retry()
+        #expect(await eventually { launch.app != nil })
+        #expect(launch.app?.updater === updater && launch.updater === updater)
+        #expect(world.updaters == 1)
+    }
+
+    @Test func theUpdaterStaysOutOfTheImport() async throws {
+        let launch = makeLaunch(try OldMac("legacy"))
+        launch.start()
+        #expect(launch.isUpdating && launch.updater == nil)
+        #expect(await eventually { launch.app != nil })
+        #expect(world.updaters == 1)
+    }
+
+    @Test func copiesOfAnImportThatDidNotFinishAreRemoved() async throws {
+        let mac = try OldMac("legacy"), files = FileManager.default
+        let copy = mac.temporaryURL.appendingPathComponent("tunenook-import-1", isDirectory: true)
+        let other = mac.temporaryURL.appendingPathComponent("other", isDirectory: true)
+        let outside = mac.folder.deletingLastPathComponent().appendingPathComponent("outside", isDirectory: true)
+        for folder in [copy, other, outside] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: folder.appendingPathComponent("default.store"))
+        }
+        // Neither what a link in the copy leads to nor a link in its place is ours.
+        try files.createSymbolicLink(at: copy.appendingPathComponent("link"), withDestinationURL: outside)
+        let link = mac.temporaryURL.appendingPathComponent("tunenook-import-2")
+        try files.createSymbolicLink(at: link, withDestinationURL: outside)
+
+        // Another instance may be using it.
+        world.isAnotherRunning = true
+        let launch = await started(mac)
+        #expect(files.fileExists(atPath: copy.path))
+
+        world.isAnotherRunning = false
+        launch.retry()
+        #expect(await eventually { launch.app != nil })
+        #expect(try Set(files.contentsOfDirectory(atPath: mac.temporaryURL.path)) == ["other", "tunenook-import-2"])
+        #expect(try files.contentsOfDirectory(atPath: outside.path) == ["default.store"])
     }
 }

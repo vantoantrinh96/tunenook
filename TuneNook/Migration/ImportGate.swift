@@ -25,8 +25,11 @@ enum ImportGate {
             path: path, deviceID: defaults.deviceID ?? UUID().uuidString, locale: locale, now: now)
     }
 
+    /// - Parameter temporaryURL: where the old store is copied to.
+    /// - Parameter isAnotherRunning: asked last thing before the new store is written to.
     static func run(
-        store: CoreStore, defaults: LegacyDefaults, oldStoreURL: URL, baselineURL: URL, now: Date
+        store: CoreStore, defaults: LegacyDefaults, oldStoreURL: URL, baselineURL: URL, temporaryURL: URL,
+        now: Date, isAnotherRunning: () -> Bool
     ) -> Result {
         // Until it is known that there is none.
         var oldFile: URL? = oldStoreURL
@@ -43,12 +46,14 @@ enum ImportGate {
                 oldFile = nil
             }
             guard oldFile != nil || defaults.hasData else {
+                guard !isAnotherRunning() else { throw ImportProblem.otherInstance }
                 try store.markFreshInstall(now: now)
                 DiagnosticLog.write(.system, "import: no earlier data")
                 return .ready
             }
             let report = try LegacyImporter.run(
-                into: store, defaults: defaults, oldStoreURL: oldFile, baselineURL: baselineURL, now: now)
+                into: store, defaults: defaults, oldStoreURL: oldFile, baselineURL: baselineURL,
+                temporaryURL: temporaryURL, now: now, isAnotherRunning: isAnotherRunning)
             DiagnosticLog.write(.system, "import: \(report)")
             return .ready
         } catch {

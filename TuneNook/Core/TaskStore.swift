@@ -285,7 +285,7 @@ extension TaskStore {
             try delete()
         } catch {
             guard error == .taskInUse else { throw error }
-            engine.abandon()
+            try engine.attempt { $0.abandon() }
             try delete()
         }
         guard isTimersTask else { return }

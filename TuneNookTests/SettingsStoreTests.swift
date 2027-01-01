@@ -130,7 +130,7 @@ struct SettingsStoreTests {
         }
         return RadioPlayer(
             stations: stations, selectedID: settings.selectedStationID,
-            onSelect: { [settings] in try? settings.set(.selectedStationID, to: $0) })
+            onSelect: { [settings] in settings.saveStation($0) })
     }
 
     @Test func noStationMeansTheFallbackAndIsNotWrittenBack() throws {
@@ -183,5 +183,29 @@ struct SettingsStoreTests {
         settings.goalBinding.target.wrappedValue = 5
         #expect(try store.goal() == DailyGoal(kind: .sessions, target: 5))
         #expect(settings.goalBinding.wrappedValue == settings.goal)
+    }
+
+    @Test func aStationThatIsRefusedIsNotSelected() throws {
+        let radio = makeRadio()
+        radio.selectStation(offset: 1)
+        #expect(radio.selectedStationID == "b")
+        let gone = RadioPlayer(
+            stations: radio.stations, selectedID: settings.selectedStationID, onSelect: { _ in false })
+        gone.selectedStationID = "a"
+        #expect(gone.selectedStationID == "b")
+        // Nor does it play, instead of the one that was asked for.
+        gone.pick("a")
+        #expect(gone.selectedStationID == "b" && !gone.isOn)
+        #expect(!settings.saveStation(""))
+        #expect(try store.settings().selectedStationID == "b")
+    }
+
+    @Test func anEmptyStationIsRefused() throws {
+        for setting in [SettingsStore.Setting<String?>.breakStationID, .selectedStationID] {
+            #expect { try settings.set(setting, to: "") } throws: {
+                if case CoreStoreError.invalid = $0 { true } else { false }
+            }
+        }
+        #expect(settings.breakStationID == nil && settings.selectedStationID == nil)
     }
 }

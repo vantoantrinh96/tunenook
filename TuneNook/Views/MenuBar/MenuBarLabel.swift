@@ -25,9 +25,14 @@ struct MenuBarLabel: View {
         "\(engine.remaining.clockString)\(engine.isPaused ? " ⏸" : "")"
     }
 
+    private var activeSymbol: String {
+        if engine.isHoldingSession { return "exclamationmark.triangle.fill" }
+        return engine.phase.isBreak ? "cup.and.saucer.fill" : settings.rewardState.selectedIcon.symbol
+    }
+
     private func renderedActiveLabel() -> NSImage? {
         let content = HStack(spacing: 4) {
-            Image(systemName: engine.phase.isBreak ? "cup.and.saucer.fill" : settings.rewardState.selectedIcon.symbol)
+            Image(systemName: activeSymbol)
             Text(activeText)
                 .monospacedDigit()
         }

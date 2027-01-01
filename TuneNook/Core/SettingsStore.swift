@@ -113,6 +113,18 @@ final class SettingsStore {
         refreshRewards()
     }
 
+    /// Saves the station picked for the radio.
+    /// - Returns: whether the store took it.
+    func saveStation(_ id: String) -> Bool {
+        do {
+            try set(.selectedStationID, to: id)
+            return true
+        } catch {
+            DiagnosticLog.write(.system, "store: could not save the station: \(error)")
+            return false
+        }
+    }
+
     /// Runs a change a control asks for. If it fails, `failure` says so and the control shows the old value.
     func attempt(_ title: String, _ change: () throws -> Void) {
         let failure = Binding(get: { self.failure }, set: { self.failure = $0 })

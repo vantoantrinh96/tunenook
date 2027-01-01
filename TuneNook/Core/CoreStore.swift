@@ -319,6 +319,11 @@ final class CoreStore: Sendable {
         try timer { try $0.timerAbandon(nowMs: now.milliseconds) }
     }
 
+    /// Stops the current phase and throws its session away, without touching the store.
+    func timerDiscard(now: Date) throws(CoreStoreError) -> StoreTimerOutcome {
+        try timer { $0.timerDiscard(nowMs: now.milliseconds) }
+    }
+
     /// Ends a break early and moves on to focus.
     func timerSkipBreak(now: Date) throws(CoreStoreError) -> StoreTimerOutcome {
         try timer { try $0.timerSkipBreak(nowMs: now.milliseconds) }
