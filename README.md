@@ -114,7 +114,7 @@ Work on a branch, push it and open a pull request into `main`. A ruleset enforce
    - [Gitleaks](https://github.com/gitleaks/gitleaks) checks the whole git history for secrets.
    - [Semgrep](https://semgrep.dev) checks the code with the Swift, Rust, secrets and GitHub Actions rule packs.
    - [cargo-audit](https://github.com/rustsec/rustsec) checks `core/Cargo.lock` for known vulnerabilities.
-2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy and runs its tests.
+2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy, runs its tests and reports benchmark timings for information.
 3. **Test** (macOS): fails when Security scan or Core fails. Otherwise it builds the core, generates the project with XcodeGen and runs the test suite.
 
 ### Versioning
@@ -143,15 +143,15 @@ TuneNook/
   App/            App entry, scenes, SessionCoordinator (timer events → data, rewards, music)
   Core/           Swift side of the Rust core
   Models/         SwiftData models: Topic, TodoTask, FocusSession
-  Timer/          TimerEngine (state machine) and TimerSettings
+  Timer/          TimerEngine (the app's view of the core's timer state machine) and TimerSettings
   Progress/       Daily goals, focus-day calendar, streak & heatmap stats, weekly totals & estimate accuracy
-  Rewards/        Icon unlocks, celebration rules and the overlay
-  Audio/          RadioPlayer (AVPlayer), stations and music rules
+  Rewards/        Menu bar icons, celebrations and the overlay (the rules are in the core)
+  Audio/          RadioPlayer (AVPlayer), stations and carrying out the core's music rules
   System/         Launch at login, global shortcut, away detection
   Notifications/  Phase-end, goal and away notifications
   Views/          Menu bar menu, main window (Focus, Tasks and Progress), settings
   Resources/      stations.json, Assets.xcassets (app icon)
-core/             Shared Rust core: tunenook-core (logic) and tunenook-ffi (UniFFI bridge to Swift)
+core/             Shared Rust core: tunenook-core (timer, music and reward rules) and tunenook-ffi (UniFFI bridge to Swift)
 TuneNookTests/    Timer, streak, estimate, reward and music rule tests (Swift Testing)
 design/           App icon source (SVG)
 scripts/          Rust core build, release versioning, disk image packaging, app icon rendering

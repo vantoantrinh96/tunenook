@@ -12,6 +12,7 @@
 
 mod music;
 mod rewards;
+mod timer;
 
 uniffi::setup_scaffolding!();
 

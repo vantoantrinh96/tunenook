@@ -61,7 +61,7 @@ jobs:
     needs: security
     # The core is portable Rust, so it is checked on the cheaper Linux runner.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         # rustup reads rust-toolchain.toml only from inside core/.
@@ -87,6 +87,20 @@ jobs:
 
       - name: Test
         run: cargo test --locked -p tunenook-core -p tunenook-ffi
+
+      - name: Benchmark
+        # For information only: timings on a shared runner vary too much to fail a build.
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          cargo bench --locked --bench timer -- --quick | tee "$RUNNER_TEMP/bench.txt"
+          {
+            echo '### Core benchmarks'
+            echo '```'
+            grep 'time:' "$RUNNER_TEMP/bench.txt" || echo 'no results'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   test:
     name: Test

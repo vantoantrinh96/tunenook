@@ -1,3 +1,4 @@
+import class CoreBindings.TimerCore
 import Foundation
 import Testing
 @testable import TuneNook
@@ -206,6 +207,156 @@ struct TimerEngineTests {
         #expect(engine.phase == .shortBreak)
         #expect(engine.isRunning)
     }
+
+    @Test func unknownTimeZoneFallsBackToUTC() {
+        let clock = self.clock
+        let settings = self.settings
+        // A fixed offset whose name isn't in the time zone database.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 12_345)!
+        #expect(throws: (any Error).self) {
+            try TimerCore(timeZone: calendar.timeZone.identifier, nowMs: 0)
+        }
+        let engine = TimerEngine(clock: { clock.now }, settings: { settings }, calendar: calendar)
+        engine.start()
+        clock.advance(minutes: 25)
+        engine.tick()
+
+        #expect(engine.phase == .shortBreak)
+    }
+
+    @Test func deselectedTaskIsNotRecorded() {
+        let (engine, recorder) = makeEngine()
+        engine.start(task: TodoTask(title: "Write", estimatedSessions: 1))
+        engine.currentTask = nil
+        clock.advance(minutes: 25)
+        engine.tick()
+
+        #expect(recorder.records.count == 1)
+        #expect(recorder.records[0].completed)
+        #expect(recorder.records[0].task == nil)
+    }
+
+    @Test func pickingTaskAfterDeselectingKeepsTimer() {
+        let (engine, recorder) = makeEngine()
+        let second = TodoTask(title: "Review", estimatedSessions: 1)
+        engine.start(task: TodoTask(title: "Write", estimatedSessions: 1))
+        engine.currentTask = nil
+        engine.selectTask(second)
+
+        #expect(engine.isRunning)
+        #expect(engine.currentTask === second)
+        #expect(recorder.records.isEmpty)
+    }
+
+    @Test(arguments: [
+        Date.distantPast,
+        Date(timeIntervalSince1970: -.greatestFiniteMagnitude),
+        Date(timeIntervalSince1970: -.infinity),
+    ])
+    func pauseBackdatedTooFarStopsAtTheStartOfTheRun(date: Date) {
+        let (engine, _) = makeEngine()
+        engine.start()
+        clock.advance(minutes: 10)
+        engine.pause(asOf: date)
+
+        #expect(engine.isPaused)
+        #expect(engine.remaining == 25 * 60)
+    }
+
+    @Test(arguments: [
+        Date.distantFuture,
+        Date(timeIntervalSince1970: .greatestFiniteMagnitude),
+        Date(timeIntervalSince1970: .infinity),
+        Date(timeIntervalSince1970: .nan),
+    ])
+    func pauseDatedInTheFuturePausesNow(date: Date) {
+        let (engine, _) = makeEngine()
+        engine.start()
+        clock.advance(minutes: 10)
+        engine.pause(asOf: date)
+
+        #expect(engine.isPaused)
+        #expect(engine.remaining == 15 * 60)
+    }
+
+    // MARK: Callbacks
+
+    /// Logs every callback in order, with what the engine shows while it runs.
+    func logCallbacks(of engine: TimerEngine) -> CallbackLog {
+        let log = CallbackLog()
+        engine.onRunningScheduled = { [unowned engine] kind, _ in
+            log.entries.append(.scheduled(kind, currentTask: engine.currentTask?.title))
+        }
+        engine.onRunningCancelled = { [unowned engine] in
+            log.entries.append(.cancelled(isPaused: engine.isPaused))
+        }
+        engine.onSessionEnded = { [unowned engine] record in
+            log.entries.append(.ended(
+                record.kind, completed: record.completed, task: record.task?.title,
+                currentTask: engine.currentTask?.title))
+        }
+        return log
+    }
+
+    @Test func switchingFocusReportsTheOldTaskBeforeTheNewOneStarts() {
+        let (engine, _) = makeEngine()
+        let a = TodoTask(title: "A", estimatedSessions: 1)
+        let b = TodoTask(title: "B", estimatedSessions: 1)
+        engine.start(task: a)
+        let log = logCallbacks(of: engine)
+        clock.advance(minutes: 5)
+        engine.startFocus(on: b)
+
+        #expect(log.entries == [
+            .cancelled(isPaused: false),
+            .ended(.focus, completed: false, task: "A", currentTask: "A"),
+            .scheduled(.focus, currentTask: "B"),
+        ])
+        #expect(engine.currentTask === b)
+    }
+
+    @Test func cancelledCallbackTellsAPauseFromAStop() {
+        let (engine, _) = makeEngine()
+        engine.start()
+        let log = logCallbacks(of: engine)
+        engine.pause()
+        #expect(log.entries == [.cancelled(isPaused: true)])
+
+        engine.resume()
+        log.entries = []
+        engine.abandon()
+        #expect(log.entries == [
+            .cancelled(isPaused: false),
+            .ended(.focus, completed: false, task: nil, currentTask: nil),
+        ])
+    }
+
+    @Test func completedFocusIsReportedBeforeItsBreakStarts() {
+        var test = self
+        test.settings.autoStartBreaks = true
+        let (engine, _) = test.makeEngine()
+        engine.start()
+        let log = logCallbacks(of: engine)
+        test.clock.advance(minutes: 25)
+        engine.tick()
+
+        #expect(log.entries == [
+            .ended(.focus, completed: true, task: nil, currentTask: nil),
+            .scheduled(.shortBreak, currentTask: nil),
+        ])
+    }
+}
+
+@MainActor
+final class CallbackLog {
+    enum Entry: Equatable {
+        case scheduled(SessionKind, currentTask: String?)
+        case cancelled(isPaused: Bool)
+        case ended(SessionKind, completed: Bool, task: String?, currentTask: String?)
+    }
+
+    var entries: [Entry] = []
 }
 
 @MainActor
