@@ -32,6 +32,9 @@ final class SettingsStore {
     private(set) var goal = DailyGoal.default
     private(set) var rewardState = RewardState()
 
+    /// The last change from a control that could not be saved, for the settings window to show.
+    var failure: CommandFailure?
+
     /// Goes up when the store refuses a change from a control, which has to show the old value again.
     private var refusals = 0
 
@@ -73,7 +76,7 @@ final class SettingsStore {
     }
 
     /// For a control in the settings. If the store refuses a change, whoever read the binding is told to
-    /// read it again, so the control goes back to what it was, and the log has a line.
+    /// read it again, so the control goes back to what it was, and `failure` tells why.
     func binding<Value>(_ setting: Setting<Value>) -> Binding<Value> {
         Binding(
             get: {
@@ -81,12 +84,7 @@ final class SettingsStore {
                 return self[keyPath: setting.property]
             },
             set: { value in
-                do {
-                    try self.set(setting, to: value)
-                } catch {
-                    DiagnosticLog.write(.system, "store: could not save a setting: \(error)")
-                    self.refusals += 1
-                }
+                self.attempt("Couldn't save the setting") { try self.set(setting, to: value) }
             })
     }
 
@@ -98,12 +96,7 @@ final class SettingsStore {
                 return self.goal
             },
             set: { goal in
-                do {
-                    try self.setGoal(goal)
-                } catch {
-                    DiagnosticLog.write(.system, "store: could not save the goal: \(error)")
-                    self.refusals += 1
-                }
+                self.attempt("Couldn't save the daily goal") { try self.setGoal(goal) }
             })
     }
 
@@ -118,6 +111,12 @@ final class SettingsStore {
         try store.selectIcon(icon.id, now: clock())
         show(icon.id, in: \.menuBarIcon)
         refreshRewards()
+    }
+
+    /// Runs a change a control asks for. If it fails, `failure` says so and the control shows the old value.
+    func attempt(_ title: String, _ change: () throws -> Void) {
+        let failure = Binding(get: { self.failure }, set: { self.failure = $0 })
+        if !failure.attempt(title, change) { refusals += 1 }
     }
 
     // MARK: Private

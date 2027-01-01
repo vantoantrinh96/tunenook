@@ -16,11 +16,7 @@ struct IconCollectionView: View {
                     progress: rewards.achievements
                 ) {
                     guard rewards.isUnlocked(icon) else { return }
-                    do {
-                        try settings.selectIcon(icon)
-                    } catch {
-                        DiagnosticLog.write(.system, "store: could not save the icon: \(error)")
-                    }
+                    settings.attempt("Couldn't change the icon") { try settings.selectIcon(icon) }
                 }
             }
         }

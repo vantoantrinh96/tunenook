@@ -172,6 +172,12 @@ struct SettingsStoreTests {
         #expect(settings.awayPolicy == AwayPolicy())
     }
 
+    @Test func aRefusedChangeIsShown() {
+        #expect(settings.failure == nil)
+        settings.binding(.longBreakInterval).wrappedValue = 99
+        #expect(settings.failure == CommandFailure("Couldn't save the setting", message: "This value can't be used."))
+    }
+
     @Test func theControlsOfTheGoalSaveIt() throws {
         settings.goalBinding.wrappedValue = DailyGoal(kind: .sessions, target: 4)
         settings.goalBinding.target.wrappedValue = 5

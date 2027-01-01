@@ -6,8 +6,10 @@ struct SettingsView: View {
     static let syncTab = "sync"
 
     @AppStorage(SettingsView.tabKey) private var tab = "general"
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
+        @Bindable var settings = settings
         TabView(selection: $tab) {
             GeneralSettingsTab()
                 .tabItem { Label("General", systemImage: "gearshape") }
@@ -33,6 +35,7 @@ struct SettingsView: View {
         }
         // One size for every tab, so the window doesn't jump when switching. Longer tabs scroll.
         .frame(width: 460, height: 540)
+        .failureAlert($settings.failure)
     }
 }
 
