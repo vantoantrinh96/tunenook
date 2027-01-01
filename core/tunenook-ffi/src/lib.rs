@@ -11,6 +11,7 @@
 )]
 
 mod music;
+mod rewards;
 
 uniffi::setup_scaffolding!();
 

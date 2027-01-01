@@ -11,6 +11,7 @@
 )]
 
 pub mod music;
+pub mod rewards;
 
 /// The version of the core, as declared in its manifest.
 pub fn version() -> &'static str {

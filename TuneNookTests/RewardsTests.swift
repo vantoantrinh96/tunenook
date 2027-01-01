@@ -1,3 +1,4 @@
+import func CoreBindings.iconRules
 import Foundation
 import Testing
 @testable import TuneNook
@@ -62,5 +63,16 @@ struct RewardsTests {
         )
         #expect(events == [.streakMilestone(days: 7), .iconUnlocked(icon)])
         #expect(CelebrationLevel.off.allows(events[0]) == false)
+    }
+
+    @Test func everyCoreIconHasALook() {
+        #expect(MenuBarIcon.all.map(\.id) == iconRules().map(\.id))
+    }
+
+    @Test func unlockedIconIsCelebratedAsGiven() {
+        // Not in the catalogue, so it can only come from the argument.
+        let icon = MenuBarIcon(id: "future", symbol: "bolt", name: "Future", requirement: .free)
+        let events = Celebrations.events(before: .init(), after: .init(), unlocked: [icon], taskTitle: nil)
+        #expect(events == [.iconUnlocked(icon)])
     }
 }
