@@ -98,7 +98,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Require the earlier jobs
-        if: needs.security.result != 'success' || needs.core.result != 'success'
+        # always() lets the step run, and so fail the job, while the run is being cancelled too.
+        if: ${{ always() && (cancelled() || needs.security.result != 'success' || needs.core.result != 'success') }}
         run: exit 1
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -117,7 +118,8 @@ jobs:
 
       - name: Build core
         # Before "Generate project": the project refers to what this writes into core/generated.
-        run: scripts/build-core.sh
+        # Debug, because the tests below build the app in Debug.
+        run: scripts/build-core.sh debug
 
       - name: Generate project
         run: |
