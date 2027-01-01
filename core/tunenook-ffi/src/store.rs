@@ -2,7 +2,7 @@
 
 use tunenook_core::{core, timer};
 
-use crate::core::{Core, StoreError};
+use crate::core::{Core, CoreError};
 use crate::music::BreakAction;
 use crate::rewards::{AchievementProgress, Celebration, CelebrationLevel};
 use crate::timer::{SessionKind, SessionRecord, TimerState};
@@ -208,12 +208,12 @@ pub struct RewardState {
 #[derive(uniffi::Record)]
 pub struct TimerOutcome {
     pub state: TimerState,
-    pub events: Vec<StoreTimerEvent>,
+    pub events: Vec<TimerEvent>,
 }
 
 /// `TimerEvent`, with what the store made of a session that ended.
 #[derive(uniffi::Enum)]
-pub enum StoreTimerEvent {
+pub enum TimerEvent {
     /// A phase started or resumed running.
     RunningScheduled { kind: SessionKind, ends_at_ms: i64 },
     /// A running phase stopped before its end date, by a pause or for good.
@@ -472,7 +472,7 @@ impl From<core::TimerOutcome> for TimerOutcome {
     }
 }
 
-impl From<core::TimerEvent> for StoreTimerEvent {
+impl From<core::TimerEvent> for TimerEvent {
     fn from(event: core::TimerEvent) -> Self {
         match event {
             core::TimerEvent::RunningScheduled { kind, ends_at_ms } => Self::RunningScheduled {
@@ -503,7 +503,7 @@ impl From<core::FollowUp> for FollowUp {
 #[uniffi::export]
 impl Core {
     /// Every topic, the oldest first.
-    pub fn topics(&self) -> Result<Vec<TopicRow>, StoreError> {
+    pub fn topics(&self) -> Result<Vec<TopicRow>, CoreError> {
         Ok(self.inner.topics()?.into_iter().map(Into::into).collect())
     }
 
@@ -512,7 +512,7 @@ impl Core {
         name: String,
         color_hex: String,
         now_ms: i64,
-    ) -> Result<TopicRow, StoreError> {
+    ) -> Result<TopicRow, CoreError> {
         Ok(self.inner.add_topic(&name, &color_hex, now_ms)?.into())
     }
 
@@ -523,7 +523,7 @@ impl Core {
         name: Option<String>,
         color_hex: Option<String>,
         now_ms: i64,
-    ) -> Result<TopicRow, StoreError> {
+    ) -> Result<TopicRow, CoreError> {
         let topic =
             (self.inner).update_topic(&id, name.as_deref(), color_hex.as_deref(), now_ms)?;
         Ok(topic.into())
@@ -531,7 +531,7 @@ impl Core {
 
     /// Deletes the topic and its tasks. Their sessions stay, without a task. `TaskInUse` while a
     /// focus session on one of them is in progress; otherwise the timer lets go of it.
-    pub fn delete_topic(&self, id: String, now_ms: i64) -> Result<(), StoreError> {
+    pub fn delete_topic(&self, id: String, now_ms: i64) -> Result<(), CoreError> {
         Ok(self.inner.delete_topic(&id, now_ms)?)
     }
 
@@ -542,7 +542,7 @@ impl Core {
         source_id: String,
         target_id: String,
         now_ms: i64,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), CoreError> {
         Ok(self.inner.merge_topic(&source_id, &target_id, now_ms)?)
     }
 
@@ -551,7 +551,7 @@ impl Core {
         &self,
         topic_id: Option<String>,
         now_ms: i64,
-    ) -> Result<TaskBoard, StoreError> {
+    ) -> Result<TaskBoard, CoreError> {
         Ok(self.inner.task_board(topic_id.as_deref(), now_ms)?.into())
     }
 
@@ -562,17 +562,17 @@ impl Core {
         offset: u32,
         limit: u32,
         now_ms: i64,
-    ) -> Result<Vec<TaskRow>, StoreError> {
+    ) -> Result<Vec<TaskRow>, CoreError> {
         let rows = (self.inner).done_tasks(topic_id.as_deref(), offset, limit, now_ms)?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
 
     /// `None` if the views show no task with this ID.
-    pub fn task(&self, id: String, now_ms: i64) -> Result<Option<TaskRow>, StoreError> {
+    pub fn task(&self, id: String, now_ms: i64) -> Result<Option<TaskRow>, CoreError> {
         Ok(self.inner.task(&id, now_ms)?.map(Into::into))
     }
 
-    pub fn add_task(&self, task: NewTask, now_ms: i64) -> Result<TaskRow, StoreError> {
+    pub fn add_task(&self, task: NewTask, now_ms: i64) -> Result<TaskRow, CoreError> {
         Ok(self.inner.add_task(task.into(), now_ms)?.into())
     }
 
@@ -581,23 +581,18 @@ impl Core {
         id: String,
         patch: TaskPatch,
         now_ms: i64,
-    ) -> Result<TaskRow, StoreError> {
+    ) -> Result<TaskRow, CoreError> {
         Ok(self.inner.update_task(&id, patch.into(), now_ms)?.into())
     }
 
     /// Marks the task done at `now_ms`, or open. A task that is so already keeps its time.
-    pub fn set_task_done(
-        &self,
-        id: String,
-        done: bool,
-        now_ms: i64,
-    ) -> Result<TaskRow, StoreError> {
+    pub fn set_task_done(&self, id: String, done: bool, now_ms: i64) -> Result<TaskRow, CoreError> {
         Ok(self.inner.set_task_done(&id, done, now_ms)?.into())
     }
 
     /// Deletes the task. Its sessions stay, without a task. `TaskInUse` while a focus session on
     /// it is in progress; otherwise the timer lets go of it.
-    pub fn delete_task(&self, id: String, now_ms: i64) -> Result<(), StoreError> {
+    pub fn delete_task(&self, id: String, now_ms: i64) -> Result<(), CoreError> {
         Ok(self.inner.delete_task(&id, now_ms)?)
     }
 
@@ -608,22 +603,22 @@ impl Core {
         filter: SessionFilter,
         offset: u32,
         limit: u32,
-    ) -> Result<SessionPage, StoreError> {
+    ) -> Result<SessionPage, CoreError> {
         let page = self.inner.sessions_page(filter.into(), offset, limit)?;
         Ok(page.into())
     }
 
     /// The goal set last, or the default.
-    pub fn current_goal(&self) -> Result<Goal, StoreError> {
+    pub fn current_goal(&self) -> Result<Goal, CoreError> {
         Ok(self.inner.current_goal()?.into())
     }
 
     /// Sets the goal from today's focus day on. Whether past days met theirs never changes.
-    pub fn set_goal(&self, kind: GoalKind, target: u32, now_ms: i64) -> Result<(), StoreError> {
+    pub fn set_goal(&self, kind: GoalKind, target: u32, now_ms: i64) -> Result<(), CoreError> {
         Ok(self.inner.set_goal(kind.into(), target, now_ms)?)
     }
 
-    pub fn settings(&self) -> Result<SyncedSettings, StoreError> {
+    pub fn settings(&self) -> Result<SyncedSettings, CoreError> {
         Ok(self.inner.settings()?.into())
     }
 
@@ -634,24 +629,24 @@ impl Core {
         key: SettingKey,
         value: SettingValue,
         now_ms: i64,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), CoreError> {
         Ok((self.inner).set_setting(key.into(), value.into(), now_ms)?)
     }
 
     /// Changes with `Rewards`, and `achievements` with `Sessions`, `Goals` and `Settings` too.
-    pub fn reward_state(&self) -> Result<RewardState, StoreError> {
+    pub fn reward_state(&self) -> Result<RewardState, CoreError> {
         Ok(self.inner.reward_state()?.into())
     }
 
     /// Puts an icon in the menu bar. `Invalid` unless it is unlocked.
-    pub fn select_icon(&self, id: String, now_ms: i64) -> Result<(), StoreError> {
+    pub fn select_icon(&self, id: String, now_ms: i64) -> Result<(), CoreError> {
         Ok(self.inner.select_icon(&id, now_ms)?)
     }
 
     /// Unlocks what the sessions and goals so far have earned and returns what was not unlocked
     /// before, in catalogue order. To be called at launch, for icons that are no reason to
     /// celebrate.
-    pub fn unlock_earned(&self, now_ms: i64) -> Result<Vec<String>, StoreError> {
+    pub fn unlock_earned(&self, now_ms: i64) -> Result<Vec<String>, CoreError> {
         Ok(self.inner.unlock_earned(now_ms)?)
     }
 }
@@ -674,7 +669,7 @@ impl Core {
     pub fn timer_set_current_task(
         &self,
         task_id: Option<String>,
-    ) -> Result<TimerOutcome, StoreError> {
+    ) -> Result<TimerOutcome, CoreError> {
         Ok((self.inner)
             .timer_set_current_task(task_id.as_deref())?
             .into())
@@ -686,7 +681,7 @@ impl Core {
         &self,
         task_id: Option<String>,
         now_ms: i64,
-    ) -> Result<TimerOutcome, StoreError> {
+    ) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_start(task_id.as_deref(), now_ms)?.into())
     }
 
@@ -695,7 +690,7 @@ impl Core {
         &self,
         task_id: Option<String>,
         now_ms: i64,
-    ) -> Result<TimerOutcome, StoreError> {
+    ) -> Result<TimerOutcome, CoreError> {
         Ok((self.inner)
             .timer_select_task(task_id.as_deref(), now_ms)?
             .into())
@@ -706,7 +701,7 @@ impl Core {
         &self,
         task_id: String,
         now_ms: i64,
-    ) -> Result<TimerOutcome, StoreError> {
+    ) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_start_focus(&task_id, now_ms)?.into())
     }
 
@@ -715,32 +710,32 @@ impl Core {
         &self,
         as_of_ms: Option<i64>,
         now_ms: i64,
-    ) -> Result<TimerOutcome, StoreError> {
+    ) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_pause(as_of_ms, now_ms)?.into())
     }
 
-    pub fn timer_resume(&self, now_ms: i64) -> Result<TimerOutcome, StoreError> {
+    pub fn timer_resume(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_resume(now_ms)?.into())
     }
 
     /// Starts, pauses or resumes, whichever comes next.
-    pub fn timer_toggle(&self, now_ms: i64) -> Result<TimerOutcome, StoreError> {
+    pub fn timer_toggle(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_toggle(now_ms)?.into())
     }
 
     /// Stops the current phase without counting it. A stopped break returns to focus.
-    pub fn timer_abandon(&self, now_ms: i64) -> Result<TimerOutcome, StoreError> {
+    pub fn timer_abandon(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_abandon(now_ms)?.into())
     }
 
     /// Ends a break early and moves on to focus.
-    pub fn timer_skip_break(&self, now_ms: i64) -> Result<TimerOutcome, StoreError> {
+    pub fn timer_skip_break(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_skip_break(now_ms)?.into())
     }
 
     /// Moves the clock on, completing every phase that has ended since. To be called about once a
     /// second. If a session cannot be saved, the next tick tries again.
-    pub fn timer_tick(&self, now_ms: i64) -> Result<TimerOutcome, StoreError> {
+    pub fn timer_tick(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_tick(now_ms)?.into())
     }
 }
@@ -787,7 +782,7 @@ mod tests {
         core.timer_start(None, NOW_MS).unwrap();
         let outcome = core.timer_tick(NOW_MS + 25 * 60_000).unwrap();
         let follow_up = outcome.events.into_iter().find_map(|event| match event {
-            StoreTimerEvent::SessionEnded { follow_up, .. } => follow_up,
+            TimerEvent::SessionEnded { follow_up, .. } => follow_up,
             _ => None,
         });
         assert_eq!(follow_up.unwrap().goal_reached_streak, Some(1));

@@ -392,7 +392,7 @@ final class CoreStore: Sendable {
     static func translating<T>(_ body: () throws -> T) throws(CoreStoreError) -> T {
         do {
             return try body()
-        } catch let error as StoreError {
+        } catch let error as CoreError {
             throw CoreStoreError(error)
         } catch let error as CoreStoreError {
             throw error

@@ -6,10 +6,9 @@ use std::sync::Arc;
 use tunenook_core::core;
 use tunenook_core::error;
 
-/// What can go wrong in the store: the core's `CoreError`, every variant of it. `TimerCore` exports
-/// an error under that name already, with the one variant it needs.
+/// What can go wrong in the store: the core's `CoreError`, every variant of it.
 #[derive(Debug, PartialEq, uniffi::Error)]
-pub enum StoreError {
+pub enum CoreError {
     /// `id` is not in the IANA time zone database.
     UnknownTimeZone { id: String },
     /// The store could not be read or written. `reason` is for logs: it holds neither stored
@@ -31,7 +30,7 @@ pub enum StoreError {
     SchemaTooNew,
 }
 
-impl fmt::Display for StoreError {
+impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownTimeZone { id } => write!(f, "unknown time zone: {id}"),
@@ -47,9 +46,9 @@ impl fmt::Display for StoreError {
     }
 }
 
-impl std::error::Error for StoreError {}
+impl std::error::Error for CoreError {}
 
-impl From<error::CoreError> for StoreError {
+impl From<error::CoreError> for CoreError {
     fn from(error: error::CoreError) -> Self {
         match error {
             error::CoreError::UnknownTimeZone { id } => Self::UnknownTimeZone { id },
@@ -148,7 +147,7 @@ pub struct Core {
 #[uniffi::export]
 impl Core {
     #[uniffi::constructor]
-    pub fn open(config: OpenConfig) -> Result<Arc<Self>, StoreError> {
+    pub fn open(config: OpenConfig) -> Result<Arc<Self>, CoreError> {
         let inner = core::Core::open(config.into())?;
         Ok(Arc::new(Self { inner }))
     }
@@ -212,32 +211,32 @@ pub(crate) mod tests {
         let pairs = [
             (
                 error::CoreError::UnknownTimeZone { id: reason() },
-                StoreError::UnknownTimeZone { id: reason() },
+                CoreError::UnknownTimeZone { id: reason() },
             ),
             (
                 error::CoreError::Database { reason: reason() },
-                StoreError::Database { reason: reason() },
+                CoreError::Database { reason: reason() },
             ),
-            (error::CoreError::NotFound, StoreError::NotFound),
+            (error::CoreError::NotFound, CoreError::NotFound),
             (
                 error::CoreError::Invalid { reason: reason() },
-                StoreError::Invalid { reason: reason() },
+                CoreError::Invalid { reason: reason() },
             ),
-            (error::CoreError::Busy, StoreError::Busy),
-            (error::CoreError::TaskInUse, StoreError::TaskInUse),
+            (error::CoreError::Busy, CoreError::Busy),
+            (error::CoreError::TaskInUse, CoreError::TaskInUse),
             (
                 error::CoreError::Import { reason: reason() },
-                StoreError::Import { reason: reason() },
+                CoreError::Import { reason: reason() },
             ),
             (
                 error::CoreError::Snapshot { reason: reason() },
-                StoreError::Snapshot { reason: reason() },
+                CoreError::Snapshot { reason: reason() },
             ),
-            (error::CoreError::SchemaTooNew, StoreError::SchemaTooNew),
+            (error::CoreError::SchemaTooNew, CoreError::SchemaTooNew),
         ];
         for (core, exported) in pairs {
             let text = core.to_string();
-            assert_eq!(StoreError::from(core), exported);
+            assert_eq!(CoreError::from(core), exported);
             assert_eq!(exported.to_string(), text);
         }
     }
@@ -253,7 +252,7 @@ pub(crate) mod tests {
             now_ms: NOW_MS,
         })
         .err();
-        assert!(matches!(error, Some(StoreError::Invalid { .. })));
+        assert!(matches!(error, Some(CoreError::Invalid { .. })));
     }
 
     /// Reads and writes the store from inside the notice, which would hang if a lock were held.

@@ -131,7 +131,7 @@ struct CoreStoreTests {
     // MARK: Errors
 
     @Test func everyCoreErrorMapsToAStoreError() {
-        let pairs: [(StoreError, CoreStoreError)] = [
+        let pairs: [(CoreError, CoreStoreError)] = [
             (.UnknownTimeZone(id: "x"), .unknownTimeZone(id: "x")),
             (.Database(reason: "x"), .database(reason: "x")),
             (.NotFound, .notFound),

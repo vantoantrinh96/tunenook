@@ -21,7 +21,7 @@ enum CoreStoreError: Error, Equatable {
 }
 
 extension CoreStoreError {
-    init(_ error: StoreError) {
+    init(_ error: CoreError) {
         self = switch error {
         case .UnknownTimeZone(let id): .unknownTimeZone(id: id)
         case .Database(let reason): .database(reason: reason)

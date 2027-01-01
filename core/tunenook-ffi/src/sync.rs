@@ -3,7 +3,7 @@
 use tunenook_core::sync;
 use tunenook_core::sync::first_sync;
 
-use crate::core::{Core, StoreError};
+use crate::core::{Core, CoreError};
 use crate::store::SettingValue;
 
 #[derive(uniffi::Record)]
@@ -232,12 +232,12 @@ impl Core {
     /// - Check that the radio is still stopped before it follows `SetRadioStation`, and do nothing
     ///   if it has that station already.
     /// - Never start a pass because of a change the pass itself reported to the listener.
-    pub fn sync_pass(&self, input: SyncPassInput) -> Result<SyncPassOutcome, StoreError> {
+    pub fn sync_pass(&self, input: SyncPassInput) -> Result<SyncPassOutcome, CoreError> {
         Ok(self.inner.sync_pass(input.into())?.into())
     }
 
     /// Whether this Mac has synced before, and so knows which of its records the others have seen.
-    pub fn sync_has_baseline(&self) -> Result<bool, StoreError> {
+    pub fn sync_has_baseline(&self) -> Result<bool, CoreError> {
         Ok(self.inner.sync_has_baseline()?)
     }
 }
