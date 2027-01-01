@@ -6,7 +6,7 @@ use crate::error::CoreError;
 
 /// The ID this Mac stamps its changes with.
 pub(crate) const DEVICE_ID: &str = "device_id";
-/// Goes up in every transaction that changes a synced row.
+/// Goes up in every transaction that changes a synced row; `Core::write` sees to it.
 pub(crate) const REVISION: &str = "revision";
 
 pub(crate) fn get(connection: &Connection, key: &str) -> Result<Option<String>, CoreError> {
@@ -25,4 +25,15 @@ pub(crate) fn set(connection: &Connection, key: &str, value: &str) -> Result<(),
         )?
         .execute(params![key, value])?;
     Ok(())
+}
+
+pub(crate) fn revision(connection: &Connection) -> Result<i64, CoreError> {
+    get(connection, REVISION)?
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| CoreError::database("the revision is missing or not a number"))
+}
+
+pub(crate) fn bump_revision(connection: &Connection) -> Result<(), CoreError> {
+    let next = revision(connection)?.saturating_add(1);
+    set(connection, REVISION, &next.to_string())
 }

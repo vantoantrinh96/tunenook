@@ -80,37 +80,40 @@ CREATE TABLE meta (
 );
 ";
 
-/// Fails if the store was written by a version with more steps than `migrations`.
-pub(super) fn refuse_newer(connection: &Connection, migrations: &[&str]) -> Result<(), CoreError> {
-    if version(connection)? > migrations.len() {
+/// The store's version. Fails if the file is another app's, or was written by a version with more
+/// steps than `migrations`. Call it in a transaction, so its two reads see the same moment.
+pub(super) fn check(connection: &Connection, migrations: &[&str]) -> Result<usize, CoreError> {
+    let has_schema: bool =
+        connection.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| {
+            row.get(0)
+        })?;
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version == 0 && has_schema {
+        return Err(CoreError::database("the file is a database of another app"));
+    }
+    // The core never writes a negative version either.
+    let version = usize::try_from(version)
+        .map_err(|_| CoreError::database("the schema version is negative"))?;
+    if version > migrations.len() {
         return Err(CoreError::SchemaTooNew);
     }
-    Ok(())
+    Ok(version)
 }
 
 /// Runs the steps the store has not had, each in its own transaction, so a step that fails leaves
 /// the store at the version before it.
 pub(super) fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), CoreError> {
-    refuse_newer(connection, migrations)?;
     for (index, step) in migrations.iter().enumerate() {
-        if version(connection)? > index {
-            continue;
-        }
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Again under the write lock: another process may have just run this step.
-        if version(&tx)? > index {
+        // Under the write lock each time: another process may be migrating too.
+        if check(&tx, migrations)? > index {
             continue;
         }
         tx.execute_batch(step)?;
-        let reached = i64::try_from(index.saturating_add(1)).map_err(|_| CoreError::Database)?;
+        let reached = i64::try_from(index.saturating_add(1))
+            .map_err(|_| CoreError::database("too many migrations"))?;
         tx.pragma_update(None, "user_version", reached)?;
         tx.commit()?;
     }
     Ok(())
-}
-
-fn version(connection: &Connection) -> Result<usize, CoreError> {
-    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    // The core never writes a negative version, so such a file is not one of its stores.
-    usize::try_from(version).map_err(|_| CoreError::Database)
 }

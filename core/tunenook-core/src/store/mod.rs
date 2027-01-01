@@ -8,6 +8,8 @@ mod schema;
 
 use std::fs;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 
@@ -16,6 +18,13 @@ use crate::error::CoreError;
 /// 0001-01-01T00:00:00Z, Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which
 /// any real change beats.
 pub(crate) const DISTANT_PAST_MS: i64 = -62_135_596_800_000;
+
+/// How long a statement waits for another connection's lock before it fails as `Busy`.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The tries at switching to WAL and the pause between them: half a second in all.
+const WAL_TRIES: usize = 50;
+const WAL_PAUSE: Duration = Duration::from_millis(10);
 
 /// The menu bar icon everyone has from the start.
 const FREE_ICON: &str = "note";
@@ -39,16 +48,24 @@ const SETTINGS: [(&str, &str); 14] = [
 ];
 
 /// Opens the store at `path`, making the file and its folder if needed, and brings its schema and
-/// seeds up to date. `device_id` names a new store; an existing one keeps its own.
-pub(crate) fn open(path: &Path, device_id: &str) -> Result<Connection, CoreError> {
+/// seeds up to date. Also returns the store's device ID: a new store takes `device_id`, an existing
+/// one keeps its own.
+pub(crate) fn open(path: &Path, device_id: &str) -> Result<(Connection, String), CoreError> {
     // SQLite would take an empty path for a temporary database and lose everything on close.
     if path.as_os_str().is_empty() {
         return Err(CoreError::Invalid {
             reason: "the store's path is empty".to_owned(),
         });
     }
+    if device_id.is_empty() {
+        return Err(CoreError::Invalid {
+            reason: "the device ID is empty".to_owned(),
+        });
+    }
     if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).map_err(|_| CoreError::Database)?;
+        fs::create_dir_all(folder).map_err(|error| {
+            CoreError::database(format!("the store's folder: {}", error.kind()))
+        })?;
     }
     // Not the default flags: those also read a path as a URI.
     let mut connection = Connection::open_with_flags(
@@ -56,21 +73,60 @@ pub(crate) fn open(path: &Path, device_id: &str) -> Result<Connection, CoreError
         OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    // Before anything is written, so the file of a newer version stays as it is.
-    schema::refuse_newer(&connection, &schema::MIGRATIONS)?;
-    connection.pragma_update(None, "journal_mode", "WAL")?;
+    )
+    .map_err(|error| match error.sqlite_error() {
+        // Without rusqlite's message, which has the path in it.
+        Some(failure) => rusqlite::Error::SqliteFailure(*failure, None).into(),
+        None => CoreError::database("the store's path is not usable"),
+    })?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    // Before anything is written, so a file that is not for this version stays as it is.
+    let tx = connection.transaction()?;
+    schema::check(&tx, &schema::MIGRATIONS)?;
+    tx.commit()?;
+    use_wal(&connection)?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
+    // On macOS a plain fsync leaves data in the drive's cache, and a power cut during a checkpoint
+    // could then corrupt the store. Apple's SQLite turns this on by itself; the bundled one doesn't.
+    connection.pragma_update(None, "checkpoint_fullfsync", true)?;
     // References are soft, as in a snapshot. The bundled SQLite enforces them by default.
     connection.pragma_update(None, "foreign_keys", false)?;
     schema::migrate(&mut connection, &schema::MIGRATIONS)?;
-    seed(&mut connection, device_id)?;
-    Ok(connection)
+    let device_id = seed(&mut connection, device_id)?;
+    Ok((connection, device_id))
+}
+
+/// Switches the file to WAL, which it then stays in. While another connection is switching it too,
+/// SQLite can answer "busy" at once instead of waiting, so the waiting is done here.
+fn use_wal(connection: &Connection) -> Result<(), CoreError> {
+    connection.busy_timeout(Duration::ZERO)?;
+    let mut tries = 1;
+    let mode = loop {
+        let answer = connection
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0));
+        match answer.map_err(CoreError::from) {
+            Err(CoreError::Busy) if tries < WAL_TRIES => {
+                tries += 1;
+                thread::sleep(WAL_PAUSE);
+            }
+            answer => break answer?,
+        }
+    };
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    // SQLite reports a mode it cannot switch to by answering with the one it stays in.
+    if mode != "wal" {
+        return Err(CoreError::database(format!(
+            "the journal mode is {mode}, not wal"
+        )));
+    }
+    Ok(())
 }
 
 /// Adds what every store has and this one lacks. Leaves `meta.revision` alone.
-fn seed(connection: &mut Connection, device_id: &str) -> Result<(), CoreError> {
+fn seed(connection: &mut Connection, device_id: &str) -> Result<String, CoreError> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // A newer version may have migrated the store since it was opened.
+    schema::check(&tx, &schema::MIGRATIONS)?;
     let device_id = match meta::get(&tx, meta::DEVICE_ID)? {
         Some(stored) => stored,
         None => {
@@ -95,7 +151,7 @@ fn seed(connection: &mut Connection, device_id: &str) -> Result<(), CoreError> {
         [FREE_ICON],
     )?;
     tx.commit()?;
-    Ok(())
+    Ok(device_id)
 }
 
 #[cfg(test)]
@@ -230,6 +286,8 @@ mod tests {
             let pragma = |sql: &str| c.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
             assert_eq!(pragma("PRAGMA foreign_keys"), 0);
             assert_eq!(pragma("PRAGMA synchronous"), 1, "NORMAL");
+            assert_eq!(pragma("PRAGMA checkpoint_fullfsync"), 1);
+            assert_eq!(pragma("PRAGMA busy_timeout"), 5_000);
             Ok(())
         })
         .unwrap();
@@ -302,6 +360,7 @@ mod tests {
         config.device_id = "another device".to_owned();
         let core = Core::open(config).unwrap();
         assert_eq!(icons(&core), ["note", "vinyl"]);
+        assert_eq!(core.device_id(), DEVICE);
         core.read(|c| {
             assert_eq!(
                 strings(
@@ -333,20 +392,117 @@ mod tests {
     }
 
     #[test]
-    fn open_refuses_an_empty_path_and_a_file_that_is_not_a_store() {
+    fn open_refuses_an_empty_path_and_an_empty_device_id() {
         let place = Place::new();
-        let mut config = place.config();
-        config.db_path = String::new();
-        assert!(matches!(
-            Core::open(config).err(),
-            Some(CoreError::Invalid { .. })
-        ));
+        let no_path = OpenConfig {
+            db_path: String::new(),
+            ..place.config()
+        };
+        let no_device = OpenConfig {
+            device_id: String::new(),
+            ..place.config()
+        };
+        for config in [no_path, no_device] {
+            assert!(matches!(
+                Core::open(config).err(),
+                Some(CoreError::Invalid { .. })
+            ));
+        }
+        assert!(!place.path.exists());
+    }
 
+    /// The reason `place` cannot be opened, checked to hold no part of its path.
+    fn reason_not_opened(place: &Place) -> String {
+        match place.open().err() {
+            Some(CoreError::Database { reason }) => {
+                assert!(!reason.contains("tunenook.sqlite"), "{reason}");
+                reason
+            }
+            other => panic!("expected a database error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn database_errors_say_what_went_wrong() {
+        let text = Place::new();
+        std::fs::create_dir_all(text.path.parent().unwrap()).unwrap();
+        let content = "not a database, just some text. ".repeat(100);
+        std::fs::write(&text.path, &content).unwrap();
+        assert_eq!(
+            reason_not_opened(&text),
+            "NotADatabase (26): file is not a database"
+        );
+        assert_eq!(std::fs::read_to_string(&text.path).unwrap(), content);
+
+        let read_only = Place::new();
+        drop(read_only.open().unwrap());
+        let mut permissions = std::fs::metadata(&read_only.path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&read_only.path, permissions).unwrap();
+        assert_eq!(
+            reason_not_opened(&read_only),
+            "ReadOnly (8): attempt to write a readonly database"
+        );
+
+        // The path is a folder: here rusqlite's own message has the path in it.
+        let folder = Place::new();
+        std::fs::create_dir_all(&folder.path).unwrap();
+        let reason = reason_not_opened(&folder);
+        assert!(reason.starts_with("CannotOpen (14)"), "{reason}");
+    }
+
+    #[test]
+    fn open_leaves_a_file_of_another_app_alone() {
+        let place = Place::new();
         std::fs::create_dir_all(place.path.parent().unwrap()).unwrap();
-        let text = "not a database, just some text. ".repeat(100);
-        std::fs::write(&place.path, &text).unwrap();
-        assert_eq!(place.open().err(), Some(CoreError::Database));
-        assert_eq!(std::fs::read_to_string(&place.path).unwrap(), text);
+        place
+            .raw()
+            .execute_batch("CREATE TABLE theirs (n INTEGER); INSERT INTO theirs VALUES (1);")
+            .unwrap();
+        let before = std::fs::read(&place.path).unwrap();
+        assert_eq!(
+            reason_not_opened(&place),
+            "the file is a database of another app"
+        );
+        assert!(std::fs::read(&place.path).unwrap() == before);
+        assert_eq!(strings(&place.raw(), "PRAGMA journal_mode"), ["delete"]);
+    }
+
+    #[test]
+    fn a_store_migrated_by_a_newer_app_after_the_first_check_is_refused() {
+        let place = Place::new();
+        drop(place.open().unwrap());
+        let mut raw = place.raw();
+        raw.execute_batch("PRAGMA user_version = 2; DELETE FROM unlocked_icons;")
+            .unwrap();
+        assert_eq!(
+            schema::migrate(&mut raw, &schema::MIGRATIONS),
+            Err(CoreError::SchemaTooNew)
+        );
+        assert_eq!(seed(&mut raw, DEVICE), Err(CoreError::SchemaTooNew));
+        assert!(strings(&raw, "SELECT id FROM unlocked_icons").is_empty());
+    }
+
+    #[test]
+    fn threads_can_open_one_new_file_at_once() {
+        for round in 0..20 {
+            let place = Place::new();
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let threads: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            place.open().map(drop)
+                        })
+                    })
+                    .collect();
+                for thread in threads {
+                    assert_eq!(thread.join().unwrap(), Ok(()), "round {round}");
+                }
+            });
+            assert_eq!(icons(&place.open().unwrap()), ["note"]);
+        }
     }
 
     #[test]
@@ -481,6 +637,69 @@ mod tests {
     }
 
     #[test]
+    fn a_write_bumps_the_revision_once_if_it_changed_something_synced() {
+        let place = Place::new();
+        let core = place.open().unwrap();
+        let report = |areas: &[Area]| {
+            core.write(|tx| {
+                for area in areas {
+                    tx.changed(*area);
+                }
+                Ok(())
+            })
+            .unwrap();
+            core.revision().unwrap()
+        };
+        assert_eq!(report(&[]), 0);
+        assert_eq!(report(&[Area::Timer]), 0);
+        assert_eq!(report(&[Area::Topics, Area::Tasks, Area::Timer]), 1);
+        let synced = [
+            Area::Topics,
+            Area::Tasks,
+            Area::Sessions,
+            Area::Goals,
+            Area::Settings,
+            Area::Rewards,
+        ];
+        for (area, expected) in synced.into_iter().zip(2..) {
+            assert_eq!(report(&[area]), expected, "{area:?}");
+        }
+
+        let refused: Result<(), _> = core.write(|tx| {
+            tx.changed(Area::Topics);
+            Err(CoreError::NotFound)
+        });
+        assert!(refused.is_err());
+        assert_eq!(core.revision(), Ok(7));
+        drop(core);
+        assert_eq!(
+            place.open().unwrap().revision(),
+            Ok(7),
+            "opening is no change"
+        );
+    }
+
+    #[test]
+    fn a_listener_that_panics_does_not_fail_the_write() {
+        struct Bad;
+        impl ChangeListener for Bad {
+            fn changed(&self, _: Vec<Area>) {
+                panic!("on purpose")
+            }
+        }
+        let place = Place::new();
+        let core = place.open().unwrap();
+        core.set_listener(Some(Box::new(Bad)));
+        let written = core.write(|tx| {
+            tx.changed(Area::Rewards);
+            insert_icon(tx, "vinyl")?;
+            Ok(5)
+        });
+        assert_eq!(written, Ok(5));
+        assert_eq!(icons(&core), ["note", "vinyl"]);
+    }
+
+    #[test]
     fn listener_may_call_back_into_the_core() {
         struct Nosy {
             core: Weak<Core>,
@@ -554,10 +773,10 @@ mod tests {
             schema::MIGRATIONS[0],
             "CREATE TABLE extra (id TEXT); INSERT INTO missing VALUES (1);",
         ];
-        assert_eq!(
+        assert!(matches!(
             schema::migrate(&mut place.raw(), &with_bad_step),
-            Err(CoreError::Database)
-        );
+            Err(CoreError::Database { .. })
+        ));
 
         let raw = place.raw();
         assert_eq!(user_version(&raw), 1);

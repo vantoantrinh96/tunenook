@@ -6,8 +6,9 @@ use std::fmt;
 pub enum CoreError {
     /// `id` is not in the IANA time zone database.
     UnknownTimeZone { id: String },
-    /// The store could not be read or written.
-    Database,
+    /// The store could not be read or written. `reason` is for logs: it holds neither stored
+    /// values nor file paths.
+    Database { reason: String },
     /// No live record has the given ID.
     NotFound,
     /// An argument is not acceptable.
@@ -26,7 +27,7 @@ impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CoreError::UnknownTimeZone { id } => write!(f, "unknown time zone: {id}"),
-            CoreError::Database => write!(f, "the store could not be read or written"),
+            CoreError::Database { reason } => write!(f, "the store could not be used: {reason}"),
             CoreError::NotFound => write!(f, "not found"),
             CoreError::Invalid { reason } => write!(f, "invalid: {reason}"),
             CoreError::Busy => write!(f, "the store is busy"),
@@ -39,13 +40,37 @@ impl fmt::Display for CoreError {
 
 impl std::error::Error for CoreError {}
 
+impl CoreError {
+    pub(crate) fn database(reason: impl Into<String>) -> Self {
+        CoreError::Database {
+            reason: reason.into(),
+        }
+    }
+}
+
 impl From<rusqlite::Error> for CoreError {
     fn from(error: rusqlite::Error) -> Self {
-        match error.sqlite_error_code() {
-            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
-                CoreError::Busy
+        use rusqlite::{Error, ErrorCode};
+        let (failure, message) = match error {
+            Error::SqliteFailure(failure, message) => (failure, message),
+            Error::SqlInputError { error, msg, .. } => (error, Some(msg)),
+            Error::InvalidColumnType(index, name, kind) => {
+                return Self::database(format!("column {index} ({name}) holds {kind}"));
             }
-            _ => CoreError::Database,
+            Error::QueryReturnedNoRows => return Self::database("a query returned no rows"),
+            // The text of the others may quote a value or a path.
+            _ => return Self::database("a value or statement did not fit"),
+        };
+        if matches!(
+            failure.code,
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
+        ) {
+            return CoreError::Busy;
         }
+        let message = message.unwrap_or_else(|| failure.to_string());
+        Self::database(format!(
+            "{:?} ({}): {message}",
+            failure.code, failure.extended_code
+        ))
     }
 }

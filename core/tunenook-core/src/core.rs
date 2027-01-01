@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::ops::Deref;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -10,7 +11,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::error::CoreError;
 use crate::locale::Locale;
-use crate::store;
+use crate::store::{self, meta};
 
 /// What `Core::open` needs to know about the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,14 +41,34 @@ pub enum Area {
     Timer,
 }
 
+impl Area {
+    /// Whether the area's rows travel in snapshots.
+    fn is_synced(self) -> bool {
+        match self {
+            Area::Topics
+            | Area::Tasks
+            | Area::Sessions
+            | Area::Goals
+            | Area::Settings
+            | Area::Rewards => true,
+            Area::Timer => false,
+        }
+    }
+}
+
 /// Hears which areas a command changed.
 pub trait ChangeListener: Send + Sync {
     /// Called on the thread that ran the command, after its changes are saved and with no lock
     /// held, so it may call the core. Each area appears once.
+    ///
+    /// A notice means "read these again", no more: notices from different threads may arrive in
+    /// another order than their changes were saved in. It must not panic; if it does, the panic is
+    /// swallowed, since the command itself succeeded.
     fn changed(&self, areas: Vec<Area>);
 }
 
 pub struct Core {
+    device_id: String,
     connection: Mutex<Connection>,
     locale: Mutex<Locale>,
     listener: Mutex<Option<Arc<dyn ChangeListener>>>,
@@ -55,8 +76,9 @@ pub struct Core {
 
 impl Core {
     pub fn open(config: OpenConfig) -> Result<Core, CoreError> {
-        let connection = store::open(Path::new(&config.db_path), &config.device_id)?;
+        let (connection, device_id) = store::open(Path::new(&config.db_path), &config.device_id)?;
         Ok(Core {
+            device_id,
             connection: Mutex::new(connection),
             locale: Mutex::new(Locale::new(
                 &config.time_zone,
@@ -79,13 +101,25 @@ impl Core {
         drop(old);
     }
 
+    /// The ID this store stamps its changes with.
+    pub fn device_id(&self) -> String {
+        self.device_id.clone()
+    }
+
+    /// How many transactions have changed a synced row.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the sync pass to come"))]
+    pub(crate) fn revision(&self) -> Result<i64, CoreError> {
+        self.read(meta::revision)
+    }
+
     /// The locale as it is now. A command takes it once, so its days agree with each other.
     #[cfg_attr(not(test), expect(dead_code, reason = "for the commands to come"))]
     pub(crate) fn locale(&self) -> Locale {
         lock(&self.locale).clone()
     }
 
-    /// Runs `body` on the connection. `body` must not call the core: the lock is held.
+    /// Runs `body` on the connection. `body` must not write, which would skip the revision and the
+    /// listener, nor call the core: the lock is held.
     #[cfg_attr(not(test), expect(dead_code, reason = "for the queries to come"))]
     pub(crate) fn read<T>(
         &self,
@@ -96,7 +130,8 @@ impl Core {
 
     /// Runs `body` in a write transaction. If it returns `Ok` the transaction is committed, the
     /// lock released, and the listener told the areas `body` reported with `Write::changed`, if
-    /// any. If it fails or panics everything is rolled back and nobody is told. `body` must not
+    /// any. Reporting a synced area also bumps the revision, once per transaction, so `body` never
+    /// does. If it fails or panics everything is rolled back and nobody is told. `body` must not
     /// call the core: the lock is held.
     #[cfg_attr(not(test), expect(dead_code, reason = "for the commands to come"))]
     pub(crate) fn write<T>(
@@ -110,13 +145,18 @@ impl Core {
                 areas: BTreeSet::new(),
             };
             let value = body(&mut write)?;
+            if write.areas.iter().any(|area| area.is_synced()) {
+                meta::bump_revision(&write.tx)?;
+            }
             write.tx.commit()?;
             (value, write.areas)
         };
         if !areas.is_empty() {
             let listener = lock(&self.listener).clone();
             if let Some(listener) = listener {
-                listener.changed(areas.into_iter().collect());
+                let notify = move || listener.changed(areas.into_iter().collect());
+                // The change is saved, so a panic here must not look like a failed command.
+                let _ = catch_unwind(AssertUnwindSafe(notify));
             }
         }
         Ok(value)

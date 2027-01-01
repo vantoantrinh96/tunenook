@@ -54,6 +54,8 @@ impl Locale {
     /// The same local time `days` calendar days later, or earlier if negative; a local time the
     /// clocks skip moves past the gap. Like `Calendar.date(byAdding: .day)`, so after a day that
     /// starts at 01:00 the result is 01:00 too: pass it to `start_of_day` if a day start is needed.
+    /// A day the zone skipped altogether (Pacific/Apia, 30 December 2011) still counts as one and
+    /// gives the start of the day after it, where `Calendar` leaves it out of the count.
     pub(crate) fn add_days(&self, day_start_ms: i64, days: i64) -> i64 {
         Span::new()
             .try_days(days)
@@ -162,6 +164,15 @@ mod tests {
         assert_eq!(locale.start_of_day(start), start);
         assert_eq!(locale.add_days(start, 1), 1_711_922_400_000);
         assert_eq!(locale.add_days(start, -1), 1_711_753_200_000);
+    }
+
+    #[test]
+    fn a_day_the_zone_skipped_counts_as_a_day() {
+        let locale = zone("Pacific/Apia");
+        let december_29 = ms("2011-12-29T00:00:00-10:00");
+        let december_31 = ms("2011-12-31T00:00:00+14:00");
+        assert_eq!(locale.add_days(december_29, 1), december_31);
+        assert_eq!(locale.add_days(december_29, 2), december_31);
     }
 
     #[test]
