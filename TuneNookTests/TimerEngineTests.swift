@@ -1,3 +1,4 @@
+import class CoreBindings.TimerCore
 import Foundation
 import Testing
 @testable import TuneNook
@@ -213,6 +214,9 @@ struct TimerEngineTests {
         // A fixed offset whose name isn't in the time zone database.
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 12_345)!
+        #expect(throws: (any Error).self) {
+            try TimerCore(timeZone: calendar.timeZone.identifier, nowMs: 0)
+        }
         let engine = TimerEngine(clock: { clock.now }, settings: { settings }, calendar: calendar)
         engine.start()
         clock.advance(minutes: 25)
@@ -231,6 +235,49 @@ struct TimerEngineTests {
         #expect(recorder.records.count == 1)
         #expect(recorder.records[0].completed)
         #expect(recorder.records[0].task == nil)
+    }
+
+    @Test func pickingTaskAfterDeselectingKeepsTimer() {
+        let (engine, recorder) = makeEngine()
+        let second = TodoTask(title: "Review", estimatedSessions: 1)
+        engine.start(task: TodoTask(title: "Write", estimatedSessions: 1))
+        engine.currentTask = nil
+        engine.selectTask(second)
+
+        #expect(engine.isRunning)
+        #expect(engine.currentTask === second)
+        #expect(recorder.records.isEmpty)
+    }
+
+    @Test(arguments: [
+        Date.distantPast,
+        Date(timeIntervalSince1970: -.greatestFiniteMagnitude),
+        Date(timeIntervalSince1970: -.infinity),
+    ])
+    func pauseBackdatedTooFarStopsAtTheStartOfTheRun(date: Date) {
+        let (engine, _) = makeEngine()
+        engine.start()
+        clock.advance(minutes: 10)
+        engine.pause(asOf: date)
+
+        #expect(engine.isPaused)
+        #expect(engine.remaining == 25 * 60)
+    }
+
+    @Test(arguments: [
+        Date.distantFuture,
+        Date(timeIntervalSince1970: .greatestFiniteMagnitude),
+        Date(timeIntervalSince1970: .infinity),
+        Date(timeIntervalSince1970: .nan),
+    ])
+    func pauseDatedInTheFuturePausesNow(date: Date) {
+        let (engine, _) = makeEngine()
+        engine.start()
+        clock.advance(minutes: 10)
+        engine.pause(asOf: date)
+
+        #expect(engine.isPaused)
+        #expect(engine.remaining == 15 * 60)
     }
 }
 
