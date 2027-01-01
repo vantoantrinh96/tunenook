@@ -191,8 +191,9 @@ pub fn ten_years(seed: u64) -> GeneratedData {
     let mut topics = topics(&mut random);
     let merges = delete_topics(&mut random, &mut topics);
     let mut tasks = tasks(&mut random, &topics, &merges);
-    let sessions = sessions(&mut random, &mut tasks);
-    finish_tasks(&mut random, &mut tasks);
+    let gone_at = deleted_with_topic(&topics, &tasks);
+    let sessions = sessions(&mut random, &mut tasks, &gone_at);
+    finish_tasks(&mut random, &mut tasks, &gone_at);
     GeneratedData {
         now_ms: NOW_MS,
         goals: goals(&mut random),
@@ -236,32 +237,36 @@ fn topics(random: &mut Random) -> Vec<Topic> {
         .collect()
 }
 
-/// Deletes some topics and merges others away. Returns where each merged one led in the end, as
-/// indices.
+/// Deletes some topics and merges others away, each into one that is there at that moment. Returns
+/// where each merged one led in the end, as indices.
 fn delete_topics(random: &mut Random, topics: &mut [Topic]) -> Vec<(usize, usize)> {
     let mut left: Vec<usize> = (LASTING_TOPICS..TOPICS).collect();
     let mut take = |random: &mut Random| left.swap_remove(random.index(left.len()));
-    let mut tombstone = |random: &mut Random, gone: usize, into: Option<usize>| {
-        let into = into.map(|into| topics[into].id.clone());
-        let topic = &mut topics[gone];
-        let gone_after = random.below(NOW_MS - topic.created_at_ms);
-        topic.stamp = random.stamp(topic.created_at_ms + gone_after);
-        topic.stamp.deleted = true;
-        topic.merged_into = into;
-    };
     for _ in 0..DELETED_TOPICS {
-        let gone = take(random);
-        tombstone(random, gone, None);
+        let topic = &mut topics[take(random)];
+        let gone_at_ms = random.between(topic.created_at_ms + 1, NOW_MS);
+        topic.stamp = random.stamp(gone_at_ms);
+        topic.stamp.deleted = true;
     }
     let mut merges = Vec::new();
     for hops in MERGE_CHAINS {
-        let end = take(random);
-        let mut into = end;
-        for _ in 0..hops {
-            let gone = take(random);
-            tombstone(random, gone, Some(into));
-            merges.push((gone, end));
-            into = gone;
+        // From the first topic merged away to the live one at the end.
+        let chain: Vec<usize> = (0..=hops).map(|_| take(random)).collect();
+        let mut after = 0;
+        for (step, pair) in chain.windows(2).enumerate() {
+            let (gone, into) = (pair[0], pair[1]);
+            let earliest = after
+                .max(topics[gone].created_at_ms)
+                .max(topics[into].created_at_ms)
+                + 1;
+            // Leaves time for the merges still to come.
+            let merges_left = i64::try_from(hops - step).unwrap();
+            let gone_at_ms = earliest + random.below((NOW_MS - earliest) / merges_left);
+            topics[gone].stamp = random.stamp(gone_at_ms);
+            topics[gone].stamp.deleted = true;
+            topics[gone].merged_into = Some(topics[into].id.clone());
+            merges.push((gone, chain[hops]));
+            after = gone_at_ms;
         }
     }
     merges
@@ -300,12 +305,18 @@ fn tasks(random: &mut Random, topics: &[Topic], merges: &[(usize, usize)]) -> Ve
         .into_iter()
         .map(|created_at_ms| {
             let known = topics.partition_point(|topic| topic.created_at_ms <= created_at_ms);
-            let mut topic = if random.percent(15) {
-                random.index(known.min(LASTING_TOPICS))
-            } else {
-                random.recent(known, 15)
+            let mut topic = loop {
+                let topic = if random.percent(15) {
+                    random.index(known.min(LASTING_TOPICS))
+                } else {
+                    random.recent(known, 15)
+                };
+                let stamp = &topics[topic].stamp;
+                if !stamp.deleted || created_at_ms < stamp.modified_at_ms {
+                    break topic;
+                }
             };
-            // Most went along with the merge; the rest another Mac added to the topic later on.
+            // Most went along with the merge; the rest another Mac was changing at the time.
             if let Some((_, end)) = merges.iter().find(|(gone, _)| *gone == topic)
                 && random.percent(75)
             {
@@ -313,7 +324,7 @@ fn tasks(random: &mut Random, topics: &[Topic], merges: &[(usize, usize)]) -> Ve
             }
             let topic = &topics[topic];
             let mut stamp = random.stamp(created_at_ms);
-            // Deleted with its topic, but for the few another Mac added to it later on.
+            // Deleted with its topic, but for the few another Mac changed after that.
             stamp.deleted =
                 topic.stamp.deleted && topic.merged_into.is_none() && random.percent(95);
             Task {
@@ -338,6 +349,18 @@ fn tasks(random: &mut Random, topics: &[Topic], merges: &[(usize, usize)]) -> Ve
         }
     }
     tasks
+}
+
+/// When each task that was deleted along with its topic went.
+fn deleted_with_topic(topics: &[Topic], tasks: &[Task]) -> Vec<Option<i64>> {
+    tasks
+        .iter()
+        .map(|task| {
+            let topic = topics.iter().find(|topic| topic.id == task.topic_id)?;
+            (task.stamp.deleted && topic.stamp.deleted && topic.merged_into.is_none())
+                .then_some(topic.stamp.modified_at_ms)
+        })
+        .collect()
 }
 
 /// How many sessions each day has: most on weekdays, few at weekends, none on holidays.
@@ -368,7 +391,7 @@ fn sessions_by_day(random: &mut Random) -> Vec<i64> {
 }
 
 /// Also leaves the time of each task's last session in its stamp.
-fn sessions(random: &mut Random, tasks: &mut [Task]) -> Vec<Session> {
+fn sessions(random: &mut Random, tasks: &mut [Task], gone_at: &[Option<i64>]) -> Vec<Session> {
     let mut sessions = Vec::new();
     for (day, count) in (0..).zip(sessions_by_day(random)) {
         let mut now = midnight(day) + 8 * HOUR_MS + 30 * MINUTE_MS + random.below(HOUR_MS);
@@ -401,14 +424,18 @@ fn sessions(random: &mut Random, tasks: &mut [Task]) -> Vec<Session> {
             let ended_at_ms = now + active_ms + paused;
             let known = tasks.partition_point(|task| task.created_at_ms <= now);
             let task = (kind == "focus" && known > 0 && random.percent(93)).then(|| {
-                // Some tasks take far more sessions than others.
-                let first = random.recent(known, 30);
-                let choice = if first.is_multiple_of(4) {
-                    first
-                } else {
-                    random.recent(known, 30)
-                };
-                &mut tasks[choice]
+                loop {
+                    // Some tasks take far more sessions than others.
+                    let first = random.recent(known, 30);
+                    let choice = if first.is_multiple_of(4) {
+                        first
+                    } else {
+                        random.recent(known, 30)
+                    };
+                    if gone_at[choice].is_none_or(|gone_at| ended_at_ms <= gone_at) {
+                        break &mut tasks[choice];
+                    }
+                }
             });
             sessions.push(Session {
                 id: random.id(),
@@ -440,14 +467,15 @@ fn sessions(random: &mut Random, tasks: &mut [Task]) -> Vec<Session> {
 }
 
 /// Marks most tasks done and gives them deadlines, now that their last sessions are known.
-fn finish_tasks(random: &mut Random, tasks: &mut [Task]) {
+fn finish_tasks(random: &mut Random, tasks: &mut [Task], gone_at: &[Option<i64>]) {
     let today = DAYS - 1;
     let recent = TASKS - 250;
     for (index, task) in tasks.iter_mut().enumerate() {
+        let last = gone_at[index].unwrap_or(NOW_MS);
         let after = task.stamp.modified_at_ms;
         task.is_done = !random.percent(if index < recent { 6 } else { 85 });
         if task.is_done {
-            let done_at = (after + random.below(DAY_MS)).min(NOW_MS);
+            let done_at = (after + random.below(DAY_MS)).min(last);
             task.completed_at_ms = Some(done_at);
             task.stamp.modified_at_ms = done_at;
             let created_on = (0..DAYS)
@@ -466,6 +494,9 @@ fn finish_tasks(random: &mut Random, tasks: &mut [Task]) {
                 _ => Some(today + random.between(2, 30)),
             };
             task.deadline_ms = day.map(midnight);
+        }
+        if gone_at[index].is_some() {
+            task.stamp.modified_at_ms = last;
         }
     }
 }
@@ -575,10 +606,11 @@ pub fn resolve(core: &Core) -> u64 {
     .unwrap()
 }
 
-/// A copy of a store's topics, tasks and sessions, to undo commands with.
+/// A copy of what a store holds, to undo commands with. It leaves out `meta`: the revision only
+/// goes up.
 pub struct Original {
     after_ms: i64,
-    /// Each table with its columns.
+    /// Each table whose rows have a stamp, with its columns.
     tables: Vec<(&'static str, String)>,
 }
 
@@ -587,7 +619,7 @@ impl Original {
     /// through another one would empty its page cache. Every later command must be given a time
     /// after `after_ms`, and no row may have such a stamp yet.
     pub fn keep(core: &Core, after_ms: i64) -> Self {
-        let tables = ["topics", "tasks", "sessions"].map(|table| {
+        let tables = ["topics", "tasks", "sessions", "goals", "settings"].map(|table| {
             core.write(|tx| {
                 let columns: String = tx.query_row(
                     "SELECT group_concat(name, ', ') FROM pragma_table_info(?1)",
@@ -602,14 +634,22 @@ impl Original {
             })
             .unwrap()
         });
+        core.write(|tx| {
+            tx.execute_batch("CREATE TEMP TABLE kept_icons AS SELECT id FROM main.unlocked_icons")?;
+            Ok(())
+        })
+        .unwrap();
         Self {
             after_ms,
             tables: tables.into(),
         }
     }
 
-    /// Puts back the rows that commands changed and removes the ones they added.
+    /// Puts back the rows that commands changed and removes the ones they added. Stops the timer
+    /// and deselects its task.
     pub fn restore(&self, core: &Core) {
+        core.timer_abandon(self.after_ms + 1).unwrap();
+        core.timer_set_current_task(None).unwrap();
         core.write(|tx| {
             for (table, columns) in &self.tables {
                 let changed = tx
@@ -626,6 +666,10 @@ impl Original {
                     insert.execute([row])?;
                 }
             }
+            tx.prepare_cached(
+                "DELETE FROM unlocked_icons WHERE id NOT IN (SELECT id FROM temp.kept_icons)",
+            )?
+            .execute([])?;
             Ok(())
         })
         .unwrap();
@@ -637,8 +681,10 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::*;
-    use crate::core::TaskPatch;
+    use crate::core::{GoalKind, SettingKey, SettingValue, TaskPatch};
+    use crate::store::icons;
     use crate::store::testing::{Place, assert_resolved, strings};
+    use crate::timer::TimerStatus;
 
     /// FNV-1a over the whole set as text.
     fn fingerprint(data: &GeneratedData) -> u64 {
@@ -655,7 +701,7 @@ mod tests {
         assert!(data == ten_years(1));
         assert!(data.sessions != ten_years(2).sessions);
         // Pinned, so a platform that differs fails here. A change to the generator changes it too.
-        assert_eq!(fingerprint(&data), 10_702_882_396_692_507_605);
+        assert_eq!(fingerprint(&data), 13_190_594_089_348_949_687);
     }
 
     #[test]
@@ -712,6 +758,48 @@ mod tests {
         assert!(stamps.into_iter().all(|s| s.modified_at_ms <= data.now_ms));
         assert!(last.ended_at_ms <= data.now_ms);
         assert!(data.tasks.iter().all(|t| t.created_at_ms <= data.now_ms));
+    }
+
+    #[test]
+    fn nothing_refers_to_what_is_not_there_yet_or_any_more() {
+        let data = ten_years(1);
+        let topics: HashMap<_, _> = data.topics.iter().map(|t| (t.id.as_str(), t)).collect();
+        // When a topic was deleted or merged away.
+        let gone_at = |topic: &Topic| match &topic.stamp {
+            stamp if stamp.deleted => stamp.modified_at_ms,
+            _ => i64::MAX,
+        };
+
+        let mut depths = [0; 4];
+        for topic in &data.topics {
+            assert!(topic.created_at_ms < gone_at(topic));
+            let (mut topic, mut hops) = (topic, 0);
+            while let Some(into) = &topic.merged_into {
+                let into = topics[into.as_str()];
+                let merged_at = gone_at(topic);
+                assert!(into.created_at_ms < merged_at && merged_at < gone_at(into));
+                (topic, hops) = (into, hops + 1);
+            }
+            depths[hops] += usize::from(!topic.stamp.deleted);
+        }
+        // Chains of 1, 2 and 3 merges, two of each.
+        assert_eq!(depths, [180, 6, 4, 2]);
+
+        let tasks: HashMap<_, _> = data.tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+        for task in &data.tasks {
+            let topic = topics[task.topic_id.as_str()];
+            assert!(task.created_at_ms < gone_at(topic));
+            assert!(task.created_at_ms <= task.stamp.modified_at_ms);
+            assert!((task.completed_at_ms).is_none_or(|done| done <= task.stamp.modified_at_ms));
+        }
+        for session in &data.sessions {
+            if let Some(task) = &session.task_id {
+                let task = tasks[task.as_str()];
+                assert!(task.created_at_ms <= session.started_at_ms);
+                // Its last change is its deletion, if it was deleted.
+                assert!(session.ended_at_ms <= task.stamp.modified_at_ms);
+            }
+        }
     }
 
     /// The topic the views should show a task in, worked out from the records alone.
@@ -787,6 +875,9 @@ mod tests {
                     "sessions",
                     &format!("id, coalesce(task_id, '-'), coalesce(visible_task_id, '-'), {stamp}"),
                 ),
+                all("goals", &format!("day, kind, target, {stamp}")),
+                all("settings", &format!("key, value, {stamp}")),
+                all("unlocked_icons", "id"),
             ]
         };
         let before = dump();
@@ -805,9 +896,22 @@ mod tests {
         core.timer_start_focus(&task.id, now).unwrap();
         core.timer_abandon(now + 1).unwrap();
         core.add_topic("New", "#E5533D", now).unwrap();
-        assert!(dump() != before);
+        core.set_goal(GoalKind::Sessions, 99, now).unwrap();
+        core.set_setting(SettingKey::FocusMinutes, SettingValue::Int(50), now)
+            .unwrap();
+        core.write(|tx| icons::unlock(tx, &["crown".to_owned()]))
+            .unwrap();
+        core.timer_start_focus(&task.id, now + 1).unwrap();
+        for (table, before) in dump().iter().zip(&before) {
+            assert!(table != before);
+        }
         original.restore(&core);
         assert!(dump() == before);
+        let timer = core.timer_state();
+        assert_eq!(
+            (timer.status, timer.current_task_id),
+            (TimerStatus::Idle, None)
+        );
         assert_eq!(resolve(&core), 0);
     }
 }
