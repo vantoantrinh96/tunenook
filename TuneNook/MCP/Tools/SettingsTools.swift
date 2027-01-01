@@ -104,9 +104,11 @@ struct UpdateSettingsArgs: Decodable {
 
 extension TuneNookTools {
     func getSettings() throws -> SettingsDTO {
-        let settings = try store.settings()
-        let goal = try store.goal()
-        return SettingsDTO(
+        settingsDTO(try store.settings(), goal: try store.goal())
+    }
+
+    private func settingsDTO(_ settings: SyncedSettings, goal: DailyGoal) -> SettingsDTO {
+        SettingsDTO(
             focusMinutes: settings.focusMinutes, shortBreakMinutes: settings.shortBreakMinutes,
             longBreakMinutes: settings.longBreakMinutes,
             // As the timer takes it: an import may bring any number.
@@ -204,9 +206,11 @@ extension TuneNookTools {
         changes[.idleMinutes] = idle.map { .int($0) }
         guard !changes.isEmpty || goal != nil else { throw ToolError("Nothing to change.") }
 
-        try write { store throws(CoreStoreError) in
-            try store.setSettings(changes, goal: goal, now: now())
+        let now = self.now()
+        // Answers with what the store returns: once the change is saved, nothing may fail any more.
+        let saved = try write { store throws(CoreStoreError) in
+            try store.setSettings(changes, goal: goal, now: now)
         }
-        return try getSettings()
+        return settingsDTO(saved.settings, goal: saved.goal)
     }
 }

@@ -89,11 +89,8 @@ extension TuneNookTools {
                 deadline: task.deadline, group: Self.groupName(task.bucket), locked: task.isLocked)
     }
 
-    /// With the names of their topics.
-    private func taskDTOs(_ tasks: [TaskItem]) throws -> [TaskDTO] {
-        let topics = try store.topics()
-        let names = Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return tasks.map { taskDTO($0, topicName: names[$0.topicID]) }
+    private static func names(of topics: [TopicItem]) -> [UUID: String] {
+        Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
     static func groupName(_ bucket: TaskBucket?) -> String {
@@ -136,11 +133,11 @@ extension TuneNookTools {
             throw ToolError("status must be open, done or all.")
         }
         let topicID = try args.topicId.map { try topic(id: $0).id }
-        let now = self.now()
+        let overview = try store.taskOverview(topicID: topicID, withDone: status != "open", now: now())
         // The oldest first, and the last done first.
-        let open = status == "done" ? [] : try store.taskBoard(topicID: topicID, now: now).openTasks
-        let done = status == "open" ? [] : try store.doneTasks(topicID: topicID, limit: .max, now: now)
-        return TaskList(tasks: try taskDTOs(open + done))
+        let tasks = (status == "done" ? [] : overview.board.openTasks) + overview.done
+        let names = Self.names(of: overview.topics)
+        return TaskList(tasks: tasks.map { taskDTO($0, topicName: names[$0.topicID]) })
     }
 
     func createTask(_ args: CreateTaskArgs) throws -> TaskDTO {
@@ -153,9 +150,10 @@ extension TuneNookTools {
         }
         let deadline = try validDeadline(deadlineString)
         let topic = try topic(id: topicID)
+        let now = self.now()
         let task = try write(orMissing: Self.noTopic) { store throws(CoreStoreError) in
             try store.addTask(
-                title: clean, estimatedSessions: estimate, topicID: topic.id, deadline: deadline, now: now())
+                title: clean, estimatedSessions: estimate, topicID: topic.id, deadline: deadline, now: now)
         }
         return taskDTO(task, topicName: topic.name)
     }
@@ -179,16 +177,20 @@ extension TuneNookTools {
         let changes = TaskChanges(
             title: title, estimatedSessions: estimate, topicID: topic?.id, deadline: deadline.map { .set($0) },
             isDone: args.done)
+        // Read before the change: once that is saved, nothing may fail any more.
+        let names = Self.names(of: try store.topics())
+        let now = self.now()
         let changed = try write(orMissing: Self.noTask) { store throws(CoreStoreError) in
-            try store.updateTask(task.id, changes, now: now())
+            try store.updateTask(task.id, changes, now: now)
         }
-        return try taskDTOs([changed])[0]
+        return taskDTO(changed, topicName: names[changed.topicID])
     }
 
     func deleteTask(_ args: IDArgs) throws -> Deleted {
         let task = try task(id: requireID(args.id))
+        let now = self.now()
         try delete(orMissing: Self.noTask) { store throws(CoreStoreError) in
-            try store.deleteTask(task.id, now: now())
+            try store.deleteTask(task.id, now: now)
         }
         return Deleted()
     }

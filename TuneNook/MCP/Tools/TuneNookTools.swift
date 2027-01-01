@@ -13,8 +13,8 @@ struct ToolError: Error, Equatable {
 /// what the tools change is in the store, which serializes that itself. Nothing here is of the main actor: the
 /// views and the timer hear of a change from the store.
 ///
-/// A write waits up to five seconds while another process writes to the store, so never call it on the main
-/// actor or in an `async` function. Those use `run`.
+/// A change waits up to five seconds while another process writes to the store, and `get_progress` may too, so
+/// never call it on the main actor or in an `async` function. Those use `run`.
 final class TuneNookTools: Sendable {
     let store: CoreStore
     let stations: [RadioStation]
@@ -141,13 +141,14 @@ final class TuneNookTools: Sendable {
 
     // MARK: Store
 
-    /// Runs a command that changes the store.
+    /// Runs a command that changes the store, waiting while another process writes. The command should do
+    /// nothing else: other tools wait for it.
     /// - Parameter missing: what to say if the topic or task is gone by now.
     func write<T>(
         orMissing missing: ToolError? = nil, _ command: (CoreStore) throws(CoreStoreError) -> T
     ) throws(ToolError) -> T {
         do {
-            return try command(store)
+            return try store.waiting(command)
         } catch {
             if case .notFound = error, let missing { throw missing }
             throw Self.notSaved(error)

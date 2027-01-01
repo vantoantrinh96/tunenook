@@ -138,23 +138,33 @@ struct MCPAdapterTests {
 
     private struct ID: Decodable { let id: String }
 
-    /// A tool that waits for another process to finish writing, up to five seconds, leaves the main actor free.
-    @Test func aToolWaitingForTheStoreLeavesTheMainActorFree() async throws {
-        let server = await MCPServerFactory.makeServer(tools: tools, version: "1.0.0")
-        let client = try await connectClient(to: server)
+    /// Tools that wait for another process to finish writing don't keep the timer waiting, which ticks on the
+    /// main actor.
+    @Test func toolsWaitingForTheStoreLetTheTimerTick() async throws {
+        let store = temporary.store
+        _ = try store.timerStart(now: .now)
         let other = try OtherConnection(to: temporary.url)
         try other.lock()
-        let waiting = Task { try await client.callTool(name: "create_topic", arguments: ["name": "Late"]) }
-        // Long enough for the call to be waiting. If that were on the main actor, no turn would come before it
-        // gives up.
+        let answered = OSAllocatedUnfairLock(initialState: 0)
+        let waiting = ["A", "B", "C"].map { [tools] name in
+            Task.detached {
+                defer { answered.withLock { $0 += 1 } }
+                return try await tools.run("create_topic", arguments: Data(#"{"name":"\#(name)"}"#.utf8))
+            }
+        }
         let start = ContinuousClock.now
-        for _ in 0..<50 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(ContinuousClock.now - start < .seconds(4))
+        var longest = Duration.zero
+        while ContinuousClock.now - start < .seconds(2.5) {
+            let tick = ContinuousClock.now
+            _ = try store.timerTick(now: .now)
+            longest = max(longest, ContinuousClock.now - tick)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // One try of a tool, a quarter of a second, with room for a slow machine.
+        #expect(longest < .milliseconds(600))
+        #expect(answered.withLock { $0 } == 0)
         try other.unlock()
-        let (content, isError) = try await waiting.value
-        #expect(isError != true)
-        #expect(try text(content).contains("Late"))
-        await client.disconnect()
-        await server.stop()
+        for tool in waiting { _ = try await tool.value }
+        #expect(Set(try store.topics().map(\.name)) == ["A", "B", "C"])
     }
 }

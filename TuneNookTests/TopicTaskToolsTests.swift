@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import TuneNook
 
@@ -335,17 +336,45 @@ struct TopicTaskToolsTests {
         #expect(timer.currentTaskID == uuid)
     }
 
-    /// While another process keeps the store from being written. It takes the five seconds the core waits.
-    @Test func aBusyStoreRefusesADeleteLikeARunningSession() throws {
-        let id = try createTask(try createTopic())
+    /// Another process keeps the store from being written. That is not a running session, and worth waiting for.
+    @Test func aBusyStoreRefusesADeleteInTheEnd() async throws {
+        let topic = try createTopic()
+        let id = try createTask(topic)
         let other = try OtherConnection(to: fixture.temporary.url)
         try other.lock()
-        expectToolError("A focus session is running on this task. Stop it in TuneNook first.") {
-            try call("delete_task", #"{"id":"\#(id)"}"#)
+        let start = ContinuousClock.now
+        for (tool, id) in [("delete_task", id), ("delete_topic", topic)] {
+            let arguments = Data(#"{"id":"\#(id)"}"#.utf8)
+            await #expect(throws: ToolError("Could not save: TuneNook's data is in use. Try again in a moment.")) {
+                try await fixture.tools.run(tool, arguments: arguments)
+            }
         }
+        #expect(ContinuousClock.now - start > .seconds(9))
         try other.unlock()
         #expect(try allTasks().count == 1)
         try call("delete_task", #"{"id":"\#(id)"}"#)
+    }
+
+    /// The store can't be read any more once the change is saved.
+    @Test func aSavedChangeIsNotReportedAsFailed() throws {
+        let (saved, reader) = (FirstCall(), OSAllocatedUnfairLock<OtherConnection?>(uncheckedState: nil))
+        let temporary = try TemporaryStore(now: fixedNow, hooks: CoreStore.Hooks(didChange: {
+            guard let other = reader.withLockUnchecked({ $0 }) else { return }
+            saved { #expect(throws: Never.self) { try other.refuseReads(of: "topics") } }
+        }))
+        let store = temporary.store
+        let topic = try store.addTopic(name: "T", colorHex: "#E5533D", now: fixedNow)
+        let task = try store.addTask(
+            title: "A", estimatedSessions: 1, topicID: topic.id, deadline: nil, now: fixedNow)
+        let other = try OtherConnection(to: temporary.url)
+        reader.withLockUnchecked { $0 = other }
+        let now = fixedNow
+        let tools = TuneNookTools(store: store, stations: [], now: { now })
+        let answer = try tools.call("update_task", arguments: Data(#"{"id":"\#(task.id)","title":"B"}"#.utf8))
+        let json = try #require(try JSONSerialization.jsonObject(with: answer) as? [String: Any])
+        #expect(json["title"] as? String == "B")
+        #expect(json["topic_name"] as? String == "T")
+        #expect(throws: CoreStoreError.self) { try store.topics() }
     }
 
     /// The timer the app shows lets go of it too, and so it does of one in a deleted topic.

@@ -60,8 +60,9 @@ extension TuneNookTools {
         guard let name = args.name else { throw ToolError("name is required.") }
         let clean = try cleanName(name, field: "name")
         let color = try args.color.map(validColor) ?? TopicPalette.colors[0]
+        let now = self.now()
         return topicDTO(try write { store throws(CoreStoreError) in
-            try store.addTopic(name: clean, colorHex: color, now: now())
+            try store.addTopic(name: clean, colorHex: color, now: now)
         })
     }
 
@@ -69,29 +70,31 @@ extension TuneNookTools {
         let topic = try topic(id: requireID(args.id))
         let name = try args.name.map { try cleanName($0, field: "name") }
         let color = try args.color.map(validColor)
+        let now = self.now()
         return topicDTO(try write(orMissing: Self.noTopic) { store throws(CoreStoreError) in
-            try store.updateTopic(topic.id, name: name, colorHex: color, now: now())
+            try store.updateTopic(topic.id, name: name, colorHex: color, now: now)
         })
     }
 
     func deleteTopic(_ args: IDArgs) throws -> Deleted {
         let topic = try topic(id: requireID(args.id))
+        let now = self.now()
         try delete(orMissing: Self.noTopic) { store throws(CoreStoreError) in
-            try store.deleteTopic(topic.id, now: now())
+            try store.deleteTopic(topic.id, now: now)
         }
         return Deleted()
     }
 
     /// Runs a command that deletes. The store refuses it while a focus session is on one of the tasks, and
-    /// otherwise takes them off the timer itself.
+    /// otherwise takes them off the timer itself. Waits like `write`.
     func delete(
         orMissing missing: ToolError, _ command: (CoreStore) throws(CoreStoreError) -> Void
     ) throws(ToolError) {
         do {
-            try command(store)
+            try store.waiting(command)
         } catch {
             throw switch error {
-            case .taskInUse, .busy: Self.busyError
+            case .taskInUse: Self.busyError
             case .notFound: missing
             default: Self.notSaved(error)
             }

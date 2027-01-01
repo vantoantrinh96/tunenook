@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import TuneNook
 
@@ -107,6 +108,24 @@ struct SettingsToolsTests {
         try call("update_settings", #"{"focus_minutes":50,"short_break_minutes":9,"pause_on_lock":false,"daily_goal":{"kind":"sessions","target":6}}"#)
         #expect(store.changeCount(of: [.settings]) == settings + 1)
         #expect(store.changeCount(of: [.goals]) == goals + 1)
+    }
+
+    /// The store can't be read any more once the change is saved.
+    @Test func aSavedChangeIsNotReportedAsFailed() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let other = OSAllocatedUnfairLock<OtherConnection?>(uncheckedState: nil)
+        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didChange: {
+            #expect(throws: Never.self) { try other.withLockUnchecked { $0 }?.refuseReads(of: "settings") }
+        }))
+        let connection = try OtherConnection(to: temporary.url)
+        other.withLockUnchecked { $0 = connection }
+        let tools = TuneNookTools(store: temporary.store, stations: [], now: { now })
+        let arguments = #"{"focus_minutes":30,"daily_goal":{"kind":"sessions","target":3}}"#
+        let answer = try tools.call("update_settings", arguments: Data(arguments.utf8))
+        let json = try #require(try JSONSerialization.jsonObject(with: answer) as? [String: Any])
+        #expect(json["focus_minutes"] as? Int == 30)
+        #expect((json["daily_goal"] as? [String: Any])?["target"] as? Int == 3)
+        #expect(throws: CoreStoreError.self) { try temporary.store.settings() }
     }
 
     @Test func emptyArgumentsThrow() {

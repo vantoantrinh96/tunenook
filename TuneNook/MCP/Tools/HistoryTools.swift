@@ -111,10 +111,11 @@ extension TuneNookTools {
         let count = args.days ?? 7
         guard (1...366).contains(count) else { throw ToolError("days must be between 1 and 366.") }
         let now = self.now()
-        let progress = try store.progress(now: now)
+        // It may have to count the days anew, which is a change of the store.
+        let (progress, days) = try store.waiting { store throws(CoreStoreError) in
+            try store.progress(days: count, now: now)
+        }
         let calendar = self.calendar
-        let first = calendar.date(byAdding: .day, value: 1 - count, to: progress.today) ?? progress.today
-        let days = try store.heatmap(from: first, to: progress.today, now: now)
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
