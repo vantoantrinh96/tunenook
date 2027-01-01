@@ -14,7 +14,10 @@ const MAX_MERGE_HOPS: u32 = 16;
 
 /// Recomputes both columns for the whole store, writing only the rows where they differ. A command
 /// may set them itself for the rows it touches, to the same values.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the sync pass to come"))]
+#[cfg_attr(
+    not(any(test, feature = "testkit")),
+    expect(dead_code, reason = "for the sync pass to come")
+)]
 pub(crate) fn resolve(tx: &Connection) -> Result<(), CoreError> {
     // `chain` walks from each topic along its merges until a live one. A loop never meets a live
     // topic, and the hops end it.

@@ -26,6 +26,9 @@ use uuid::Uuid;
 
 use crate::error::CoreError;
 
+#[cfg(any(test, feature = "testkit"))]
+pub(crate) use resolve::resolve;
+
 /// 0001-01-01T00:00:00Z, Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which
 /// any real change beats.
 pub(crate) const DISTANT_PAST_MS: i64 = -62_135_596_800_000;

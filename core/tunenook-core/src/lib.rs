@@ -16,6 +16,8 @@ mod locale;
 pub mod music;
 pub mod rewards;
 mod store;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
 pub mod timer;
 
 /// The version of the core, as declared in its manifest.

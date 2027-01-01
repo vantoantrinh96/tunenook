@@ -7,6 +7,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Made-up data for the benchmarks and the tests of the time budgets. The app never turns it on.
+testkit = []
+
 [dependencies]
 # Only the bundled time zone database, never the host's, so every platform computes the same days.
 jiff = { version = "1.2.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
@@ -23,3 +27,12 @@ tempfile = "3.27.0"
 [[bench]]
 name = "timer"
 harness = false
+
+[[bench]]
+name = "store"
+harness = false
+required-features = ["testkit"]
+
+[[test]]
+name = "budgets"
+required-features = ["testkit"]
