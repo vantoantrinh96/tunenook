@@ -1,3 +1,4 @@
+import CoreBindings
 import Foundation
 
 /// The parts of a focus session that statistics need, free of SwiftData.
@@ -18,8 +19,8 @@ struct StreakSummary: Equatable, Sendable {
 
 enum FocusStats {
     /// A streak earns one freeze every `freezeEvery` met days, holding at most `maxFreezes`.
-    static let freezeEvery = 7
-    static let maxFreezes = 2
+    static let freezeEvery = Int(CoreBindings.freezeEvery())
+    static let maxFreezes = Int(CoreBindings.maxFreezes())
 
     static func totals(_ sessions: [SessionSnapshot], calendar: FocusCalendar) -> [Date: DayTotal] {
         var totals: [Date: DayTotal] = [:]

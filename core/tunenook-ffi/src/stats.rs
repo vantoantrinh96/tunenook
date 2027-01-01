@@ -179,6 +179,18 @@ impl From<core::EstimateReport> for EstimateReport {
     }
 }
 
+/// Every so many days that meet their goal, a streak earns one freeze.
+#[uniffi::export]
+pub fn freeze_every() -> u32 {
+    core::FREEZE_EVERY
+}
+
+/// The most freezes a streak can hold.
+#[uniffi::export]
+pub fn max_freezes() -> u32 {
+    core::MAX_FREEZES
+}
+
 /// The first of `progress`, `heatmap` and `weekly_totals` after a change of the time zone or of the
 /// hour days start at counts every day anew, which takes some 20 ms for ten years of sessions.
 #[uniffi::export]
