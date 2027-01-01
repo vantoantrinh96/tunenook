@@ -3,6 +3,7 @@
 //! IDs are uppercase UUID strings and dates are milliseconds since 1970. A row is a record as a
 //! snapshot holds it, with the stamp of its last change (`modified_at`, `modified_by`, `deleted`).
 
+pub(crate) mod checkpoint;
 pub(crate) mod goals;
 pub(crate) mod icons;
 pub(crate) mod meta;
@@ -26,6 +27,7 @@ use uuid::Uuid;
 
 use crate::error::CoreError;
 
+use checkpoint::LogLength;
 pub(crate) use resolve::resolve;
 
 /// Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which any real change beats.
@@ -65,10 +67,16 @@ const SETTINGS: [(&str, &str); 14] = [
     ("rewards.menuBarIcon", "\"note\""),
 ];
 
+pub(crate) struct Opened {
+    pub(crate) connection: Connection,
+    pub(crate) device_id: String,
+    pub(crate) log: LogLength,
+}
+
 /// Opens the store at `path`, making the file and its folder if needed, and brings its schema and
 /// seeds up to date. Also returns the store's device ID: a new store takes `device_id`, an existing
 /// one keeps its own.
-pub(crate) fn open(path: &Path, device_id: &str) -> Result<(Connection, String), CoreError> {
+pub(crate) fn open(path: &Path, device_id: &str) -> Result<Opened, CoreError> {
     // SQLite would take an empty path for a temporary database and lose everything on close.
     if path.as_os_str().is_empty() {
         return Err(CoreError::Invalid {
@@ -104,15 +112,18 @@ pub(crate) fn open(path: &Path, device_id: &str) -> Result<(Connection, String),
     schema::check(&tx, &schema::MIGRATIONS)?;
     tx.commit()?;
     use_wal(&connection)?;
-    connection.pragma_update(None, "synchronous", "NORMAL")?;
-    // On macOS a plain fsync leaves data in the drive's cache, and a power cut during a checkpoint
-    // could then corrupt the store. Apple's SQLite turns this on by itself; the bundled one doesn't.
-    connection.pragma_update(None, "checkpoint_fullfsync", true)?;
+    sync_safely(&connection)?;
+    let log = LogLength::default();
+    log.follow(&mut connection)?;
     // References are soft, as in a snapshot. The bundled SQLite enforces them by default.
     connection.pragma_update(None, "foreign_keys", false)?;
     schema::migrate(&mut connection, &schema::MIGRATIONS)?;
     let device_id = seed(&mut connection, device_id)?;
-    Ok((connection, device_id))
+    Ok(Opened {
+        connection,
+        device_id,
+        log,
+    })
 }
 
 /// Switches the file to WAL, which it then stays in. While another connection is switching it too,
@@ -141,17 +152,12 @@ fn use_wal(connection: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Copies the log of the store at `path` into its file, over a connection of its own, so the core's
-/// stays free for commands. Gives up at once on what others are using.
-pub(crate) fn checkpoint(path: &Path) -> Result<(), CoreError> {
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    connection.busy_timeout(Duration::ZERO)?;
+/// How hard each connection makes sure of the disk.
+fn sync_safely(connection: &Connection) -> Result<(), CoreError> {
     connection.pragma_update(None, "synchronous", "NORMAL")?;
+    // On macOS a plain fsync leaves data in the drive's cache, and a power cut during a checkpoint
+    // could then corrupt the store. Apple's SQLite turns this on by itself; the bundled one doesn't.
     connection.pragma_update(None, "checkpoint_fullfsync", true)?;
-    connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
     Ok(())
 }
 
@@ -290,6 +296,7 @@ mod tests {
             assert_eq!(pragma("PRAGMA foreign_keys"), 0);
             assert_eq!(pragma("PRAGMA synchronous"), 1, "NORMAL");
             assert_eq!(pragma("PRAGMA checkpoint_fullfsync"), 1);
+            assert_eq!(pragma("PRAGMA wal_autocheckpoint"), 0, "see `checkpoint`");
             assert_eq!(pragma("PRAGMA busy_timeout"), 5_000);
             Ok(())
         })

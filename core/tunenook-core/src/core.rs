@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -21,6 +21,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use crate::error::CoreError;
 use crate::locale::Locale;
 use crate::stats::days::{self, Rules};
+use crate::store::checkpoint::Checkpoints;
 use crate::store::{self, meta};
 use crate::timer::{self, Timer, TimerSettings, TimerState};
 
@@ -93,7 +94,8 @@ pub trait ChangeListener: Send + Sync {
 }
 
 pub struct Core {
-    path: PathBuf,
+    /// Before the connection, as fields are dropped in order.
+    checkpoints: Checkpoints,
     device_id: String,
     connection: Mutex<Connection>,
     locale: Mutex<Locale>,
@@ -103,7 +105,7 @@ pub struct Core {
 
 impl Core {
     pub fn open(config: OpenConfig) -> Result<Core, CoreError> {
-        let (connection, device_id) = store::open(Path::new(&config.db_path), &config.device_id)?;
+        let opened = store::open(Path::new(&config.db_path), &config.device_id)?;
         let locale = Locale::new(
             &config.time_zone,
             config.utc_offset_seconds,
@@ -111,9 +113,9 @@ impl Core {
         );
         let timer = Timer::in_zone(locale.time_zone().clone(), config.now_ms);
         Ok(Core {
-            path: config.db_path.into(),
-            device_id,
-            connection: Mutex::new(connection),
+            checkpoints: Checkpoints::new(config.db_path.into(), opened.log),
+            device_id: opened.device_id,
+            connection: Mutex::new(opened.connection),
             locale: Mutex::new(locale),
             timer: Mutex::new(timer),
             listener: Mutex::new(None),
@@ -148,12 +150,10 @@ impl Core {
         self.device_id.clone()
     }
 
-    /// Moves what was saved from SQLite's log into the store's file, as far as readers let it. For
-    /// after a large write: SQLite itself does this within a command, once the log is long enough.
-    /// Holds none of the core's locks and waits for nobody.
+    /// Moves what was saved from SQLite's log into the store's file, for after a large write. It
+    /// takes a while, but holds none of the core's locks.
     pub(crate) fn checkpoint(&self) {
-        // Nothing is lost if it fails: a later one does the work.
-        let _ = store::checkpoint(&self.path);
+        self.checkpoints.run();
     }
 
     /// How many transactions have changed a synced row.
@@ -194,7 +194,10 @@ impl Core {
                 Ok(rules)
             })?;
         }
-        body(&connection, &rules)
+        let value = body(&connection, &rules);
+        drop(connection);
+        self.checkpoints.after_write();
+        value
     }
 
     /// A copy of the timer as the last command left it.
@@ -248,6 +251,7 @@ impl Core {
             };
             (TimerOutcome { state, events }, areas)
         };
+        self.checkpoints.after_write();
         self.notify(areas);
         Ok(outcome)
     }
@@ -263,6 +267,7 @@ impl Core {
         body: impl FnOnce(&mut Write<'_>) -> Result<T, CoreError>,
     ) -> Result<T, CoreError> {
         let (value, areas) = self.transact(&mut lock(&self.connection), body)?;
+        self.checkpoints.after_write();
         self.notify(areas);
         Ok(value)
     }
