@@ -169,6 +169,13 @@ pub enum SettingValue {
     Null,
 }
 
+/// What to set a setting to.
+#[derive(uniffi::Record)]
+pub struct SettingChange {
+    pub key: SettingKey,
+    pub value: SettingValue,
+}
+
 /// Every setting. A stored value that does not fit its key counts as the default. Numbers from
 /// another Mac are taken as they are, even out of the range `set_setting` allows.
 #[derive(uniffi::Record)]
@@ -376,6 +383,15 @@ impl From<core::GoalKind> for GoalKind {
         match kind {
             core::GoalKind::Minutes => Self::Minutes,
             core::GoalKind::Sessions => Self::Sessions,
+        }
+    }
+}
+
+impl From<Goal> for core::Goal {
+    fn from(goal: Goal) -> Self {
+        core::Goal {
+            kind: goal.kind.into(),
+            target: goal.target,
         }
     }
 }
@@ -631,6 +647,20 @@ impl Core {
         now_ms: i64,
     ) -> Result<(), CoreError> {
         Ok((self.inner).set_setting(key.into(), value.into(), now_ms)?)
+    }
+
+    /// Like `set_setting` for each and then `set_goal`, but as one change: all of it is saved or, if
+    /// one is `Invalid`, nothing is. An hour the days start at among them counts for the goal.
+    pub fn set_settings(
+        &self,
+        values: Vec<SettingChange>,
+        goal: Option<Goal>,
+        now_ms: i64,
+    ) -> Result<(), CoreError> {
+        let values = (values.into_iter())
+            .map(|change| (change.key.into(), change.value.into()))
+            .collect();
+        Ok((self.inner).set_settings(values, goal.map(Into::into), now_ms)?)
     }
 
     /// Changes with `Rewards`, and `achievements` with `Sessions`, `Goals` and `Settings` too.

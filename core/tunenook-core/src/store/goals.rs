@@ -4,8 +4,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::settings::SyncedSettings;
-use crate::core::{Area, Core};
+use crate::core::{Area, Core, Write};
 use crate::error::CoreError;
+use crate::locale::Locale;
 use crate::stats::{calendar, days};
 
 /// What a goal counts.
@@ -61,37 +62,52 @@ impl Core {
         let goal = Goal { kind, target };
         let device_id = self.device_id();
         let locale = self.locale();
-        self.write(|tx| {
-            let hour = SyncedSettings::read(tx)?.day_start_hour;
-            let today = calendar::focus_day(now_ms, &locale, hour);
-            // The goal that stays in force if today has no entry of its own.
-            let needs_entry = last_goal(tx, today.saturating_sub(1))? != Some(goal);
-            let mut changed = tx
-                .prepare_cached(
-                    "UPDATE goals SET deleted = 1, modified_at = ?3, modified_by = ?4
-                     WHERE deleted = 0 AND kind IN ('minutes', 'sessions')
-                         AND (day > ?1 OR (day = ?1 AND NOT ?2))",
-                )?
-                .execute(params![today, needs_entry, now_ms, device_id])?;
-            if needs_entry {
-                changed += tx
-                    .prepare_cached(
-                        "INSERT INTO goals (day, kind, target, modified_at, modified_by, deleted)
-                         VALUES (?1, ?2, ?3, ?4, ?5, 0)
-                         ON CONFLICT (day) DO UPDATE SET
-                             kind = excluded.kind, target = excluded.target, deleted = 0,
-                             modified_at = excluded.modified_at, modified_by = excluded.modified_by
-                         WHERE deleted = 1 OR kind <> excluded.kind OR target <> excluded.target",
-                    )?
-                    .execute(params![today, kind.name(), target, now_ms, device_id])?;
-            }
-            if changed > 0 {
-                days::forget_streak_from(tx, today)?;
-                tx.changed(Area::Goals);
-            }
-            Ok(())
-        })
+        self.write(|tx| store(tx, goal, now_ms, &locale, &device_id))
     }
+}
+
+/// Saves a goal from today's focus day on, unless it is in force already.
+pub(super) fn store(
+    tx: &mut Write<'_>,
+    goal: Goal,
+    now_ms: i64,
+    locale: &Locale,
+    device_id: &str,
+) -> Result<(), CoreError> {
+    let hour = SyncedSettings::read(tx)?.day_start_hour;
+    let today = calendar::focus_day(now_ms, locale, hour);
+    // The goal that stays in force if today has no entry of its own.
+    let needs_entry = last_goal(tx, today.saturating_sub(1))? != Some(goal);
+    let mut changed = tx
+        .prepare_cached(
+            "UPDATE goals SET deleted = 1, modified_at = ?3, modified_by = ?4
+             WHERE deleted = 0 AND kind IN ('minutes', 'sessions')
+                 AND (day > ?1 OR (day = ?1 AND NOT ?2))",
+        )?
+        .execute(params![today, needs_entry, now_ms, device_id])?;
+    if needs_entry {
+        changed += tx
+            .prepare_cached(
+                "INSERT INTO goals (day, kind, target, modified_at, modified_by, deleted)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0)
+                 ON CONFLICT (day) DO UPDATE SET
+                     kind = excluded.kind, target = excluded.target, deleted = 0,
+                     modified_at = excluded.modified_at, modified_by = excluded.modified_by
+                 WHERE deleted = 1 OR kind <> excluded.kind OR target <> excluded.target",
+            )?
+            .execute(params![
+                today,
+                goal.kind.name(),
+                goal.target,
+                now_ms,
+                device_id
+            ])?;
+    }
+    if changed > 0 {
+        days::forget_streak_from(tx, today)?;
+        tx.changed(Area::Goals);
+    }
+    Ok(())
 }
 
 /// The goal of the last entry up to `day`. An entry of a kind this version does not know counts as

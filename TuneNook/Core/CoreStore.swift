@@ -231,6 +231,18 @@ final class CoreStore: Sendable {
         try call { try $0.setSetting(key: key, value: value.core, nowMs: now.milliseconds) }
     }
 
+    /// Sets all of these, and the goal from today on, as one change. If one value is `invalid` nothing is set.
+    func setSettings(
+        _ values: [SettingKey: SyncValue], goal: DailyGoal? = nil, now: Date
+    ) throws(CoreStoreError) {
+        try call {
+            try $0.setSettings(
+                values: values.map { SettingChange(key: $0.key, value: $0.value.core) },
+                goal: goal.map { Goal(kind: $0.kind.core, target: UInt32(clamping: $0.target)) },
+                nowMs: now.milliseconds)
+        }
+    }
+
     func rewardState() throws(CoreStoreError) -> RewardState {
         try call { RewardState(try $0.rewardState()) }
     }

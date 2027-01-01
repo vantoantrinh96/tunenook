@@ -3,8 +3,8 @@
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::{FREE_ICON, icons};
-use crate::core::{Area, Core, Write};
+use super::{FREE_ICON, goals, icons};
+use crate::core::{Area, Core, Goal, Write};
 use crate::error::CoreError;
 use crate::music::BreakAction;
 use crate::rewards::CelebrationLevel;
@@ -221,6 +221,30 @@ impl Core {
         let device_id = self.device_id();
         self.write(|tx| store(tx, key, &value, now_ms, &device_id))
     }
+
+    /// Like `set_setting` for each and then `set_goal`, but as one change: all of it is saved or, if
+    /// one is `Invalid`, nothing is. An hour the days start at among them counts for the goal.
+    pub fn set_settings(
+        &self,
+        values: Vec<(SettingKey, SettingValue)>,
+        goal: Option<Goal>,
+        now_ms: i64,
+    ) -> Result<(), CoreError> {
+        for (key, value) in &values {
+            check(*key, value)?;
+        }
+        let device_id = self.device_id();
+        let locale = self.locale();
+        self.write(|tx| {
+            for (key, value) in &values {
+                store(tx, *key, value, now_ms, &device_id)?;
+            }
+            match goal {
+                Some(goal) => goals::store(tx, goal, now_ms, &locale, &device_id),
+                None => Ok(()),
+            }
+        })
+    }
 }
 
 /// Saves a value that fits its key, unless it is the stored one.
@@ -360,8 +384,9 @@ fn celebration_level(name: &str) -> Option<CelebrationLevel> {
 mod tests {
     use super::SettingValue::{Bool, Int, Null, Text};
     use super::*;
+    use crate::core::GoalKind;
     use crate::store::SETTINGS;
-    use crate::store::testing::{DEVICE, Place, listen, strings};
+    use crate::store::testing::{DEVICE, Place, at, listen, strings};
 
     fn text(text: &str) -> SettingValue {
         Text(text.to_owned())
@@ -630,6 +655,96 @@ mod tests {
         assert_eq!(settings.focus_minutes, 9_000_000_000);
         assert_eq!(settings.timer().focus_minutes, i32::MAX);
         assert_eq!(settings.timer().long_break_interval, i32::MIN);
+    }
+
+    #[test]
+    fn several_settings_and_the_goal_are_one_change() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let heard = listen(&core);
+        let revision = core.revision();
+        let goal = Goal {
+            kind: GoalKind::Sessions,
+            target: 3,
+        };
+        let now = at("2026-11-25T03:00");
+        let changes = || {
+            vec![
+                (SettingKey::FocusMinutes, Int(50)),
+                (SettingKey::DayStartHour, Int(4)),
+                (SettingKey::BreakStationId, text("lofi")),
+                (SettingKey::FocusMinutes, Int(45)),
+            ]
+        };
+        core.set_settings(changes(), Some(goal), now).unwrap();
+        assert_eq!(heard.take(), [[Area::Goals, Area::Settings]]);
+        assert_eq!(core.revision(), revision.map(|n| n + 1));
+        let expected = SyncedSettings {
+            focus_minutes: 45,
+            break_station_id: Some("lofi".to_owned()),
+            day_start_hour: 4,
+            ..SyncedSettings::default()
+        };
+        assert_eq!(core.settings(), Ok(expected));
+        assert_eq!(core.current_goal(), Ok(goal));
+        // It counts from the focus day the new hour makes of this night.
+        let day: i64 = core
+            .read(|c| Ok(c.query_row("SELECT day FROM goals", [], |row| row.get(0))?))
+            .unwrap();
+        assert_eq!(day, at("2026-11-24T00:00"));
+
+        // Once more, or nothing at all, is no change.
+        let before = records(&core);
+        core.set_settings(
+            vec![(SettingKey::FocusMinutes, Int(45))],
+            Some(goal),
+            now + 1,
+        )
+        .unwrap();
+        core.set_settings(vec![], None, now + 1).unwrap();
+        assert_eq!(records(&core), before);
+        assert!(heard.take().is_empty());
+        // Either alone.
+        core.set_settings(vec![(SettingKey::PauseOnLock, Bool(false))], None, now)
+            .unwrap();
+        core.set_settings(vec![], Some(Goal::default()), now)
+            .unwrap();
+        assert_eq!(heard.take(), [[Area::Settings], [Area::Goals]]);
+    }
+
+    #[test]
+    fn one_bad_value_among_several_keeps_them_all_out() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let before = (records(&core), core.revision());
+        let heard = listen(&core);
+        // The type, the range, the choices, and what only the store can tell, which comes last.
+        for bad in [
+            (SettingKey::AutoStartFocus, Int(1)),
+            (SettingKey::LongBreakMinutes, Int(4)),
+            (SettingKey::IdleMinutes, Int(3)),
+            (SettingKey::MenuBarIcon, text("crown")),
+        ] {
+            let changes = vec![
+                (SettingKey::FocusMinutes, Int(50)),
+                bad.clone(),
+                (SettingKey::PauseOnLock, Bool(false)),
+            ];
+            let goal = Some(Goal {
+                kind: GoalKind::Minutes,
+                target: 15,
+            });
+            assert!(
+                matches!(
+                    core.set_settings(changes, goal, 7),
+                    Err(CoreError::Invalid { .. })
+                ),
+                "{bad:?}"
+            );
+            assert_eq!((records(&core), core.revision()), before, "{bad:?}");
+            assert_eq!(core.current_goal(), Ok(Goal::default()), "{bad:?}");
+        }
+        assert!(heard.take().is_empty());
     }
 
     #[test]
