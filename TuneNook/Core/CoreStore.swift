@@ -5,6 +5,10 @@ import os
 /// A part of the data that views follow.
 typealias Area = CoreBindings.Area
 typealias SettingKey = CoreBindings.SettingKey
+/// How a store began: waiting for an import, with one, or empty.
+typealias ImportState = CoreBindings.ImportState
+/// What the views show after an import.
+typealias ImportReport = CoreBindings.ImportReport
 
 /// TuneNook's data in the shared core: one open store, in the app's types.
 ///
@@ -309,6 +313,29 @@ final class CoreStore: Sendable {
     /// Whether this Mac has synced before.
     func syncHasBaseline() throws(CoreStoreError) -> Bool {
         try call { try $0.syncHasBaseline() }
+    }
+
+    // MARK: Import
+
+    /// While it is `pending` the store must be neither shown nor synced. `ImportGate` sees to it.
+    func importState() throws(CoreStoreError) -> ImportState {
+        try call { try $0.importState() }
+    }
+
+    /// Notes that there is nothing to import. Only for when the old store's file does not exist.
+    func markFreshInstall(now: Date) throws(CoreStoreError) {
+        try call { try $0.markFreshInstall(nowMs: now.milliseconds) }
+    }
+
+    /// Takes over what the version before the core has, as a whole or not at all.
+    func importLegacy(_ data: LegacyData) throws(CoreStoreError) -> ImportReport {
+        try call { try $0.importLegacy(data: data) }
+    }
+
+    /// Checks a copy of the old store and counts its rows, before SwiftData opens it. `schemaTooNew`
+    /// if a later version has written it. Never for the original, which this may change.
+    static func inspectLegacyStore(copy: URL) throws(CoreStoreError) -> LegacyRows {
+        try translating { try CoreBindings.inspectLegacyStore(copyPath: copy.path(percentEncoded: false)) }
     }
 
     // MARK: Private

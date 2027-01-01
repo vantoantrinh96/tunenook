@@ -12,6 +12,7 @@
 
 pub mod core;
 pub mod error;
+pub mod import;
 mod locale;
 pub mod music;
 pub mod rewards;

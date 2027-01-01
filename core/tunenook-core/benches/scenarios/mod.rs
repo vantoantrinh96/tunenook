@@ -80,6 +80,13 @@ pub struct Store {
     _dir: TempDir,
 }
 
+#[allow(dead_code, reason = "only the test of the budgets imports")]
+pub fn empty_store(now_ms: i64) -> (TempDir, Core) {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let core = Core::open(config(&dir.path().join("tunenook.sqlite"), now_ms)).expect("a store");
+    (dir, core)
+}
+
 fn config(path: &Path, now_ms: i64) -> OpenConfig {
     OpenConfig {
         db_path: path.to_str().expect("a UTF-8 path").to_owned(),

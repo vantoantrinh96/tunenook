@@ -14,11 +14,12 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 
-use crate::core::{Area, Core};
+use crate::core::{Area, Core, SettingKey};
 use crate::error::CoreError;
+use crate::import::{LegacyData, LegacyGoal, LegacySession, LegacyTask, LegacyTopic};
 use crate::stats::days;
 use crate::store;
-use crate::sync::{DeviceSnapshot, SyncGoal, SyncMeta, SyncSession, SyncTask, SyncTopic};
+use crate::sync::{self, DeviceSnapshot, SyncGoal, SyncMeta, SyncSession, SyncTask, SyncTopic};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -578,6 +579,61 @@ pub fn snapshot(data: &GeneratedData) -> DeviceSnapshot {
         settings: BTreeMap::new(),
         goals: goals.collect(),
         unlocked_icons: Vec::new(),
+    }
+}
+
+/// What the version before the core has on a Mac that has applied `file`, its baseline, and changed
+/// nothing since. As of the time of the file.
+pub fn legacy_data(file: &DeviceSnapshot) -> LegacyData {
+    let shown = sync::resolve(file);
+    let topics = shown.topics.into_iter().map(|topic| LegacyTopic {
+        id: topic.id,
+        name: topic.name,
+        color_hex: topic.color_hex,
+        created_at_ms: topic.created_at_ms,
+    });
+    let tasks = shown.tasks.into_iter().map(|task| LegacyTask {
+        id: task.id,
+        title: task.title,
+        estimated_sessions: task.estimated_sessions,
+        is_done: task.is_done,
+        created_at_ms: task.created_at_ms,
+        completed_at_ms: task.completed_at_ms,
+        deadline_ms: task.deadline_ms,
+        topic_id: task.topic_id,
+    });
+    let sessions = shown.sessions.into_iter().map(|session| LegacySession {
+        id: session.id,
+        kind: session.kind,
+        started_at_ms: session.started_at_ms,
+        ended_at_ms: session.ended_at_ms,
+        active_seconds: session.active_seconds,
+        completed: session.completed,
+        task_id: session.task_id,
+    });
+    let goals = shown.goals.into_iter().map(|goal| LegacyGoal {
+        day_ms: goal.day_ms,
+        kind: goal.kind,
+        target: goal.target,
+    });
+    let mut settings = shown.settings;
+    settings.retain(|name, _| {
+        let mut known = SettingKey::ALL.into_iter();
+        known.any(|key| key != SettingKey::MenuBarIcon && key.name() == name)
+    });
+    LegacyData {
+        topics: topics.collect(),
+        tasks: tasks.collect(),
+        sessions: sessions.collect(),
+        goals: goals.collect(),
+        settings: settings.into_iter().collect(),
+        unlocked_icons: shown.unlocked_icons,
+        selected_icon: "note".to_owned(),
+        merged_topics: Vec::new(),
+        baseline: Some(file.encode().unwrap()),
+        no_topic_name: "No topic".to_owned(),
+        no_topic_color_hex: "#8A8F98".to_owned(),
+        now_ms: file.exported_at_ms,
     }
 }
 

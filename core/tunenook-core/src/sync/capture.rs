@@ -31,7 +31,7 @@ use crate::store::icons::unlocked;
 use crate::store::{DISTANT_PAST_MS, meta};
 
 /// Every synced row, deleted and hidden ones too.
-pub(super) struct Rows {
+pub(crate) struct Rows {
     pub(super) topics: Vec<SyncTopic>,
     pub(super) tasks: Vec<SyncTask>,
     pub(super) sessions: Vec<SyncSession>,
@@ -41,7 +41,7 @@ pub(super) struct Rows {
 }
 
 impl Rows {
-    pub(super) fn read(c: &Connection) -> Result<Self, CoreError> {
+    pub(crate) fn read(c: &Connection) -> Result<Self, CoreError> {
         Ok(Self {
             topics: rows::read_all(c)?,
             tasks: rows::read_all(c)?,
@@ -53,7 +53,7 @@ impl Rows {
     }
 
     /// The rows as they are.
-    pub(super) fn snapshot(&self, identity: &DeviceSnapshot) -> DeviceSnapshot {
+    pub(crate) fn snapshot(&self, identity: &DeviceSnapshot) -> DeviceSnapshot {
         DeviceSnapshot {
             topics: self.topics.clone(),
             tasks: self.tasks.clone(),
@@ -96,13 +96,13 @@ impl Journal {
 
 /// This Mac, at the time of the pass.
 #[derive(Clone, Copy)]
-pub(super) struct Here<'a> {
-    pub(super) device_id: &'a str,
-    pub(super) now_ms: i64,
+pub(crate) struct Here<'a> {
+    pub(crate) device_id: &'a str,
+    pub(crate) now_ms: i64,
 }
 
 impl Here<'_> {
-    fn stamp(&self, modified_at_ms: i64, deleted: bool) -> SyncMeta {
+    pub(crate) fn stamp(&self, modified_at_ms: i64, deleted: bool) -> SyncMeta {
         SyncMeta {
             modified_at_ms,
             modified_by: self.device_id.to_owned(),

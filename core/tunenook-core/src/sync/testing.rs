@@ -11,10 +11,10 @@ use crate::store::testing::strings;
 use crate::sync::SyncValue;
 
 /// Times in the builders count from here.
-pub(super) const T0: i64 = 1_800_000_000_000;
-pub(super) const DAY: i64 = 86_400_000;
+pub(crate) const T0: i64 = 1_800_000_000_000;
+pub(crate) const DAY: i64 = 86_400_000;
 
-pub(super) fn meta(ms: i64, by: &str) -> SyncMeta {
+pub(crate) fn meta(ms: i64, by: &str) -> SyncMeta {
     SyncMeta {
         modified_at_ms: T0 + ms,
         modified_by: by.to_owned(),
@@ -22,14 +22,14 @@ pub(super) fn meta(ms: i64, by: &str) -> SyncMeta {
     }
 }
 
-pub(super) fn gone(ms: i64, by: &str) -> SyncMeta {
+pub(crate) fn gone(ms: i64, by: &str) -> SyncMeta {
     SyncMeta {
         deleted: true,
         ..meta(ms, by)
     }
 }
 
-pub(super) fn topic(id: &str, name: &str, meta: SyncMeta) -> SyncTopic {
+pub(crate) fn topic(id: &str, name: &str, meta: SyncMeta) -> SyncTopic {
     SyncTopic {
         id: id.to_owned(),
         meta,
@@ -41,14 +41,14 @@ pub(super) fn topic(id: &str, name: &str, meta: SyncMeta) -> SyncTopic {
 }
 
 /// A deleted topic.
-pub(super) fn merged(id: &str, into: &str) -> SyncTopic {
+pub(crate) fn merged(id: &str, into: &str) -> SyncTopic {
     SyncTopic {
         merged_into: Some(into.to_owned()),
         ..topic(id, "n", gone(0, "A"))
     }
 }
 
-pub(super) fn task(id: &str, topic: Option<&str>, meta: SyncMeta) -> SyncTask {
+pub(crate) fn task(id: &str, topic: Option<&str>, meta: SyncMeta) -> SyncTask {
     SyncTask {
         id: id.to_owned(),
         meta,
@@ -62,7 +62,7 @@ pub(super) fn task(id: &str, topic: Option<&str>, meta: SyncMeta) -> SyncTask {
     }
 }
 
-pub(super) fn session(id: &str, task: Option<&str>, meta: SyncMeta) -> SyncSession {
+pub(crate) fn session(id: &str, task: Option<&str>, meta: SyncMeta) -> SyncSession {
     SyncSession {
         id: id.to_owned(),
         meta,
@@ -75,7 +75,7 @@ pub(super) fn session(id: &str, task: Option<&str>, meta: SyncMeta) -> SyncSessi
     }
 }
 
-pub(super) fn goal(ms: i64, kind: &str, target: i64, meta: SyncMeta) -> SyncGoal {
+pub(crate) fn goal(ms: i64, kind: &str, target: i64, meta: SyncMeta) -> SyncGoal {
     SyncGoal {
         day_ms: T0 + ms,
         meta,
@@ -84,12 +84,12 @@ pub(super) fn goal(ms: i64, kind: &str, target: i64, meta: SyncMeta) -> SyncGoal
     }
 }
 
-pub(super) fn setting(value: SyncValue, meta: SyncMeta) -> SyncSetting {
+pub(crate) fn setting(value: SyncValue, meta: SyncMeta) -> SyncSetting {
     SyncSetting { value, meta }
 }
 
 /// An empty snapshot of the device.
-pub(super) fn snapshot(device: &str) -> DeviceSnapshot {
+pub(crate) fn snapshot(device: &str) -> DeviceSnapshot {
     DeviceSnapshot {
         format_version: DeviceSnapshot::CURRENT_FORMAT,
         device_id: device.to_owned(),
@@ -106,12 +106,12 @@ pub(super) fn snapshot(device: &str) -> DeviceSnapshot {
 }
 
 /// An ID that a file can hold. Other letters than hexadecimal ones are not for here.
-pub(super) fn uuid(name: &str) -> String {
+pub(crate) fn uuid(name: &str) -> String {
     format!("{name:0>8}-0000-4000-8000-000000000000").to_uppercase()
 }
 
 /// A pass over the files of these Macs, with the radio stopped.
-pub(super) fn input(remotes: &[&DeviceSnapshot], now_ms: i64) -> SyncPassInput {
+pub(crate) fn input(remotes: &[&DeviceSnapshot], now_ms: i64) -> SyncPassInput {
     SyncPassInput {
         remote_files: remotes.iter().map(|r| r.encode().unwrap()).collect(),
         incomplete: false,
@@ -124,7 +124,7 @@ pub(super) fn input(remotes: &[&DeviceSnapshot], now_ms: i64) -> SyncPassInput {
 }
 
 /// The bytes and the effects of a pass that has to get through.
-pub(super) fn run(core: &Core, input: SyncPassInput) -> (Vec<u8>, Vec<SyncEffect>) {
+pub(crate) fn run(core: &Core, input: SyncPassInput) -> (Vec<u8>, Vec<SyncEffect>) {
     match core.sync_pass(input).unwrap() {
         SyncPassOutcome::Done { file, effects, .. } => (file, effects),
         other => panic!("{other:?}"),
@@ -132,12 +132,12 @@ pub(super) fn run(core: &Core, input: SyncPassInput) -> (Vec<u8>, Vec<SyncEffect
 }
 
 /// The file of such a pass.
-pub(super) fn sync(core: &Core, remotes: &[&DeviceSnapshot], now_ms: i64) -> DeviceSnapshot {
+pub(crate) fn sync(core: &Core, remotes: &[&DeviceSnapshot], now_ms: i64) -> DeviceSnapshot {
     DeviceSnapshot::decode(&run(core, input(remotes, now_ms)).0).unwrap()
 }
 
 /// Everything in the store, table by table.
-pub(super) fn dump(core: &Core) -> Vec<(String, Vec<Vec<Value>>)> {
+pub(crate) fn dump(core: &Core) -> Vec<(String, Vec<Vec<Value>>)> {
     core.read(|c| {
         let tables = strings(
             c,

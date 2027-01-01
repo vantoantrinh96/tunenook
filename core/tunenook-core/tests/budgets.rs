@@ -6,7 +6,11 @@
 #[path = "../benches/scenarios/mod.rs"]
 mod scenarios;
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use tunenook_core::import::LegacyData;
+use tunenook_core::testkit;
 
 /// The runs the median is taken from, and the time after which fewer will do, so that a call gone
 /// slow fails the test soon.
@@ -18,9 +22,17 @@ const MARGIN: u32 = 5;
 /// start on any machine.
 const FILL: Duration = Duration::from_secs(2);
 
+/// For taking over ten years from the version before the core, baseline and all. Once in the life of a
+/// store, while the app starts.
+const IMPORT: Duration = Duration::from_millis(1_500);
+
+/// Held by each test, so that none is timed while another one works.
+static ALONE: Mutex<()> = Mutex::new(());
+
 #[test]
 #[ignore = "for a release build"]
 fn budgets_hold_on_ten_years() {
+    let _alone = ALONE.lock();
     let (store, filled_in) = scenarios::Store::new();
     println!("filling the store: {filled_in:.1?}");
     println!(
@@ -61,4 +73,33 @@ fn budgets_hold_on_ten_years() {
         missed.is_empty(),
         "over the limit ({MARGIN} times the budget; 2 s for fill): {missed:?}"
     );
+}
+
+#[test]
+#[ignore = "for a release build"]
+fn the_import_holds_its_budget_on_ten_years() {
+    let _alone = ALONE.lock();
+    let data = testkit::legacy_data(&testkit::snapshot(&testkit::ten_years(1)));
+    let without_baseline = LegacyData {
+        baseline: None,
+        ..data.clone()
+    };
+    for (name, data) in [("import", data), ("import, no baseline", without_baseline)] {
+        let (topics, tasks, sessions) = (data.topics.len(), data.tasks.len(), data.sessions.len());
+        let mut times: Vec<Duration> = (0..5)
+            .map(|_| {
+                let (_dir, core) = scenarios::empty_store(data.now_ms);
+                let data = data.clone();
+                let start = Instant::now();
+                core.import_legacy(data).expect("an import");
+                start.elapsed()
+            })
+            .collect();
+        times.sort_unstable();
+        println!(
+            "{name}: {topics} topics, {tasks} tasks, {sessions} sessions: median {:.1?}, slowest {:.1?}",
+            times[2], times[4]
+        );
+        assert!(times[2] <= IMPORT * MARGIN, "{name} took {:.1?}", times[2]);
+    }
 }
