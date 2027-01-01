@@ -108,12 +108,18 @@ fn unite<'a>(icons: impl Iterator<Item = &'a String>) -> Vec<String> {
     united.into_values().cloned().collect()
 }
 
+fn is_expired(meta: &SyncMeta, now_ms: i64) -> bool {
+    meta.deleted && is_past_window(meta.modified_at_ms, now_ms)
+}
+
+/// Whether `ms` was more than 90 days ago. Also what makes a whole file too old to be merged.
+///
 /// Worked out in seconds, as a Swift `Date` holds them. Those of 19 January 2038 and later are less
 /// exact than those before, so until 90 days after it some deletes of exactly 90 days ago count as
 /// older.
-fn is_expired(meta: &SyncMeta, now_ms: i64) -> bool {
+pub(super) fn is_past_window(ms: i64, now_ms: i64) -> bool {
     let seconds = |ms: i64| ms as f64 / 1000.0 - 978_307_200.0;
-    meta.deleted && seconds(now_ms) - seconds(meta.modified_at_ms) > TOMBSTONE_SECONDS
+    seconds(now_ms) - seconds(ms) > TOMBSTONE_SECONDS
 }
 
 /// What a Mac shows of a merged snapshot: what is not deleted, with merged topics followed.

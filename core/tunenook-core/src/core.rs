@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -93,6 +93,7 @@ pub trait ChangeListener: Send + Sync {
 }
 
 pub struct Core {
+    path: PathBuf,
     device_id: String,
     connection: Mutex<Connection>,
     locale: Mutex<Locale>,
@@ -110,6 +111,7 @@ impl Core {
         );
         let timer = Timer::in_zone(locale.time_zone().clone(), config.now_ms);
         Ok(Core {
+            path: config.db_path.into(),
             device_id,
             connection: Mutex::new(connection),
             locale: Mutex::new(locale),
@@ -146,8 +148,16 @@ impl Core {
         self.device_id.clone()
     }
 
+    /// Moves what was saved from SQLite's log into the store's file, as far as readers let it. For
+    /// after a large write: SQLite itself does this within a command, once the log is long enough.
+    /// Holds none of the core's locks and waits for nobody.
+    pub(crate) fn checkpoint(&self) {
+        // Nothing is lost if it fails: a later one does the work.
+        let _ = store::checkpoint(&self.path);
+    }
+
     /// How many transactions have changed a synced row.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the sync pass to come"))]
+    #[cfg(test)]
     pub(crate) fn revision(&self) -> Result<i64, CoreError> {
         self.read(meta::revision)
     }

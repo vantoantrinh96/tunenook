@@ -11,6 +11,18 @@ pub(crate) const REVISION: &str = "revision";
 /// The rules `focus_days` and `streak_days` were made by; see `stats::days`.
 pub(crate) const STATS: &str = "stats";
 
+/// Set once a pass has made this Mac's snapshot file from the rows. The rows are then the merge of
+/// every Mac so far, as `sync-baseline.json` was. The triggers of the schema look for it by name.
+pub(crate) const HAS_BASELINE: &str = "sync.has_baseline";
+/// The `exportedAt` of that file. Without it the next pass gives the file a new one.
+pub(crate) const PUBLISHED_AT: &str = "sync.published_at";
+/// The device name and app version in that file, as a JSON list.
+pub(crate) const PUBLISHED_IDENTITY: &str = "sync.published_identity";
+/// How many sessions and icons are in that file, as `<sessions> <icons>`. Between passes both are
+/// only added to, and a session only changes along with its task, so equal numbers mean none of them
+/// has changed if no task has.
+pub(crate) const PUBLISHED_COUNTS: &str = "sync.published_counts";
+
 pub(crate) fn get(connection: &Connection, key: &str) -> Result<Option<String>, CoreError> {
     let value = connection
         .prepare_cached("SELECT value FROM meta WHERE key = ?1")?

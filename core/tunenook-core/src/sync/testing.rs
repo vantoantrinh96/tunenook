@@ -1,6 +1,13 @@
-//! Records for the tests of merging, as the Swift tests build them.
+//! Records for the tests of merging and of the pass, as the Swift tests build them.
 
-use super::{DeviceSnapshot, SyncGoal, SyncMeta, SyncSession, SyncSetting, SyncTask, SyncTopic};
+use rusqlite::types::Value;
+
+use super::{
+    DeviceSnapshot, SyncEffect, SyncGoal, SyncMeta, SyncPassInput, SyncPassOutcome, SyncSession,
+    SyncSetting, SyncTask, SyncTopic,
+};
+use crate::core::Core;
+use crate::store::testing::strings;
 use crate::sync::SyncValue;
 
 /// Times in the builders count from here.
@@ -96,4 +103,57 @@ pub(super) fn snapshot(device: &str) -> DeviceSnapshot {
         goals: vec![],
         unlocked_icons: vec![],
     }
+}
+
+/// An ID that a file can hold. Other letters than hexadecimal ones are not for here.
+pub(super) fn uuid(name: &str) -> String {
+    format!("{name:0>8}-0000-4000-8000-000000000000").to_uppercase()
+}
+
+/// A pass over the files of these Macs, with the radio stopped.
+pub(super) fn input(remotes: &[&DeviceSnapshot], now_ms: i64) -> SyncPassInput {
+    SyncPassInput {
+        remote_files: remotes.iter().map(|r| r.encode().unwrap()).collect(),
+        incomplete: false,
+        first_sync_choice: None,
+        radio_is_stopped: true,
+        device_name: "Mac A".to_owned(),
+        app_version: "1.0".to_owned(),
+        now_ms,
+    }
+}
+
+/// The bytes and the effects of a pass that has to get through.
+pub(super) fn run(core: &Core, input: SyncPassInput) -> (Vec<u8>, Vec<SyncEffect>) {
+    match core.sync_pass(input).unwrap() {
+        SyncPassOutcome::Done { file, effects, .. } => (file, effects),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The file of such a pass.
+pub(super) fn sync(core: &Core, remotes: &[&DeviceSnapshot], now_ms: i64) -> DeviceSnapshot {
+    DeviceSnapshot::decode(&run(core, input(remotes, now_ms)).0).unwrap()
+}
+
+/// Everything in the store, table by table.
+pub(super) fn dump(core: &Core) -> Vec<(String, Vec<Vec<Value>>)> {
+    core.read(|c| {
+        let tables = strings(
+            c,
+            "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name",
+        );
+        let rows = |table: &String| {
+            let mut statement = c
+                .prepare(&format!("SELECT * FROM {table} ORDER BY 1"))
+                .unwrap();
+            let count = statement.column_count();
+            let rows = statement
+                .query_map([], |row| (0..count).map(|n| row.get(n)).collect())
+                .unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        Ok(tables.iter().map(|t| (t.clone(), rows(t))).collect())
+    })
+    .unwrap()
 }

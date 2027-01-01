@@ -26,7 +26,6 @@ use uuid::Uuid;
 
 use crate::error::CoreError;
 
-#[cfg(any(test, feature = "testkit"))]
 pub(crate) use resolve::resolve;
 
 /// Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which any real change beats.
@@ -142,6 +141,20 @@ fn use_wal(connection: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Copies the log of the store at `path` into its file, over a connection of its own, so the core's
+/// stays free for commands. Gives up at once on what others are using.
+pub(crate) fn checkpoint(path: &Path) -> Result<(), CoreError> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.busy_timeout(Duration::ZERO)?;
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    connection.pragma_update(None, "checkpoint_fullfsync", true)?;
+    connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+    Ok(())
+}
+
 /// Adds what every store has and this one lacks. Leaves `meta.revision` alone.
 fn seed(connection: &mut Connection, device_id: &str) -> Result<String, CoreError> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -242,6 +255,10 @@ mod tests {
                     "focus_days",
                     "goals",
                     "meta",
+                    "published_goals",
+                    "published_settings",
+                    "published_tasks",
+                    "published_topics",
                     "sessions",
                     "settings",
                     "streak_days",
@@ -333,6 +350,10 @@ mod tests {
              met_days INTEGER"
         );
         assert_eq!(columns("unlocked_icons"), "id TEXT");
+        // The triggers and the sync pass copy rows from the one to the other.
+        for table in ["topics", "tasks", "goals", "settings"] {
+            assert_eq!(columns(&format!("published_{table}")), columns(table));
+        }
         assert_eq!(columns("meta"), "key TEXT, value TEXT");
     }
 

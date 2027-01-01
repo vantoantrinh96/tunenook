@@ -101,6 +101,113 @@ CREATE TABLE meta (
     key TEXT NOT NULL PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- What this Mac's snapshot file says of the rows changed since it was made, for the next pass; see
+-- `sync::capture`. Everything but the key is NULL if the file does not have the row. The triggers
+-- keep the first change only, and nothing while there is no baseline.
+CREATE TABLE published_topics (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT,
+    color_hex TEXT,
+    created_at INTEGER,
+    merged_into TEXT,
+    modified_at INTEGER,
+    modified_by TEXT,
+    deleted INTEGER
+);
+CREATE TABLE published_tasks (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT,
+    estimated_sessions INTEGER,
+    is_done INTEGER,
+    created_at INTEGER,
+    completed_at INTEGER,
+    deadline INTEGER,
+    topic_id TEXT,
+    visible_topic_id TEXT,
+    modified_at INTEGER,
+    modified_by TEXT,
+    deleted INTEGER
+);
+CREATE TABLE published_goals (
+    day INTEGER NOT NULL PRIMARY KEY,
+    kind TEXT,
+    target INTEGER,
+    modified_at INTEGER,
+    modified_by TEXT,
+    deleted INTEGER
+);
+CREATE TABLE published_settings (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT,
+    modified_at INTEGER,
+    modified_by TEXT,
+    deleted INTEGER
+);
+
+CREATE TRIGGER topics_added AFTER INSERT ON topics
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_topics WHERE id = NEW.id)
+BEGIN
+    INSERT INTO published_topics (id) VALUES (NEW.id);
+END;
+CREATE TRIGGER topics_changed
+BEFORE UPDATE OF name, color_hex, created_at, merged_into, modified_at, modified_by, deleted ON topics
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_topics WHERE id = OLD.id)
+BEGIN
+    INSERT INTO published_topics
+    VALUES (OLD.id, OLD.name, OLD.color_hex, OLD.created_at, OLD.merged_into, OLD.modified_at,
+            OLD.modified_by, OLD.deleted);
+END;
+
+CREATE TRIGGER tasks_added AFTER INSERT ON tasks
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_tasks WHERE id = NEW.id)
+BEGIN
+    INSERT INTO published_tasks (id) VALUES (NEW.id);
+END;
+CREATE TRIGGER tasks_changed
+BEFORE UPDATE OF title, estimated_sessions, is_done, created_at, completed_at, deadline, topic_id,
+    modified_at, modified_by, deleted ON tasks
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_tasks WHERE id = OLD.id)
+BEGIN
+    INSERT INTO published_tasks
+    VALUES (OLD.id, OLD.title, OLD.estimated_sessions, OLD.is_done, OLD.created_at,
+            OLD.completed_at, OLD.deadline, OLD.topic_id, OLD.visible_topic_id, OLD.modified_at,
+            OLD.modified_by, OLD.deleted);
+END;
+
+CREATE TRIGGER goals_added AFTER INSERT ON goals
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_goals WHERE day = NEW.day)
+BEGIN
+    INSERT INTO published_goals (day) VALUES (NEW.day);
+END;
+CREATE TRIGGER goals_changed
+BEFORE UPDATE OF kind, target, modified_at, modified_by, deleted ON goals
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_goals WHERE day = OLD.day)
+BEGIN
+    INSERT INTO published_goals
+    VALUES (OLD.day, OLD.kind, OLD.target, OLD.modified_at, OLD.modified_by, OLD.deleted);
+END;
+
+CREATE TRIGGER settings_added AFTER INSERT ON settings
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_settings WHERE key = NEW.key)
+BEGIN
+    INSERT INTO published_settings (key) VALUES (NEW.key);
+END;
+CREATE TRIGGER settings_changed
+BEFORE UPDATE OF value, modified_at, modified_by, deleted ON settings
+WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+    AND NOT EXISTS (SELECT 1 FROM published_settings WHERE key = OLD.key)
+BEGIN
+    INSERT INTO published_settings
+    VALUES (OLD.key, OLD.value, OLD.modified_at, OLD.modified_by, OLD.deleted);
+END;
 ";
 
 /// The store's version. Fails if the file is another app's, or was written by a version with more

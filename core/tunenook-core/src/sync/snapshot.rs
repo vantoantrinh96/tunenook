@@ -145,10 +145,7 @@ impl SyncSession {
 
 impl SyncSetting {
     pub fn same_content(&self, other: &SyncSetting) -> bool {
-        match (&self.value, &other.value) {
-            (SyncValue::Text(a), SyncValue::Text(b)) => same(a, b),
-            (a, b) => a == b,
-        }
+        same_value(&self.value, &other.value)
     }
 }
 
@@ -171,6 +168,13 @@ pub(super) fn compare(a: &str, b: &str) -> Ordering {
 /// Whether two texts are equal to Swift.
 pub(super) fn same(a: &str, b: &str) -> bool {
     a == b || compare(a, b).is_eq()
+}
+
+pub(super) fn same_value(a: &SyncValue, b: &SyncValue) -> bool {
+    match (a, b) {
+        (SyncValue::Text(a), SyncValue::Text(b)) => same(a, b),
+        (a, b) => a == b,
+    }
 }
 
 /// The form that texts equal to Swift share. Its order is that of `compare`.
@@ -250,12 +254,19 @@ impl DeviceSnapshot {
         })
     }
 
+    /// Fails where `encode` would.
+    pub(super) fn check(&self) -> Result<(), CoreError> {
+        if self.sessions.iter().all(|s| s.active_seconds.is_finite()) {
+            Ok(())
+        } else {
+            Err(refused("activeSeconds is not finite"))
+        }
+    }
+
     /// The bytes the version before the core writes for the same content. Fails if a session's active
     /// time is not a finite number, which JSON cannot hold.
     pub fn encode(&self) -> Result<Vec<u8>, CoreError> {
-        if !self.sessions.iter().all(|s| s.active_seconds.is_finite()) {
-            return Err(refused("activeSeconds is not finite"));
-        }
+        self.check()?;
         // What a record takes, with some room for long titles.
         let records = self.topics.len() + self.tasks.len() + self.sessions.len();
         let mut writer = Writer::with_capacity(1024 + 480 * records);

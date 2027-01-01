@@ -65,6 +65,25 @@ impl SettingKey {
             SettingKey::MenuBarIcon => "rewards.menuBarIcon",
         }
     }
+
+    /// What counts while nothing that fits is stored.
+    pub(crate) fn default_value(self) -> SettingValue {
+        use SettingValue::{Bool, Int, Null, Text};
+        match self {
+            SettingKey::FocusMinutes => Int(25),
+            SettingKey::ShortBreakMinutes => Int(5),
+            SettingKey::LongBreakMinutes => Int(15),
+            SettingKey::LongBreakInterval => Int(4),
+            SettingKey::AutoStartBreaks => Bool(true),
+            SettingKey::AutoStartFocus => Bool(false),
+            SettingKey::PauseOnLock => Bool(true),
+            SettingKey::IdleMinutes | SettingKey::DayStartHour => Int(0),
+            SettingKey::BreakAction => Text("lowerVolume".to_owned()),
+            SettingKey::BreakStationId | SettingKey::SelectedStationId => Null,
+            SettingKey::CelebrationLevel => Text("milestones".to_owned()),
+            SettingKey::MenuBarIcon => Text(FREE_ICON.to_owned()),
+        }
+    }
 }
 
 /// A setting's value as a snapshot holds it.
@@ -212,14 +231,7 @@ fn store(
     if stored(tx, key)?.as_ref() == Some(value) {
         return Ok(());
     }
-    let json = match value {
-        SettingValue::Int(n) => n.to_string(),
-        SettingValue::Bool(on) => on.to_string(),
-        SettingValue::Text(text) => tx
-            .prepare_cached("SELECT json_quote(?1)")?
-            .query_row([text], |row| row.get(0))?,
-        SettingValue::Null => "null".to_owned(),
-    };
+    let json = json(tx, value)?;
     tx.prepare_cached(
         "INSERT INTO settings (key, value, modified_at, modified_by, deleted)
          VALUES (?1, ?2, ?3, ?4, 0)
@@ -234,6 +246,18 @@ fn store(
     Ok(())
 }
 
+/// The value as the store keeps it.
+pub(crate) fn json(c: &Connection, value: &SettingValue) -> Result<String, CoreError> {
+    Ok(match value {
+        SettingValue::Int(n) => n.to_string(),
+        SettingValue::Bool(on) => on.to_string(),
+        SettingValue::Text(text) => c
+            .prepare_cached("SELECT json_quote(?1)")?
+            .query_row([text], |row| row.get(0))?,
+        SettingValue::Null => "null".to_owned(),
+    })
+}
+
 fn stored(c: &Connection, key: SettingKey) -> Result<Option<SettingValue>, CoreError> {
     let stored = c
         .prepare_cached(&format!(
@@ -245,11 +269,11 @@ fn stored(c: &Connection, key: SettingKey) -> Result<Option<SettingValue>, CoreE
 }
 
 /// The columns `value` reads: the JSON primitive's type and its value, NULL if it is not JSON.
-const VALUE: &str = "CASE WHEN json_valid(value) THEN json_type(value) END,
+pub(crate) const VALUE: &str = "CASE WHEN json_valid(value) THEN json_type(value) END,
     CASE WHEN json_valid(value) THEN json_extract(value, '$') END";
 
 /// `None` for what no setting holds, such as a fraction or a list.
-fn value(row: &Row<'_>) -> rusqlite::Result<Option<SettingValue>> {
+pub(crate) fn value(row: &Row<'_>) -> rusqlite::Result<Option<SettingValue>> {
     let kind: Option<String> = row.get(0)?;
     Ok(match (kind.as_deref(), row.get_ref(1)?) {
         (Some("integer"), ValueRef::Integer(n)) => Some(SettingValue::Int(n)),
