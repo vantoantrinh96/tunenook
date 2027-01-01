@@ -1,0 +1,22 @@
+[workspace]
+members = ["tunenook-core", "tunenook-ffi"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# No panic may cross the bridge. Each crate's lib.rs allows these again under
+# `cfg(test)`.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"

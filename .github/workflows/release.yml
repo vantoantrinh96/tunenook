@@ -122,8 +122,10 @@ jobs:
     if: needs.version.outputs.version != ''
     runs-on: macos-15
     timeout-minutes: 30
+    # The build step runs third-party code (crate build scripts and macros), so its environment
+    # carries no token. The publish steps later in this job do, and they are not isolated from
+    # that code: it could still influence them, for example through $GITHUB_PATH.
     env:
-      GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
       # Must match the Sparkle version and tarball SHA-256 recorded in project.yml.
@@ -133,9 +135,14 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: v${{ needs.version.outputs.version }}
+          persist-credentials: false # keeps the token out of .git/config during the build
 
       - name: Build Release
         run: |
+          # Tags from before the Rust core have no script, and a manual run can still rebuild them.
+          if [ -e scripts/build-core.sh ]; then
+            scripts/build-core.sh release
+          fi
           brew install xcodegen
           xcodegen generate
           xcodebuild -scheme TuneNook -configuration Release -destination 'generic/platform=macOS' \
@@ -168,6 +175,8 @@ jobs:
           test -x sparkle/bin/sign_update
 
       - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Idempotent: a re-run after a later step failed must not fail at create.
           gh release view "v$VERSION" --repo "$REPO" >/dev/null 2>&1 || \
@@ -180,6 +189,7 @@ jobs:
         # The appcast embeds the release notes, so it is built after the release exists.
         # The private key reaches sign_update only through env and stdin; no xtrace, no file.
         env:
+          GH_TOKEN: ${{ github.token }}
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           # Sign the zip the release actually serves: on a re-run the local build differs from it.
