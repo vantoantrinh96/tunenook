@@ -25,6 +25,8 @@ jobs:
     env:
       GITLEAKS_VERSION: 8.30.1
       SEMGREP_VERSION: 1.184.0
+      CARGO_AUDIT_VERSION: 0.23.0
+      CARGO_AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -41,11 +43,55 @@ jobs:
             semgrep scan --metrics=off --error \
               --config p/swift \
               --config p/secrets \
-              --config p/github-actions
+              --config p/github-actions \
+              --config p/rust
+
+      - name: Rust dependencies (cargo-audit)
+        # A prebuilt binary checked by SHA-256: compiling cargo-audit would take minutes.
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}"
+          curl -sSfL -o "$RUNNER_TEMP/cargo-audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v${CARGO_AUDIT_VERSION}/${name}.tgz"
+          echo "$CARGO_AUDIT_SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP" --strip-components=1 "${name}/cargo-audit"
+          "$RUNNER_TEMP/cargo-audit" audit --file core/Cargo.lock
+
+  core:
+    name: Core
+    needs: security
+    # The core is portable Rust, so it is checked on the cheaper Linux runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        # rustup reads rust-toolchain.toml only from inside core/.
+        working-directory: core
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Downloaded crates and build output; a new lockfile or toolchain starts afresh.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: core-${{ runner.os }}-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        # --all-features also lints the bindgen binary, which is behind the "cli" feature.
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: cargo test -p tunenook-core -p tunenook-ffi
 
   test:
     name: Test
-    needs: security
+    # Waits for "Core" too, so the required check "Test" also gates on it.
+    needs: [security, core]
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -53,6 +99,19 @@ jobs:
 
       - name: Show Xcode
         run: xcodebuild -version
+
+      # Downloaded crates and build output; a new lockfile or toolchain starts afresh.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: core-${{ runner.os }}-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
+
+      - name: Build core
+        # Before "Generate project": the project refers to what this writes into core/generated.
+        run: scripts/build-core.sh
 
       - name: Generate project
         run: |

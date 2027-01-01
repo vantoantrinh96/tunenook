@@ -134,8 +134,21 @@ jobs:
         with:
           ref: v${{ needs.version.outputs.version }}
 
+      # Downloaded crates and build output, shared with CI on main.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: core-${{ runner.os }}-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
+
       - name: Build Release
         run: |
+          # Tags from before the Rust core have no script, and a manual run can still rebuild them.
+          if [ -e scripts/build-core.sh ]; then
+            scripts/build-core.sh release
+          fi
           brew install xcodegen
           xcodegen generate
           xcodebuild -scheme TuneNook -configuration Release -destination 'generic/platform=macOS' \

@@ -86,7 +86,7 @@ xcodebuild -scheme TuneNook -destination 'platform=macOS' -derivedDataPath build
 open build/Build/Products/Debug/TuneNook.app
 ```
 
-Keep that order on a clean checkout: XcodeGen needs the files in `core/generated`. After that, every Xcode build runs `scripts/build-core.sh` itself, so editing Rust and pressing Build is enough. Run `xcodegen generate` again only after changing `project.yml` or adding files.
+Keep that order on a clean checkout: XcodeGen needs the files in `core/generated`. After that, every Xcode build runs `scripts/build-core.sh` itself, so editing Rust and pressing Build is enough. Run `xcodegen generate` again only after changing `project.yml` or adding files. Debug and Release builds share `core/generated`, so switching configuration rebuilds the bindings and two configurations should not be built at the same time in one checkout.
 
 The Xcode project, `Info.plist`, entitlements and everything in `core/generated` are generated and not committed, so edit `project.yml` or the Rust code instead.
 
@@ -104,8 +104,9 @@ Work on a branch, push it and open a pull request into `main`. A ruleset enforce
 
 [CI](.github/workflows/ci.yml) runs on every pull request into `main` and again after the merge:
 
-1. **Security scan** (Linux): [Gitleaks](https://github.com/gitleaks/gitleaks) checks the whole git history for secrets, and [Semgrep](https://semgrep.dev) checks the code with the Swift, secrets and GitHub Actions rule packs.
-2. **Test** (macOS, runs only if the scan passes): generates the project with XcodeGen and runs the test suite.
+1. **Security scan** (Linux): [Gitleaks](https://github.com/gitleaks/gitleaks) checks the whole git history for secrets, and [Semgrep](https://semgrep.dev) checks the code with the Swift, Rust, secrets and GitHub Actions rule packs, and [cargo-audit](https://github.com/rustsec/rustsec) checks `core/Cargo.lock` for known vulnerabilities.
+2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy and runs its tests.
+3. **Test** (macOS, runs only if both pass): builds the core, generates the project with XcodeGen and runs the test suite.
 
 ### Versioning
 
