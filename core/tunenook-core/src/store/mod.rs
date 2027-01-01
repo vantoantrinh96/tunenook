@@ -257,8 +257,10 @@ mod tests {
                 ),
                 [
                     "sessions.completed",
+                    "sessions.completed",
                     "sessions.ended_at",
                     "sessions.id",
+                    "sessions.kind",
                     "sessions.kind",
                     "sessions.started_at",
                     "sessions.visible_task_id",

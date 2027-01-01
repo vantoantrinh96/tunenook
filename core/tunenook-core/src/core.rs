@@ -25,6 +25,9 @@ use crate::store::{self, meta};
 use crate::timer::{self, Timer, TimerSettings, TimerState};
 
 pub use crate::rewards::Celebration as CelebrationEvent;
+pub use crate::stats::estimates::{
+    EstimateMiss, EstimateReport, EstimateSummary, TopicEstimate, WeekTotal,
+};
 pub use crate::stats::progress::{DayCell, FREEZE_EVERY, MAX_FREEZES, Progress};
 pub use crate::store::goals::{Goal, GoalKind};
 pub use crate::store::icons::RewardState;

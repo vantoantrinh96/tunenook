@@ -81,7 +81,8 @@ impl Core {
         let today = Today::new(self.locale(), now_ms);
         let in_topic = in_topic(topic.as_deref());
         let (open, done_count) = self.read(|c| {
-            let sql = format!("SELECT {COLUMNS} FROM tasks t WHERE {in_topic} AND t.is_done = 0");
+            let columns = columns();
+            let sql = format!("SELECT {columns} FROM tasks t WHERE {in_topic} AND t.is_done = 0");
             let mut statement = c.prepare_cached(&sql)?;
             let open = statement
                 .query_map([&topic], |row| today.task_row(row))?
@@ -132,9 +133,10 @@ impl Core {
                  WHERE {} AND t.is_done = 1
                  ORDER BY done_at DESC, t.id LIMIT ?3 OFFSET ?2
              )
-             SELECT {COLUMNS} FROM page JOIN tasks t ON t.id = page.id
+             SELECT {} FROM page JOIN tasks t ON t.id = page.id
              ORDER BY page.done_at DESC, t.id",
-            in_topic(topic.as_deref())
+            in_topic(topic.as_deref()),
+            columns()
         );
         self.read(|c| {
             let mut statement = c.prepare_cached(&sql)?;
@@ -340,11 +342,17 @@ fn by_creation(a: &TaskRow, b: &TaskRow) -> Ordering {
     (a.created_at_ms, &a.id).cmp(&(b.created_at_ms, &b.id))
 }
 
+/// How many completed focus sessions the views show under the task in `tasks t`.
+pub(crate) const ACTUAL_SESSIONS: &str = "(SELECT count(*) FROM sessions s
+     WHERE s.visible_task_id = t.id AND s.kind = 'focus' AND s.completed = 1)";
+
 /// What `Today::task_row` reads, from `tasks t`.
-const COLUMNS: &str = "t.id, t.title, t.estimated_sessions,
-    (SELECT count(*) FROM sessions s
-     WHERE s.visible_task_id = t.id AND s.kind = 'focus' AND s.completed = 1),
-    t.is_done, t.created_at, t.completed_at, t.deadline, t.visible_topic_id";
+fn columns() -> String {
+    format!(
+        "t.id, t.title, t.estimated_sessions, {ACTUAL_SESSIONS},
+         t.is_done, t.created_at, t.completed_at, t.deadline, t.visible_topic_id"
+    )
+}
 
 /// The day buckets and locks are told by. Days start at midnight here, whatever hour the goals'
 /// days start at.
@@ -379,7 +387,8 @@ impl Today {
 
     fn find(&self, c: &Connection, id: &str) -> Result<Option<TaskRow>, CoreError> {
         let sql = format!(
-            "SELECT {COLUMNS} FROM tasks t WHERE t.id = ?1 AND t.visible_topic_id IS NOT NULL"
+            "SELECT {} FROM tasks t WHERE t.id = ?1 AND t.visible_topic_id IS NOT NULL",
+            columns()
         );
         let task = c
             .prepare_cached(&sql)?
@@ -388,7 +397,7 @@ impl Today {
         Ok(task)
     }
 
-    /// Reads `COLUMNS`.
+    /// Reads `columns`.
     fn task_row(&self, row: &Row<'_>) -> rusqlite::Result<TaskRow> {
         let is_done = row.get(4)?;
         let completed_at_ms = row.get(6)?;

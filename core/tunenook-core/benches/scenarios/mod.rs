@@ -183,6 +183,9 @@ impl Store {
             query("heatmap", move || {
                 core.heatmap(now - 370 * DAY_MS, now, now)
             }),
+            // For all time, with as many misses and weeks as the views show.
+            query("estimate_report", || core.estimate_report(None, 5)),
+            query("weekly_totals", move || core.weekly_totals(12, now)),
             Scenario {
                 name: "progress_after_a_change_of_zone",
                 budget: None,

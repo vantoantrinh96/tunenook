@@ -49,7 +49,6 @@ pub(crate) fn days_between(
 }
 
 /// The start of the week `day` is in, by the locale's first weekday.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the weekly totals to come"))]
 pub(crate) fn week_start(day: i64, locale: &Locale) -> i64 {
     let first = i64::from(locale.first_weekday());
     let into_week = (locale.weekday(day) - first).rem_euclid(7);

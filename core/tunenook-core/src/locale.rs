@@ -88,7 +88,6 @@ impl Locale {
     }
 
     /// The day of the week, from 1 (Sunday) to 7 (Saturday).
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the weekly totals to come"))]
     pub(crate) fn weekday(&self, ms: i64) -> i64 {
         i64::from(self.zoned(ms).weekday().to_sunday_one_offset())
     }
