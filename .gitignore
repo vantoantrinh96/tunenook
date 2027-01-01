@@ -8,3 +8,6 @@ DerivedData/
 TuneNook.xcodeproj/
 TuneNook/Info.plist
 TuneNook/TuneNook.entitlements
+# Rust core: build output and generated Swift bindings
+core/target/
+core/generated/
