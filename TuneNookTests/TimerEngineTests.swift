@@ -206,6 +206,32 @@ struct TimerEngineTests {
         #expect(engine.phase == .shortBreak)
         #expect(engine.isRunning)
     }
+
+    @Test func unknownTimeZoneFallsBackToUTC() {
+        let clock = self.clock
+        let settings = self.settings
+        // A fixed offset whose name isn't in the time zone database.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 12_345)!
+        let engine = TimerEngine(clock: { clock.now }, settings: { settings }, calendar: calendar)
+        engine.start()
+        clock.advance(minutes: 25)
+        engine.tick()
+
+        #expect(engine.phase == .shortBreak)
+    }
+
+    @Test func deselectedTaskIsNotRecorded() {
+        let (engine, recorder) = makeEngine()
+        engine.start(task: TodoTask(title: "Write", estimatedSessions: 1))
+        engine.currentTask = nil
+        clock.advance(minutes: 25)
+        engine.tick()
+
+        #expect(recorder.records.count == 1)
+        #expect(recorder.records[0].completed)
+        #expect(recorder.records[0].task == nil)
+    }
 }
 
 @MainActor

@@ -1,3 +1,4 @@
+import CoreBindings
 import Foundation
 
 struct TimerSettings: Equatable, Sendable {
@@ -45,5 +46,18 @@ struct TimerSettings: Equatable, Sendable {
         settings.autoStartBreaks = bool(Key.autoStartBreaks, settings.autoStartBreaks)
         settings.autoStartFocus = bool(Key.autoStartFocus, settings.autoStartFocus)
         return settings
+    }
+}
+
+extension TimerSettings {
+    /// The same settings for the core, which counts in 32 bits.
+    var core: CoreBindings.TimerSettings {
+        CoreBindings.TimerSettings(
+            focusMinutes: Int32(clamping: focusMinutes),
+            shortBreakMinutes: Int32(clamping: shortBreakMinutes),
+            longBreakMinutes: Int32(clamping: longBreakMinutes),
+            longBreakInterval: Int32(clamping: longBreakInterval),
+            autoStartBreaks: autoStartBreaks,
+            autoStartFocus: autoStartFocus)
     }
 }
