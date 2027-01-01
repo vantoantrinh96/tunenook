@@ -4,6 +4,9 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::CoreError;
 
+/// Marks the file as TuneNook's: "TNNK" in ASCII. Step 1 writes it.
+pub(super) const APPLICATION_ID: i64 = 0x544E_4E4B;
+
 /// Step `n` (from 1) takes a store from version `n - 1` to `n`. A step that has shipped never
 /// changes; a new version is a new step at the end.
 pub(super) const MIGRATIONS: [&str; 1] = [VERSION_1];
@@ -11,6 +14,8 @@ pub(super) const MIGRATIONS: [&str; 1] = [VERSION_1];
 /// `visible_topic_id` and `visible_task_id` are derived: what the reference points to once deleted
 /// and merged records are taken into account.
 const VERSION_1: &str = "
+PRAGMA application_id = 1414417995;
+
 CREATE TABLE topics (
     id TEXT NOT NULL PRIMARY KEY,
     name TEXT NOT NULL,
@@ -81,14 +86,22 @@ CREATE TABLE meta (
 ";
 
 /// The store's version. Fails if the file is another app's, or was written by a version with more
-/// steps than `migrations`. Call it in a transaction, so its two reads see the same moment.
+/// steps than `migrations`. Call it in a transaction, so its reads see the same moment.
 pub(super) fn check(connection: &Connection, migrations: &[&str]) -> Result<usize, CoreError> {
     let has_schema: bool =
         connection.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| {
             row.get(0)
         })?;
-    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version == 0 && has_schema {
+    let number = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, i64>(0));
+    let version = number("PRAGMA user_version")?;
+    let application_id = number("PRAGMA application_id")?;
+    // A store has both numbers from its first step on, and a new file has neither, nor tables.
+    let is_ours = if version == 0 {
+        application_id == 0 && !has_schema
+    } else {
+        application_id == APPLICATION_ID
+    };
+    if !is_ours {
         return Err(CoreError::database("the file is a database of another app"));
     }
     // The core never writes a negative version either.

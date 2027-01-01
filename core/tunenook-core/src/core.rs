@@ -13,6 +13,9 @@ use crate::error::CoreError;
 use crate::locale::Locale;
 use crate::store::{self, meta};
 
+pub use crate::store::tasks::{NewTask, TaskBoard, TaskBucket, TaskPatch, TaskRow};
+pub use crate::store::topics::TopicRow;
+
 /// What `Core::open` needs to know about the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenConfig {
@@ -113,14 +116,12 @@ impl Core {
     }
 
     /// The locale as it is now. A command takes it once, so its days agree with each other.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the commands to come"))]
     pub(crate) fn locale(&self) -> Locale {
         lock(&self.locale).clone()
     }
 
     /// Runs `body` on the connection. `body` must not write, which would skip the revision and the
     /// listener, nor call the core: the lock is held.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the queries to come"))]
     pub(crate) fn read<T>(
         &self,
         body: impl FnOnce(&Connection) -> Result<T, CoreError>,
@@ -133,7 +134,6 @@ impl Core {
     /// any. Reporting a synced area also bumps the revision, once per transaction, so `body` never
     /// does. If it fails or panics everything is rolled back and nobody is told. `body` must not
     /// call the core: the lock is held.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the commands to come"))]
     pub(crate) fn write<T>(
         &self,
         body: impl FnOnce(&mut Write<'_>) -> Result<T, CoreError>,
@@ -172,7 +172,6 @@ pub(crate) struct Write<'c> {
 impl Write<'_> {
     /// Reports that rows of `area` changed. Call it only when they did: every report reaches the
     /// listener once the transaction is committed.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the commands to come"))]
     pub(crate) fn changed(&mut self, area: Area) {
         self.areas.insert(area);
     }

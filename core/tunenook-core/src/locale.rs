@@ -1,7 +1,5 @@
 //! Where the user is: the time zone that decides when days start, and the first day of the week.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "for the day math to come"))]
-
 use jiff::tz::{Offset, TimeZone, TimeZoneDatabase};
 use jiff::{Span, Timestamp, ZonedDateTime};
 
@@ -37,6 +35,7 @@ impl Locale {
     }
 
     /// 1 is Sunday and 7 is Saturday.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the day math to come"))]
     pub(crate) fn first_weekday(&self) -> u8 {
         self.first_weekday
     }
@@ -56,6 +55,7 @@ impl Locale {
     /// starts at 01:00 the result is 01:00 too: pass it to `start_of_day` if a day start is needed.
     /// A day the zone skipped altogether (Pacific/Apia, 30 December 2011) still counts as one and
     /// gives the start of the day after it, where `Calendar` leaves it out of the count.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the day math to come"))]
     pub(crate) fn add_days(&self, day_start_ms: i64, days: i64) -> i64 {
         Span::new()
             .try_days(days)
@@ -173,6 +173,65 @@ mod tests {
         let december_31 = ms("2011-12-31T00:00:00+14:00");
         assert_eq!(locale.add_days(december_29, 1), december_31);
         assert_eq!(locale.add_days(december_29, 2), december_31);
+    }
+
+    /// `DeadlinePresetTests.swift`. The preset itself stays in Swift; these pin the day math it
+    /// needs, with today as `start_of_day(now)` and tomorrow as one day after that.
+    mod deadline_preset {
+        use super::*;
+
+        fn today(now: i64) -> i64 {
+            zone("UTC").start_of_day(now)
+        }
+
+        fn tomorrow(now: i64) -> i64 {
+            zone("UTC").add_days(today(now), 1)
+        }
+
+        fn same_day(a: i64, b: i64) -> bool {
+            zone("UTC").start_of_day(a) == zone("UTC").start_of_day(b)
+        }
+
+        #[test]
+        fn today_is_start_of_today() {
+            assert_eq!(
+                today(ms("2026-11-25T15:30:00Z")),
+                ms("2026-11-25T00:00:00Z")
+            );
+        }
+
+        #[test]
+        fn tomorrow_is_start_of_next_day() {
+            assert_eq!(
+                tomorrow(ms("2026-11-25T15:30:00Z")),
+                ms("2026-11-26T00:00:00Z")
+            );
+        }
+
+        #[test]
+        fn matching_finds_today_and_tomorrow_only() {
+            let now = ms("2026-11-25T15:30:00Z");
+            let matching = |deadline: &str| {
+                let deadline = ms(deadline);
+                (
+                    same_day(deadline, today(now)),
+                    same_day(deadline, tomorrow(now)),
+                )
+            };
+            assert_eq!(matching("2026-11-25T00:00:00Z"), (true, false));
+            assert_eq!(matching("2026-11-26T18:00:00Z"), (false, true));
+            assert_eq!(matching("2026-11-24T00:00:00Z"), (false, false));
+            assert_eq!(matching("2026-11-27T00:00:00Z"), (false, false));
+        }
+
+        #[test]
+        fn edit_keeps_deadline_unless_another_day_is_picked() {
+            let now = ms("2026-11-25T15:00:00Z");
+            // A pick is written only when its day differs from the deadline's.
+            assert!(!same_day(ms("2026-11-20T00:00:00Z"), today(now)));
+            assert!(same_day(ms("2026-11-26T00:00:00Z"), tomorrow(now)));
+            assert!(!same_day(ms("2026-11-25T00:00:00Z"), tomorrow(now)));
+        }
     }
 
     #[test]

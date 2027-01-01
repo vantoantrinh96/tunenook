@@ -4,7 +4,12 @@
 //! snapshot holds it, with the stamp of its last change (`modified_at`, `modified_by`, `deleted`).
 
 pub(crate) mod meta;
+mod resolve;
 mod schema;
+pub(crate) mod tasks;
+#[cfg(test)]
+pub(crate) mod testing;
+pub(crate) mod topics;
 
 use std::fs;
 use std::path::Path;
@@ -12,6 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use uuid::Uuid;
 
 use crate::error::CoreError;
 
@@ -154,55 +160,35 @@ fn seed(connection: &mut Connection, device_id: &str) -> Result<String, CoreErro
     Ok(device_id)
 }
 
+/// A new random ID, as the store writes it.
+fn new_id() -> String {
+    Uuid::new_v4()
+        .hyphenated()
+        .encode_upper(&mut Uuid::encode_buffer())
+        .to_owned()
+}
+
+/// `id` as the store writes it. Only the hyphenated form counts, as in Swift; its case does not.
+fn parse_id(id: &str) -> Result<String, CoreError> {
+    // The parser takes other forms too; they all have another length.
+    if id.len() != uuid::fmt::Hyphenated::LENGTH || Uuid::try_parse(id).is_err() {
+        return Err(CoreError::Invalid {
+            reason: "the ID is not a UUID".to_owned(),
+        });
+    }
+    Ok(id.to_ascii_uppercase())
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex, Weak};
 
     use rusqlite::Connection;
-    use tempfile::TempDir;
 
+    use super::testing::{DEVICE, Place, listen, strings};
     use super::*;
     use crate::core::{Area, ChangeListener, Core, OpenConfig};
     use crate::error::CoreError;
-
-    const DEVICE: &str = "6B0C2B54-3B0E-4C53-9C0A-2E6C5B8A0F11";
-
-    /// A store in a temporary folder, in a subfolder that does not exist yet.
-    struct Place {
-        _dir: TempDir,
-        path: PathBuf,
-    }
-
-    impl Place {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir
-                .path()
-                .join("Application Support/TuneNook/tunenook.sqlite");
-            Self { _dir: dir, path }
-        }
-
-        fn config(&self) -> OpenConfig {
-            OpenConfig {
-                db_path: self.path.to_str().unwrap().to_owned(),
-                device_id: DEVICE.to_owned(),
-                time_zone: "Asia/Ho_Chi_Minh".to_owned(),
-                utc_offset_seconds: 7 * 3600,
-                first_weekday: 2,
-                now_ms: 1_800_000_000_000,
-            }
-        }
-
-        fn open(&self) -> Result<Core, CoreError> {
-            Core::open(self.config())
-        }
-
-        /// A plain connection to the file, past the core.
-        fn raw(&self) -> Connection {
-            Connection::open(&self.path).unwrap()
-        }
-    }
 
     fn user_version(connection: &Connection) -> i64 {
         connection
@@ -210,10 +196,10 @@ mod tests {
             .unwrap()
     }
 
-    fn strings(connection: &Connection, sql: &str) -> Vec<String> {
-        let mut statement = connection.prepare(sql).unwrap();
-        let rows = statement.query_map([], |row| row.get(0)).unwrap();
-        rows.map(Result::unwrap).collect()
+    fn application_id(connection: &Connection) -> i64 {
+        connection
+            .query_row("PRAGMA application_id", [], |row| row.get(0))
+            .unwrap()
     }
 
     fn insert_icon(connection: &Connection, id: &str) -> Result<(), CoreError> {
@@ -226,35 +212,13 @@ mod tests {
             .unwrap()
     }
 
-    #[derive(Default)]
-    struct Heard(Mutex<Vec<Vec<Area>>>);
-
-    impl Heard {
-        fn take(&self) -> Vec<Vec<Area>> {
-            std::mem::take(&mut self.0.lock().unwrap())
-        }
-    }
-
-    struct Recorder(Arc<Heard>);
-
-    impl ChangeListener for Recorder {
-        fn changed(&self, areas: Vec<Area>) {
-            self.0.0.lock().unwrap().push(areas);
-        }
-    }
-
-    fn listen(core: &Core) -> Arc<Heard> {
-        let heard = Arc::new(Heard::default());
-        core.set_listener(Some(Box::new(Recorder(heard.clone()))));
-        heard
-    }
-
     #[test]
     fn open_creates_schema_version_1() {
         let place = Place::new();
         let core = place.open().unwrap();
         core.read(|c| {
             assert_eq!(user_version(c), 1);
+            assert_eq!(application_id(c), schema::APPLICATION_ID);
             assert_eq!(
                 strings(
                     c,
@@ -466,6 +430,49 @@ mod tests {
         );
         assert!(std::fs::read(&place.path).unwrap() == before);
         assert_eq!(strings(&place.raw(), "PRAGMA journal_mode"), ["delete"]);
+    }
+
+    #[test]
+    fn open_refuses_a_file_with_another_application_id() {
+        // With tables and a version like ours, with nothing in it yet, and with a version but no
+        // application ID at all.
+        for theirs in [
+            "PRAGMA application_id = 1; PRAGMA user_version = 1; CREATE TABLE theirs (n INTEGER);",
+            "PRAGMA application_id = -7;",
+            "PRAGMA user_version = 1; CREATE TABLE theirs (n INTEGER);",
+        ] {
+            let place = Place::new();
+            std::fs::create_dir_all(place.path.parent().unwrap()).unwrap();
+            place.raw().execute_batch(theirs).unwrap();
+            let before = std::fs::read(&place.path).unwrap();
+            assert_eq!(
+                reason_not_opened(&place),
+                "the file is a database of another app",
+                "{theirs}"
+            );
+            assert!(std::fs::read(&place.path).unwrap() == before, "{theirs}");
+        }
+    }
+
+    #[test]
+    fn ids_are_hyphenated_uuids_in_any_case() {
+        assert_eq!(parse_id(&DEVICE.to_lowercase()).as_deref(), Ok(DEVICE));
+        assert_eq!(parse_id(DEVICE).as_deref(), Ok(DEVICE));
+        let id = new_id();
+        assert_eq!(parse_id(&id), Ok(id.clone()));
+        assert_ne!(id, new_id());
+        for bad in [
+            "",
+            "x",
+            "6B0C2B543B0E4C539C0A2E6C5B8A0F11",
+            "{6B0C2B54-3B0E-4C53-9C0A-2E6C5B8A0F11}",
+            "6B0C2B54-3B0E-4C53-9C0A-2E6C5B8A0F1G",
+        ] {
+            assert!(
+                matches!(parse_id(bad), Err(CoreError::Invalid { .. })),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
@@ -787,7 +794,10 @@ mod tests {
     #[test]
     fn migrations_run_once_and_in_order() {
         let mut connection = Connection::open_in_memory().unwrap();
-        let first = "CREATE TABLE a (n INTEGER); INSERT INTO a VALUES (1);";
+        let first = &format!(
+            "PRAGMA application_id = {}; CREATE TABLE a (n INTEGER); INSERT INTO a VALUES (1);",
+            schema::APPLICATION_ID
+        );
         schema::migrate(&mut connection, &[first]).unwrap();
         schema::migrate(
             &mut connection,
