@@ -13,9 +13,10 @@ pub enum CoreError {
     NotFound,
     /// An argument is not acceptable.
     Invalid { reason: String },
-    /// Another process is writing to the store, or the task is the one of the focus session in
-    /// progress.
+    /// Another process is writing to the store.
     Busy,
+    /// A focus session on the task, or on a task of the topic, is in progress. Stop it first.
+    TaskInUse,
     /// The data of the version before the core could not be taken over.
     Import { reason: String },
     /// A snapshot file could not be read.
@@ -31,7 +32,8 @@ impl fmt::Display for CoreError {
             CoreError::Database { reason } => write!(f, "the store could not be used: {reason}"),
             CoreError::NotFound => write!(f, "not found"),
             CoreError::Invalid { reason } => write!(f, "invalid: {reason}"),
-            CoreError::Busy => write!(f, "the store or the task is in use"),
+            CoreError::Busy => write!(f, "the store is busy"),
+            CoreError::TaskInUse => write!(f, "a focus session on the task is in progress"),
             CoreError::Import { reason } => write!(f, "import failed: {reason}"),
             CoreError::Snapshot { reason } => write!(f, "bad snapshot: {reason}"),
             CoreError::SchemaTooNew => write!(f, "the store was written by a newer version"),

@@ -13,7 +13,9 @@ use crate::rewards::AchievementProgress;
 pub struct RewardState {
     /// In alphabetical order. May hold icons only a newer version knows.
     pub unlocked_ids: Vec<String>,
-    /// The chosen icon, or the free one while the choice is not unlocked here.
+    /// The chosen icon, or the free one while the choice is not unlocked here. Like the unlocked
+    /// ones it may be an icon only a newer version knows, with no image here: what to show then is
+    /// the caller's decision.
     pub selected_id: String,
     /// `longest_streak` and `goal_days` are 0 until the core computes streaks.
     pub achievements: AchievementProgress,

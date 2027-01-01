@@ -213,8 +213,8 @@ impl Core {
         })
     }
 
-    /// Deletes the task. Its sessions stay, without a task. `Busy` while a focus session on it is
-    /// in progress; otherwise the timer lets go of it.
+    /// Deletes the task. Its sessions stay, without a task. `TaskInUse` while a focus session on
+    /// it is in progress; otherwise the timer lets go of it.
     pub fn delete_task(&self, id: &str, now_ms: i64) -> Result<(), CoreError> {
         let id = parse_id(id)?;
         let device_id = self.device_id();
@@ -310,8 +310,8 @@ pub(super) fn tombstone_tasks(
     Ok(deleted)
 }
 
-/// If the timer's task is among those about to be deleted, deselects it, or refuses with `Busy`
-/// while a focus session on it is in progress.
+/// If the timer's task is among those about to be deleted, deselects it, or refuses with
+/// `TaskInUse` while a focus session on it is in progress.
 fn release_from_timer(tx: &mut Write<'_>, which: &str, id: &str) -> Result<(), CoreError> {
     let Some(current) = tx.timer.state().current_task_id else {
         return Ok(());
@@ -321,7 +321,7 @@ fn release_from_timer(tx: &mut Write<'_>, which: &str, id: &str) -> Result<(), C
         .exists([id, &current])?;
     if is_among {
         if tx.timer.is_task_locked() {
-            return Err(CoreError::Busy);
+            return Err(CoreError::TaskInUse);
         }
         tx.timer.set_current_task(None);
     }

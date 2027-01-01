@@ -26,7 +26,7 @@ use crate::timer::{self, Timer, TimerSettings, TimerState};
 pub use crate::rewards::Celebration as CelebrationEvent;
 pub use crate::store::goals::{Goal, GoalKind};
 pub use crate::store::icons::RewardState;
-pub use crate::store::sessions::{SessionFilter, SessionRow};
+pub use crate::store::sessions::{SessionFilter, SessionPage, SessionRow};
 pub use crate::store::settings::{SettingKey, SettingValue, SyncedSettings};
 pub use crate::store::tasks::{NewTask, TaskBoard, TaskBucket, TaskPatch, TaskRow};
 pub use crate::store::timer::{FollowUp, TimerEvent, TimerOutcome};
@@ -114,7 +114,7 @@ impl Core {
     }
 
     /// Replaces the time zone, the timer's too, and the first weekday; see `OpenConfig` for the
-    /// values.
+    /// values. It waits for the connection, so it can take as long as another thread's write.
     pub fn set_locale(&self, time_zone: &str, utc_offset_seconds: i32, first_weekday: u8) {
         let new = Locale::new(time_zone, utc_offset_seconds, first_weekday);
         let areas = {

@@ -199,7 +199,7 @@ impl Core {
 }
 
 /// Saves a value that fits its key, unless it is the stored one.
-pub(super) fn store(
+fn store(
     tx: &mut Write<'_>,
     key: SettingKey,
     value: &SettingValue,

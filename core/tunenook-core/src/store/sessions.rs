@@ -21,9 +21,19 @@ pub struct SessionFilter {
     pub kind: Option<SessionKind>,
     /// The task the views show the session under.
     pub task_id: Option<String>,
+    /// The topic the views show that task in.
+    pub topic_id: Option<String>,
     pub completed: Option<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionPage {
+    pub rows: Vec<SessionRow>,
+    /// Whether the filter lets through more sessions after these.
+    pub has_more: bool,
+}
+
+/// A list of sessions follows `Area::Tasks` and `Area::Topics` too, for the names.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionRow {
     pub id: String,
@@ -36,20 +46,26 @@ pub struct SessionRow {
     /// `None` if there was no task, or it is gone.
     pub task_id: Option<String>,
     pub task_title: Option<String>,
+    /// The topic the task shows in; `None` if `task_id` is.
+    pub topic_id: Option<String>,
+    pub topic_name: Option<String>,
 }
 
 impl Core {
     /// The sessions `filter` lets through, the last started first. A page holds at most 500. An
-    /// unknown task has none; a task ID that is not a UUID is `Invalid`.
+    /// unknown task or topic has none; an ID that is not a UUID is `Invalid`.
     pub fn sessions_page(
         &self,
         filter: SessionFilter,
         offset: u32,
         limit: u32,
-    ) -> Result<Vec<SessionRow>, CoreError> {
+    ) -> Result<SessionPage, CoreError> {
         let task_id = filter.task_id.as_deref().map(parse_id).transpose()?;
+        let topic_id = filter.topic_id.as_deref().map(parse_id).transpose()?;
         let limit = limit.min(MAX_PAGE);
-        let mut values: Vec<&dyn ToSql> = vec![&filter.from_ms, &filter.to_ms, &offset, &limit];
+        // One more than the page holds, to know whether there is more.
+        let fetched = limit.saturating_add(1);
+        let mut values: Vec<&dyn ToSql> = vec![&filter.from_ms, &filter.to_ms, &offset, &fetched];
         let mut conditions = String::new();
         match filter.kind {
             None => {}
@@ -66,8 +82,15 @@ impl Core {
             Some(false) => conditions.push_str(" AND completed = 0"),
         }
         if let Some(task_id) = &task_id {
-            conditions.push_str(" AND visible_task_id = ?5");
             values.push(task_id);
+            conditions.push_str(&format!(" AND visible_task_id = ?{}", values.len()));
+        }
+        if let Some(topic_id) = &topic_id {
+            values.push(topic_id);
+            conditions.push_str(&format!(
+                " AND visible_task_id IN (SELECT id FROM tasks WHERE visible_topic_id = ?{})",
+                values.len()
+            ));
         }
         // The page is cut first, so only its sessions are read whole.
         let sql = format!(
@@ -77,15 +100,21 @@ impl Core {
                  ORDER BY started_at DESC, id DESC LIMIT ?4 OFFSET ?3
              )
              SELECT s.id, s.kind, s.started_at, s.ended_at, s.active_seconds, s.completed,
-                    s.visible_task_id, t.title
+                    s.visible_task_id, t.title, t.visible_topic_id, p.name
              FROM page JOIN sessions s ON s.rowid = page.row
                  LEFT JOIN tasks t ON t.id = s.visible_task_id
+                 LEFT JOIN topics p ON p.id = t.visible_topic_id
              ORDER BY s.started_at DESC, s.id DESC"
         );
         self.read(|c| {
             let mut statement = c.prepare_cached(&sql)?;
-            let rows = statement.query_map(values.as_slice(), session_row)?;
-            Ok(rows.collect::<Result<_, _>>()?)
+            let mut rows = statement
+                .query_map(values.as_slice(), session_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+            let has_more = rows.len() > limit;
+            rows.truncate(limit);
+            Ok(SessionPage { rows, has_more })
         })
     }
 }
@@ -146,6 +175,8 @@ fn session_row(row: &Row<'_>) -> rusqlite::Result<SessionRow> {
         completed: row.get(5)?,
         task_id: row.get(6)?,
         task_title: row.get(7)?,
+        topic_id: row.get(8)?,
+        topic_name: row.get(9)?,
     })
 }
 
@@ -159,6 +190,7 @@ mod tests {
         to_ms: i64::MAX,
         kind: None,
         task_id: None,
+        topic_id: None,
         completed: None,
     };
 
@@ -175,8 +207,8 @@ mod tests {
     }
 
     fn page(core: &Core, filter: SessionFilter, offset: u32, limit: u32) -> String {
-        let rows = core.sessions_page(filter, offset, limit).unwrap();
-        let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        let page = core.sessions_page(filter, offset, limit).unwrap();
+        let ids: Vec<_> = page.rows.iter().map(|row| row.id.as_str()).collect();
         ids.join(" ")
     }
 
@@ -205,8 +237,17 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(core.sessions_page(ALL, 0, u32::MAX).unwrap().len(), 500);
-        assert_eq!(core.sessions_page(ALL, 500, 500).unwrap().len(), 104);
+        let size = |offset, limit| {
+            let page = core.sessions_page(ALL, offset, limit).unwrap();
+            (page.rows.len(), page.has_more)
+        };
+        assert_eq!(size(0, u32::MAX), (500, true));
+        assert_eq!(size(500, 500), (104, false));
+        // The last page is full and the one after it empty.
+        assert_eq!(size(103, 501), (500, true));
+        assert_eq!(size(104, 500), (500, false));
+        assert_eq!(size(604, 500), (0, false));
+        assert_eq!(size(0, 0), (0, true));
     }
 
     #[test]
@@ -278,8 +319,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(page(&core, ALL, 0, 9), "d b a");
-        let rows = core.sessions_page(ALL, 0, 9).unwrap();
+        let rows = core.sessions_page(ALL, 0, 9).unwrap().rows;
         assert_eq!((&rows[1].task_id, &rows[1].task_title), (&None, &None));
+        assert_eq!((&rows[1].topic_id, &rows[1].topic_name), (&None, &None));
         assert_eq!(
             rows[2],
             SessionRow {
@@ -291,6 +333,8 @@ mod tests {
                 completed: true,
                 task_id: Some(task.clone()),
                 task_title: Some("Write".to_owned()),
+                topic_id: Some(topic.clone()),
+                topic_name: Some("Work".to_owned()),
             }
         );
         let of_task = |id: &str| SessionFilter {
@@ -303,5 +347,69 @@ mod tests {
             core.sessions_page(of_task("x"), 0, 9),
             Err(CoreError::Invalid { .. })
         ));
+    }
+
+    #[test]
+    fn sessions_can_be_of_one_topic() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let topic = |name| core.add_topic(name, "#E5533D", 1).unwrap().id;
+        let (work, home) = (topic("Work"), topic("Home"));
+        let tasks = [
+            add_task(&core, &work, "Write", None, 1).id,
+            add_task(&core, &work, "Review", None, 1).id,
+            add_task(&core, &home, "Cook", None, 1).id,
+        ];
+        for (id, started, task) in [
+            ("a", 10, Some(0)),
+            ("b", 20, Some(1)),
+            ("c", 30, Some(2)),
+            ("d", 40, None),
+            ("e", 50, Some(0)),
+        ] {
+            insert(&core, id, started, "focus", id != "e");
+            let task = task.map(|n: usize| &tasks[n]);
+            core.write(|tx| {
+                tx.execute(
+                    "UPDATE sessions SET task_id = ?2, visible_task_id = ?2 WHERE id = ?1",
+                    params![id, task],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let of_topic = |id: &str| SessionFilter {
+            topic_id: Some(id.to_owned()),
+            ..ALL
+        };
+        assert_eq!(page(&core, of_topic(&work.to_lowercase()), 0, 9), "e b a");
+        assert_eq!(page(&core, of_topic(&work), 1, 1), "b");
+        assert!(core.sessions_page(of_topic(&work), 1, 1).unwrap().has_more);
+        assert!(!core.sessions_page(of_topic(&work), 1, 2).unwrap().has_more);
+        // A task is no topic.
+        assert_eq!(page(&core, of_topic(&tasks[0]), 0, 9), "");
+        assert!(matches!(
+            core.sessions_page(of_topic("x"), 0, 9),
+            Err(CoreError::Invalid { .. })
+        ));
+        // With the other filters.
+        let filter = |task: &str, completed| SessionFilter {
+            task_id: Some(task.to_owned()),
+            completed,
+            ..of_topic(&work)
+        };
+        assert_eq!(page(&core, filter(&tasks[0], None), 0, 9), "e a");
+        assert_eq!(page(&core, filter(&tasks[0], Some(true)), 0, 9), "a");
+        assert_eq!(page(&core, filter(&tasks[2], None), 0, 9), "");
+
+        // It is the topic the views show that counts.
+        core.merge_topic(&home, &work, 2).unwrap();
+        assert_eq!(page(&core, of_topic(&work), 0, 9), "e c b a");
+        assert_eq!(page(&core, of_topic(&home), 0, 9), "");
+        let cook = &core.sessions_page(ALL, 2, 1).unwrap().rows[0];
+        assert_eq!(
+            (&cook.topic_id, cook.topic_name.as_deref()),
+            (&Some(work.clone()), Some("Work"))
+        );
     }
 }

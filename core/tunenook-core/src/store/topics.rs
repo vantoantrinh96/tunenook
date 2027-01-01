@@ -87,8 +87,8 @@ impl Core {
         })
     }
 
-    /// Deletes the topic and its tasks. Their sessions stay, without a task. `Busy` while a focus
-    /// session on one of them is in progress; otherwise the timer lets go of it.
+    /// Deletes the topic and its tasks. Their sessions stay, without a task. `TaskInUse` while a
+    /// focus session on one of them is in progress; otherwise the timer lets go of it.
     pub fn delete_topic(&self, id: &str, now_ms: i64) -> Result<(), CoreError> {
         let id = parse_id(id)?;
         let device_id = self.device_id();

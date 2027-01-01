@@ -288,6 +288,53 @@ mod tests {
         );
     }
 
+    /// What `GoalHistory.set` in TuneNook/Progress/DailyGoal.swift does here: it drops every entry
+    /// from the computed day on and adds one for that day. When a later day start moves the day
+    /// back, that rewrites the goal of yesterday, a day that had passed.
+    #[test]
+    fn a_later_day_start_can_rewrite_yesterday() {
+        let place = Place::new();
+        let core = place.open_utc();
+        set(&core, minutes(60), "2026-11-25T02:00");
+        assert_eq!(
+            records(&core),
+            [record(WEDNESDAY, "minutes 60", "2026-11-25T02:00", 0)]
+        );
+        core.set_setting(SettingKey::DayStartHour, SettingValue::Int(4), 1)
+            .unwrap();
+        // Still Tuesday, now that days start at 4.
+        set(&core, minutes(90), "2026-11-25T02:30");
+        assert_eq!(core.current_goal(), Ok(minutes(90)));
+        assert_eq!(
+            records(&core),
+            [
+                record("2026-11-24T00:00", "minutes 90", "2026-11-25T02:30", 0),
+                record(WEDNESDAY, "minutes 60", "2026-11-25T02:30", 1),
+            ]
+        );
+    }
+
+    /// `GoalHistory.set` again: with the clock set back, the entries after the day it shows go.
+    #[test]
+    fn a_clock_set_back_drops_the_entries_after_it() {
+        for (target, tuesday) in [(75, true), (60, false)] {
+            let place = Place::new();
+            let core = place.open_utc();
+            set(&core, minutes(60), "2026-11-23T10:00");
+            set(&core, minutes(90), NOW);
+            let now = "2026-11-24T10:00";
+            set(&core, minutes(target), now);
+            assert_eq!(core.current_goal(), Ok(minutes(target)));
+            let mut expected = vec![record(MONDAY, "minutes 60", "2026-11-23T10:00", 0)];
+            // Monday's goal goes on by itself, so that one needs no entry.
+            if tuesday {
+                expected.push(record("2026-11-24T00:00", "minutes 75", now, 0));
+            }
+            expected.push(record(WEDNESDAY, "minutes 90", now, 1));
+            assert_eq!(records(&core), expected);
+        }
+    }
+
     #[test]
     fn entries_this_version_cannot_read_do_no_harm() {
         let place = Place::new();

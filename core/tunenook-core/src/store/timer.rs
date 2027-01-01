@@ -60,6 +60,9 @@ impl From<timer::TimerEvent> for TimerEvent {
 
 /// A command that fails leaves the timer as it was. One that takes a task fails with `NotFound` if
 /// the views show no task with that ID, and with `Invalid` if it is not a UUID.
+///
+/// Every command, `timer_tick` too, waits for the store's connection, so it can take as long as
+/// another thread's write. `timer_state` and `timer_is_task_locked` do not.
 impl Core {
     pub fn timer_state(&self) -> TimerState {
         self.timer().state()
@@ -75,12 +78,9 @@ impl Core {
     }
 
     /// Replaces the task without touching a session in progress.
-    pub fn timer_set_current_task(
-        &self,
-        task_id: Option<&str>,
-        now_ms: i64,
-    ) -> Result<TimerOutcome, CoreError> {
-        self.run_timer(now_ms, |c, timer, _| {
+    pub fn timer_set_current_task(&self, task_id: Option<&str>) -> Result<TimerOutcome, CoreError> {
+        // The time is for stamping sessions that end, and none does here.
+        self.run_timer(0, |c, timer, _| {
             timer.set_current_task(shown_task(c, task_id)?);
             Ok(Vec::new())
         })
@@ -414,7 +414,7 @@ mod tests {
         assert!(heard.take().is_empty());
         assert_eq!(core.timer_state().now_ms, START);
 
-        core.timer_set_current_task(Some(&f.task), START).unwrap();
+        core.timer_set_current_task(Some(&f.task)).unwrap();
         core.timer_toggle(START).unwrap();
         core.timer_tick(START + 1).unwrap();
         core.timer_toggle(START + 2).unwrap();
@@ -495,7 +495,7 @@ mod tests {
             let error = Err(error);
             assert_eq!(f.core.timer_start(Some(id), now), error);
             assert_eq!(f.core.timer_select_task(Some(id), now), error);
-            assert_eq!(f.core.timer_set_current_task(Some(id), now), error);
+            assert_eq!(f.core.timer_set_current_task(Some(id)), error);
             assert_eq!(f.core.timer_start_focus(id, now), error);
         }
         assert_eq!(f.core.timer_state(), before);
@@ -520,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_the_running_task_is_busy() {
+    fn deleting_the_running_task_is_refused() {
         let f = Fixture::new();
         insert_session(&f.core, "s1", Some(&f.task), "focus", true);
         f.core.timer_start(Some(&f.task), START).unwrap();
@@ -531,8 +531,14 @@ mod tests {
                 f.core.timer_pause(None, START).unwrap();
                 heard.take();
             }
-            assert_eq!(f.core.delete_task(&f.task, START), Err(CoreError::Busy));
-            assert_eq!(f.core.delete_topic(&f.topic, START), Err(CoreError::Busy));
+            assert_eq!(
+                f.core.delete_task(&f.task, START),
+                Err(CoreError::TaskInUse)
+            );
+            assert_eq!(
+                f.core.delete_topic(&f.topic, START),
+                Err(CoreError::TaskInUse)
+            );
             assert!(heard.take().is_empty());
         }
         f.core.timer_resume(START).unwrap();
@@ -566,6 +572,33 @@ mod tests {
             heard.take(),
             [vec![Area::Tasks], vec![Area::Tasks, Area::Timer]]
         );
+    }
+
+    #[test]
+    fn a_delete_that_fails_leaves_the_task_selected() {
+        let f = Fixture::new();
+        f.core.timer_select_task(Some(&f.task), START).unwrap();
+        let raw = f.place.raw();
+        // The timer has let go of the task by the time its row is written.
+        raw.execute_batch(
+            "CREATE TRIGGER full BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+        let before = (f.core.timer_state(), f.core.revision());
+        let heard = listen(&f.core);
+        for result in [
+            f.core.delete_task(&f.task, START),
+            f.core.delete_topic(&f.topic, START),
+        ] {
+            assert!(matches!(result, Err(CoreError::Database { .. })));
+        }
+        assert_eq!((f.core.timer_state(), f.core.revision()), before);
+        assert_eq!(before.0.current_task_id, Some(f.task.clone()));
+        assert!(heard.take().is_empty());
+
+        raw.execute_batch("DROP TRIGGER full").unwrap();
+        f.core.delete_task(&f.task, START).unwrap();
+        assert_eq!(f.core.timer_state().current_task_id, None);
     }
 
     #[test]
@@ -698,6 +731,63 @@ mod tests {
         // Every start but the first stopped the one before.
         assert_eq!(f.sessions().len(), 99);
         assert!(core.timer_is_task_locked(&f.task));
+    }
+
+    /// A session about to end, which one thread ticks to its end while another abandons it.
+    #[test]
+    fn a_tick_and_an_abandon_at_once_save_each_phase_once() {
+        let end = START + FOCUS;
+        let started = |auto_start_breaks| {
+            let f = Fixture::new();
+            f.set(
+                SettingKey::AutoStartBreaks,
+                SettingValue::Bool(auto_start_breaks),
+            );
+            f.core.timer_start(None, START).unwrap();
+            f
+        };
+        let result = |f: &Fixture| (f.core.timer_state(), f.sessions());
+        for auto_start_breaks in [false, true] {
+            // What the two orders give, one after the other.
+            let f = started(auto_start_breaks);
+            f.core.timer_tick(end).unwrap();
+            f.core.timer_abandon(end).unwrap();
+            let tick_first = result(&f);
+            // A break that started by itself is a phase of its own, which the abandon stopped.
+            assert_eq!(tick_first.1.len(), if auto_start_breaks { 2 } else { 1 });
+            assert_eq!(tick_first.0.completed_focus_count, 1);
+            let f = started(auto_start_breaks);
+            f.core.timer_abandon(end).unwrap();
+            f.core.timer_tick(end).unwrap();
+            let abandon_first = result(&f);
+            assert_eq!(abandon_first.1.len(), 1);
+            assert_eq!(abandon_first.0.completed_focus_count, 0);
+
+            for round in 0..50 {
+                let f = started(auto_start_breaks);
+                let barrier = std::sync::Barrier::new(2);
+                let run = |command: &(dyn Fn() -> Result<TimerOutcome, CoreError> + Sync)| {
+                    barrier.wait();
+                    command().unwrap().events
+                };
+                let events = std::thread::scope(|scope| {
+                    let tick = scope.spawn(|| run(&|| f.core.timer_tick(end)));
+                    let abandon = scope.spawn(|| run(&|| f.core.timer_abandon(end)));
+                    [tick.join().unwrap(), abandon.join().unwrap()].concat()
+                });
+                let count = |is: fn(&TimerEvent) -> bool| events.iter().filter(|e| is(e)).count();
+                let phases_started =
+                    1 + count(|event| matches!(event, TimerEvent::RunningScheduled { .. }));
+                let ended = count(|event| matches!(event, TimerEvent::SessionEnded { .. }));
+                let result = result(&f);
+                assert_eq!(result.1.len(), phases_started, "round {round}");
+                assert_eq!(ended, phases_started, "round {round}");
+                assert!(
+                    result == tick_first || result == abandon_first,
+                    "round {round}: {result:?}"
+                );
+            }
+        }
     }
 
     #[test]

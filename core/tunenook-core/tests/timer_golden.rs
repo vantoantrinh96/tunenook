@@ -247,7 +247,7 @@ fn the_core_replays_the_swift_trace() {
             let outcome = match step.call.as_str() {
                 "start" => core.timer_start(task, now_ms),
                 "selectTask" => core.timer_select_task(task, now_ms),
-                "setCurrentTask" => core.timer_set_current_task(task, now_ms),
+                "setCurrentTask" => core.timer_set_current_task(task),
                 "startFocus" => core.timer_start_focus(task.unwrap(), now_ms),
                 "pause" => core.timer_pause(step.as_of_ms, now_ms),
                 "resume" => core.timer_resume(now_ms),
