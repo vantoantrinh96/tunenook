@@ -1,3 +1,4 @@
+import CoreBindings
 import Foundation
 
 /// A moment worth marking on screen.
@@ -57,11 +58,7 @@ enum CelebrationLevel: String, CaseIterable, Sendable {
     }
 
     func allows(_ celebration: Celebration) -> Bool {
-        switch self {
-        case .off: false
-        case .milestones: celebration.isMilestone
-        case .everySession: true
-        }
+        levelAllows(level: core, celebration: celebration.core)
     }
 
     var title: String {
@@ -80,7 +77,7 @@ struct RewardSnapshot: Equatable, Sendable {
 }
 
 enum Celebrations {
-    static let streakMilestones: Set<Int> = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365]
+    static let streakMilestones: Set<Int> = Set(CoreBindings.streakMilestones().map { Int($0) })
 
     /// What to celebrate after a completed focus session, most important first.
     static func events(
@@ -89,18 +86,43 @@ enum Celebrations {
         unlocked: [MenuBarIcon],
         taskTitle: String?
     ) -> [Celebration] {
-        var events: [Celebration] = []
-        if !before.todayMet && after.todayMet {
-            if streakMilestones.contains(after.currentStreak) {
-                events.append(.streakMilestone(days: after.currentStreak))
-            } else {
-                events.append(.goalReached(streak: after.currentStreak))
+        let events = celebrations(
+            before: before.core, after: after.core, unlockedIconIds: unlocked.map(\.id))
+        return events.compactMap { event in
+            switch event {
+            case .sessionComplete: .sessionComplete(taskTitle: taskTitle)
+            case .goalReached(let streak): .goalReached(streak: Int(streak))
+            case .streakMilestone(let days): .streakMilestone(days: Int(days))
+            case .iconUnlocked(let iconID): MenuBarIcon.with(id: iconID).map(Celebration.iconUnlocked)
             }
         }
-        events += unlocked.map(Celebration.iconUnlocked)
-        if events.isEmpty {
-            events.append(.sessionComplete(taskTitle: taskTitle))
+    }
+}
+
+private extension Celebration {
+    /// The task title stays on this side: no rule depends on it.
+    var core: CoreBindings.Celebration {
+        switch self {
+        case .sessionComplete: .sessionComplete
+        case .goalReached(let streak): .goalReached(streak: UInt32(clamping: streak))
+        case .streakMilestone(let days): .streakMilestone(days: UInt32(clamping: days))
+        case .iconUnlocked(let icon): .iconUnlocked(iconId: icon.id)
         }
-        return events
+    }
+}
+
+private extension CelebrationLevel {
+    var core: CoreBindings.CelebrationLevel {
+        switch self {
+        case .off: .off
+        case .milestones: .milestones
+        case .everySession: .everySession
+        }
+    }
+}
+
+private extension RewardSnapshot {
+    var core: CoreBindings.RewardSnapshot {
+        CoreBindings.RewardSnapshot(todayMet: todayMet, currentStreak: UInt32(clamping: currentStreak))
     }
 }

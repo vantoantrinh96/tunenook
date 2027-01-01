@@ -1,3 +1,4 @@
+import CoreBindings
 import Foundation
 import Observation
 
@@ -23,22 +24,12 @@ struct MenuBarIcon: Identifiable, Hashable, Sendable {
     let requirement: Requirement
 
     func isEarned(by progress: AchievementProgress) -> Bool {
-        switch requirement {
-        case .free: true
-        case .sessions(let n): progress.totalSessions >= n
-        case .streak(let n): progress.longestStreak >= n
-        case .goalDays(let n): progress.goalDays >= n
-        }
+        CoreBindings.isEarned(requirement: requirement.core, progress: progress.core)
     }
 
     /// How far along the requirement is, from 0 to 1.
     func completion(for progress: AchievementProgress) -> Double {
-        switch requirement {
-        case .free: 1
-        case .sessions(let n): min(1, Double(progress.totalSessions) / Double(n))
-        case .streak(let n): min(1, Double(progress.longestStreak) / Double(n))
-        case .goalDays(let n): min(1, Double(progress.goalDays) / Double(n))
-        }
+        CoreBindings.completion(requirement: requirement.core, progress: progress.core)
     }
 
     var requirementText: String {
@@ -62,18 +53,24 @@ struct MenuBarIcon: Identifiable, Hashable, Sendable {
 
     static let classic = MenuBarIcon(id: "note", symbol: "music.note", name: "Classic", requirement: .free)
 
-    /// Ordered roughly by how long each takes to earn.
-    static let all: [MenuBarIcon] = [
-        classic,
-        MenuBarIcon(id: "timer", symbol: "timer", name: "Stopwatch", requirement: .sessions(1)),
-        MenuBarIcon(id: "flame", symbol: "flame.fill", name: "Warm Up", requirement: .streak(3)),
-        MenuBarIcon(id: "leaf", symbol: "leaf.fill", name: "Sprout", requirement: .sessions(10)),
-        MenuBarIcon(id: "star", symbol: "star.fill", name: "Star Week", requirement: .streak(7)),
-        MenuBarIcon(id: "headphones", symbol: "headphones", name: "Deep Listener", requirement: .sessions(25)),
-        MenuBarIcon(id: "sparkles", symbol: "sparkles", name: "Fortnight", requirement: .streak(14)),
-        MenuBarIcon(id: "mountain", symbol: "mountain.2.fill", name: "Summit", requirement: .goalDays(20)),
-        MenuBarIcon(id: "trophy", symbol: "trophy.fill", name: "Centurion", requirement: .sessions(100)),
-        MenuBarIcon(id: "crown", symbol: "crown.fill", name: "Monthly Crown", requirement: .streak(30)),
+    /// The core's catalogue, in its order. An ID without a symbol and name here is skipped.
+    static let all: [MenuBarIcon] = iconRules().compactMap { rule in
+        looks[rule.id].map { look in
+            MenuBarIcon(id: rule.id, symbol: look.symbol, name: look.name, requirement: Requirement(rule.requirement))
+        }
+    }
+
+    private static let looks: [String: (symbol: String, name: String)] = [
+        "note": (classic.symbol, classic.name),
+        "timer": ("timer", "Stopwatch"),
+        "flame": ("flame.fill", "Warm Up"),
+        "leaf": ("leaf.fill", "Sprout"),
+        "star": ("star.fill", "Star Week"),
+        "headphones": ("headphones", "Deep Listener"),
+        "sparkles": ("sparkles", "Fortnight"),
+        "mountain": ("mountain.2.fill", "Summit"),
+        "trophy": ("trophy.fill", "Centurion"),
+        "crown": ("crown.fill", "Monthly Crown"),
     ]
 
     static func with(id: String) -> MenuBarIcon? {
@@ -129,10 +126,40 @@ final class RewardStore {
     @discardableResult
     func update(with progress: AchievementProgress) -> [MenuBarIcon] {
         achievements = progress
-        let newlyUnlocked = MenuBarIcon.all.filter { !unlockedIDs.contains($0.id) && $0.isEarned(by: progress) }
+        let newlyUnlocked = CoreBindings.newlyUnlocked(progress: progress.core, unlockedIds: Array(unlockedIDs))
+            .compactMap(MenuBarIcon.with(id:))
         guard !newlyUnlocked.isEmpty else { return [] }
         unlockedIDs.formUnion(newlyUnlocked.map(\.id))
         defaults.set(unlockedIDs.sorted(), forKey: Self.unlockedKey)
         return newlyUnlocked
+    }
+}
+
+private extension AchievementProgress {
+    var core: CoreBindings.AchievementProgress {
+        CoreBindings.AchievementProgress(
+            totalSessions: UInt32(clamping: totalSessions),
+            longestStreak: UInt32(clamping: longestStreak),
+            goalDays: UInt32(clamping: goalDays))
+    }
+}
+
+private extension MenuBarIcon.Requirement {
+    init(_ requirement: CoreBindings.Requirement) {
+        self = switch requirement {
+        case .free: .free
+        case .sessions(let count): .sessions(Int(count))
+        case .streak(let days): .streak(Int(days))
+        case .goalDays(let days): .goalDays(Int(days))
+        }
+    }
+
+    var core: CoreBindings.Requirement {
+        switch self {
+        case .free: .free
+        case .sessions(let n): .sessions(count: UInt32(clamping: n))
+        case .streak(let n): .streak(days: UInt32(clamping: n))
+        case .goalDays(let n): .goalDays(days: UInt32(clamping: n))
+        }
     }
 }
