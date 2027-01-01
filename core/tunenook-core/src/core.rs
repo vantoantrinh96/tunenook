@@ -162,6 +162,12 @@ impl Core {
         self.read(meta::revision)
     }
 
+    /// The pages in SQLite's log as of the last commit, or 0 if all of them are in the store's file.
+    #[cfg(test)]
+    pub(crate) fn log_length(&self) -> u32 {
+        self.checkpoints.log_length()
+    }
+
     /// The locale as it is now. A command takes it once, so its days agree with each other.
     pub(crate) fn locale(&self) -> Locale {
         lock(&self.locale).clone()
@@ -186,7 +192,8 @@ impl Core {
         let mut connection = lock(&self.connection);
         let locale = self.locale();
         let mut rules = Rules::read(&connection, locale.clone())?;
-        if !days::are_current(&connection, &rules)? {
+        let is_stale = !days::are_current(&connection, &rules)?;
+        if is_stale {
             (rules, _) = self.transact(&mut connection, |tx| {
                 // Read again: another connection may have changed the goal or the hour since.
                 let rules = Rules::read(tx, locale)?;
@@ -196,7 +203,9 @@ impl Core {
         }
         let value = body(&connection, &rules);
         drop(connection);
-        self.checkpoints.after_write();
+        if is_stale {
+            self.checkpoints.after_write();
+        }
         value
     }
 
@@ -232,7 +241,7 @@ impl Core {
             &TimerSettings,
         ) -> Result<Vec<timer::TimerEvent>, CoreError>,
     ) -> Result<TimerOutcome, CoreError> {
-        let (outcome, areas) = {
+        let (outcome, areas, is_saved) = {
             let mut connection = lock(&self.connection);
             let mut timer = self.timer();
             let settings = SyncedSettings::read(&connection)?.timer();
@@ -240,7 +249,8 @@ impl Core {
             let state = timer.state();
             let ended =
                 |event: &timer::TimerEvent| matches!(event, timer::TimerEvent::SessionEnded { .. });
-            let (events, areas) = if events.iter().any(ended) {
+            let is_saved = events.iter().any(ended);
+            let (events, areas) = if is_saved {
                 self.transact(&mut connection, |tx| {
                     tx.timer = timer;
                     store::timer::save_ended(tx, events, now_ms, &self.device_id, self.locale())
@@ -249,9 +259,11 @@ impl Core {
                 let events = events.into_iter().map(Into::into).collect();
                 (events, self.replace_timer(timer))
             };
-            (TimerOutcome { state, events }, areas)
+            (TimerOutcome { state, events }, areas, is_saved)
         };
-        self.checkpoints.after_write();
+        if is_saved {
+            self.checkpoints.after_write();
+        }
         self.notify(areas);
         Ok(outcome)
     }
@@ -391,5 +403,43 @@ mod tests {
         assert!(OTHER.take().is_none(), "the rebuild did not wait");
         // And what it saved is right for the next one.
         assert_eq!(core.progress(now).unwrap().streak_current, 3);
+    }
+
+    /// A tick or a view must not pay for what another command wrote.
+    #[test]
+    fn only_a_command_that_wrote_does_a_checkpoint() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let now = at("2026-11-25T12:00");
+        core.progress(now).unwrap();
+        // Past `write`, as if its command had not come to its checkpoint yet.
+        let text = "x".repeat(6_000 * 4_096);
+        meta::set(&lock(&core.connection), "long", &text).unwrap();
+        let long = core.log_length();
+        assert!(long >= 6_000);
+
+        core.timer_tick(now).unwrap();
+        core.timer_start(None, now).unwrap();
+        core.timer_tick(now + 1_000).unwrap();
+        core.progress(now).unwrap();
+        assert_eq!(core.log_length(), long);
+
+        // This one saves a session.
+        core.timer_tick(now + DAY).unwrap();
+        assert_eq!(core.log_length(), 0);
+    }
+
+    #[test]
+    fn a_view_that_rebuilds_its_days_does_a_checkpoint() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let text = "x".repeat(6_000 * 4_096);
+        {
+            let connection = lock(&core.connection);
+            meta::set(&connection, "long", &text).unwrap();
+            days::forget(&connection).unwrap();
+        }
+        core.progress(at("2026-11-25T12:00")).unwrap();
+        assert_eq!(core.log_length(), 0);
     }
 }

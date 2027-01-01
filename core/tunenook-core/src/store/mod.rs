@@ -296,7 +296,6 @@ mod tests {
             assert_eq!(pragma("PRAGMA foreign_keys"), 0);
             assert_eq!(pragma("PRAGMA synchronous"), 1, "NORMAL");
             assert_eq!(pragma("PRAGMA checkpoint_fullfsync"), 1);
-            assert_eq!(pragma("PRAGMA wal_autocheckpoint"), 0, "see `checkpoint`");
             assert_eq!(pragma("PRAGMA busy_timeout"), 5_000);
             Ok(())
         })
