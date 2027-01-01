@@ -728,13 +728,19 @@ impl Core {
         Ok(self.inner.timer_abandon(now_ms)?.into())
     }
 
+    /// Stops the current phase like `timer_abandon`, but throws its session away instead of saving it.
+    /// For when it cannot be saved and the user would rather lose it than wait. Touches no store.
+    pub fn timer_discard(&self, now_ms: i64) -> TimerOutcome {
+        self.inner.timer_discard(now_ms).into()
+    }
+
     /// Ends a break early and moves on to focus.
     pub fn timer_skip_break(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_skip_break(now_ms)?.into())
     }
 
     /// Moves the clock on, completing every phase that has ended since. To be called about once a
-    /// second. If a session cannot be saved, the next tick tries again.
+    /// second. If a session cannot be saved, the next call tries again.
     pub fn timer_tick(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_tick(now_ms)?.into())
     }

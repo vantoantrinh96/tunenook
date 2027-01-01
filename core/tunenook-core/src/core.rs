@@ -273,10 +273,15 @@ impl Core {
                 |event: &timer::TimerEvent| matches!(event, timer::TimerEvent::SessionEnded { .. });
             let is_saved = events.iter().any(ended);
             let (events, areas) = if is_saved {
-                self.transact(&mut connection, |tx| {
+                // For this transaction only: a sync pass on this connection can wait longer.
+                connection.busy_timeout(store::TIMER_BUSY_TIMEOUT)?;
+                let saved = self.transact(&mut connection, |tx| {
                     tx.timer = timer;
                     store::timer::save_ended(tx, events, now_ms, &self.device_id(), self.locale())
-                })?
+                });
+                // Whatever this says, the session is saved or not by now.
+                let _ = connection.busy_timeout(store::BUSY_TIMEOUT);
+                saved?
             } else {
                 let events = events.into_iter().map(Into::into).collect();
                 (events, self.replace_timer(timer))
@@ -288,6 +293,19 @@ impl Core {
         }
         self.notify(areas);
         Ok(outcome)
+    }
+
+    /// Runs `command` on a copy of the timer and puts it in place without touching the store, so this
+    /// works when the store does not.
+    pub(crate) fn run_timer_unsaved<T>(&self, command: impl FnOnce(&mut Timer) -> T) -> T {
+        let (value, areas) = {
+            let _connection = lock(&self.connection);
+            let mut timer = self.timer();
+            let value = command(&mut timer);
+            (value, self.replace_timer(timer))
+        };
+        self.notify(areas);
+        value
     }
 
     /// Runs `body` in a write transaction. If it returns `Ok` the transaction is committed, the
