@@ -105,6 +105,11 @@ final class CoreStore: Sendable {
         func cancel() { notices.remove(id) }
     }
 
+    /// How many changes of `areas` the store has told of. A change is saved before it is counted, and
+    /// counted before its observers are called. So whoever takes this, then reads, and finds it the same
+    /// later has seen every change there was, and can leave out the notices still to come.
+    func changeCount(of areas: Set<Area>) -> Int { notices.changeCount(of: areas) }
+
     /// Calls `body` on the main actor after one of `areas` changed, whoever changed it. Changes that
     /// come before it gets its turn are one call. It means "read these again", no more.
     ///
@@ -438,12 +443,18 @@ private final class Notices: ChangeListener {
     private struct State: Sendable {
         var observers: [Int: Observer] = [:]
         var lastID = 0
+        /// Only ever goes up.
+        var changeCounts: [Area: Int] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let didChange: (@Sendable () -> Void)?
 
     init(didChange: (@Sendable () -> Void)?) { self.didChange = didChange }
+
+    func changeCount(of areas: Set<Area>) -> Int {
+        state.withLock { state in areas.reduce(0) { $0 + state.changeCounts[$1, default: 0] } }
+    }
 
     func add(areas: Set<Area>, followsLocale: Bool, body: @escaping @MainActor () -> Void) -> Int {
         state.withLock { state in
@@ -460,6 +471,9 @@ private final class Notices: ChangeListener {
 
     /// On the thread that ran the command.
     func changed(areas: [Area]) {
+        state.withLock { state in
+            for area in areas { state.changeCounts[area, default: 0] += 1 }
+        }
         didChange?()
         notify { !$0.areas.isDisjoint(with: areas) }
     }

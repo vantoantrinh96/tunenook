@@ -33,6 +33,33 @@ extension Binding where Value == CommandFailure? {
     }
 }
 
+/// Where a sheet that edits something tells of a failed save.
+///
+/// If that something is gone, the sheet closes with it, and would take an alert of its own along: then the
+/// view behind it tells. Anything else is told in the sheet, which stays open with what was entered.
+@MainActor
+struct SheetFailures {
+    let sheet: Binding<CommandFailure?>
+    let parent: Binding<CommandFailure?>
+    /// Says that it no longer exists.
+    let goneMessage: String
+
+    /// - Returns: whether the sheet should close.
+    func attempt(_ title: String, _ command: () throws -> Void) -> Bool {
+        var isGone = false
+        let isDone = sheet.attempt(title) {
+            do {
+                try command()
+            } catch CoreStoreError.notFound {
+                DiagnosticLog.write(.system, "\(title): it is gone")
+                isGone = true
+            }
+        }
+        if isGone { parent.wrappedValue = CommandFailure(title, message: goneMessage) }
+        return isDone
+    }
+}
+
 extension View {
     func failureAlert(_ failure: Binding<CommandFailure?>) -> some View {
         alert(

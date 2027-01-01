@@ -16,6 +16,8 @@ struct TopicDraft: Identifiable {
 
 struct TopicEditor: View {
     @State var draft: TopicDraft
+    /// Shown by the chips, which outlive this sheet.
+    @Binding var chipsFailure: CommandFailure?
     /// Called for a new topic only.
     var onCreate: (TopicItem) -> Void
 
@@ -66,13 +68,16 @@ struct TopicEditor: View {
     }
 
     private func save() {
-        let isSaved = $failure.attempt("Couldn't save the topic") {
+        let failures = SheetFailures(
+            sheet: $failure, parent: $chipsFailure,
+            goneMessage: "This topic no longer exists. It was deleted elsewhere.")
+        let closes = failures.attempt("Couldn't save the topic") {
             if let topic = draft.topic {
                 try tasks.updateTopic(topic.id, name: trimmedName, colorHex: draft.colorHex)
             } else {
                 onCreate(try tasks.addTopic(name: trimmedName, colorHex: draft.colorHex))
             }
         }
-        if isSaved { dismiss() }
+        if closes { dismiss() }
     }
 }

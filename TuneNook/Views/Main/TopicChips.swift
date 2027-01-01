@@ -44,7 +44,7 @@ struct TopicChips: View {
             .accessibilityLabel("New topic")
         }
         .sheet(item: $editing) { draft in
-            TopicEditor(draft: draft) { tasks.filter = .topic($0.id) }
+            TopicEditor(draft: draft, chipsFailure: $failure) { tasks.filter = .topic($0.id) }
         }
         .sheet(item: $merging) { source in
             MergeTopicSheet(source: source) { target in

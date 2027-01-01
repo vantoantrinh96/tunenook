@@ -36,3 +36,20 @@ final class ReadCounter: Sendable {
 
     func count(_ what: String) -> Int { counts.withLock { $0[what, default: 0] } }
 }
+
+/// Turned on and off by a test, and asked on any thread.
+final class Switch: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: false)
+
+    var isOn: Bool {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
+
+    /// Hooks that have these queries fail while this is on.
+    func hooks(_ queries: Set<String>) -> CoreStore.Hooks {
+        CoreStore.Hooks(didRead: { _, what throws(CoreStoreError) in
+            if self.isOn, queries.contains(what) { throw .busy }
+        })
+    }
+}

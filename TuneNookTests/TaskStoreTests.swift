@@ -96,57 +96,220 @@ struct TaskStoreTests {
         #expect(!tasks.hasMoreDone)
     }
 
-    /// A list may tell of a row more than once, and of rows in any order.
-    @Test func theLastRowLoadsTheNextPageOnce() throws {
+    /// Adds done tasks, each a minute after the one before.
+    private func addDone(_ numbers: ClosedRange<Int>, in topic: UUID, of store: CoreStore) throws {
+        for n in numbers {
+            let task = try store.addTask(
+                title: "Task \(n)", estimatedSessions: 1, topicID: topic, deadline: nil, now: clock.now)
+            clock.advance(minutes: 1)
+            _ = try store.setTaskDone(task.id, true, now: clock.now)
+        }
+    }
+
+    private func facade(of store: CoreStore) -> TaskStore {
+        let clock = clock
+        return TaskStore(store: store, clock: { clock.now })
+    }
+
+    /// Waits until the store's notices so far have been delivered.
+    private func settle(_ store: CoreStore) async throws {
+        var isTold = false
+        let observation = store.observe([.settings]) { isTold = true }
+        let minutes = try store.settings().focusMinutes
+        try store.setSetting(.focusMinutes, to: .int(minutes == 30 ? 35 : 30), now: clock.now)
+        #expect(await eventually { isTold })
+        observation.cancel()
+    }
+
+    /// The end may come on screen more than once.
+    @Test func theEndOfTheListLoadsTheNextPageOnce() throws {
         let counter = ReadCounter()
         let temporary = try TemporaryStore(now: clock.now, hooks: counter.hooks)
         let store = temporary.store
         let topic = try store.addTopic(name: "Work", colorHex: "#E5533D", now: clock.now)
-        for n in 1...410 {
-            let task = try store.addTask(
-                title: "Task \(n)", estimatedSessions: 1, topicID: topic.id, deadline: nil, now: clock.now)
-            clock.advance(minutes: 1)
-            _ = try store.setTaskDone(task.id, true, now: clock.now)
-        }
-        let clock = clock
-        let tasks = TaskStore(store: store, clock: { clock.now })
-        #expect(counter.count("done tasks") == 0)
+        try addDone(1...410, in: topic.id, of: store)
+        let tasks = facade(of: store)
+        #expect(tasks.doneEnd == nil)
         tasks.loadMoreDone()
         #expect(counter.count("done tasks") == 1)
 
-        let first = tasks.doneTasks
-        for row in first.dropLast() { tasks.doneTaskAppeared(row.id) }
+        for count in [400, 410] {
+            let end = try #require(tasks.doneEnd)
+            #expect(end == tasks.doneTasks.last?.id)
+            for _ in 1...3 { tasks.doneEndAppeared(end) }
+            #expect(tasks.doneTasks.count == count)
+            // The pages together are what one read gives: no gap, and nothing twice.
+            #expect(tasks.doneTasks == (try store.doneTasks(topicID: nil, limit: count, now: clock.now)))
+        }
+        #expect(tasks.doneEnd == nil)
+        // Only the pages themselves were read.
+        #expect(counter.count("more done tasks") == 2)
         #expect(counter.count("done tasks") == 1)
-        let last = try #require(first.last)
-        for _ in 1...3 { tasks.doneTaskAppeared(last.id) }
-        #expect(counter.count("done tasks") == 2)
-        #expect(tasks.doneTasks.count == 400)
-        #expect(Array(tasks.doneTasks.prefix(200)) == first)
-
-        for _ in 1...3 { tasks.doneTaskAppeared(try #require(tasks.doneTasks.last).id) }
-        #expect(counter.count("done tasks") == 3)
-        #expect(tasks.doneTasks.count == 410)
-        #expect(Set(tasks.doneTasks.map(\.id)).count == 410)
 
         // Folded, it is neither kept nor read.
         tasks.hideDone()
         #expect(tasks.doneTasks.isEmpty && tasks.hasMoreDone)
         tasks.refresh()
-        #expect(counter.count("done tasks") == 3)
+        #expect(counter.count("done tasks") == 1)
     }
 
-    @Test func aPageThatCannotBeReadIsAskedForAgain() throws {
-        let (once, now) = (FirstCall(), clock.now)
-        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { _, what throws(CoreStoreError) in
-            guard what == "done tasks" else { return }
-            try once { () throws(CoreStoreError) in throw .busy }
-        }))
-        let tasks = TaskStore(store: temporary.store, clock: { now })
+    /// The row that is last then may have been on screen all along.
+    @Test func aTaskMoreThanAFullPageMovesTheEnd() throws {
         let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
-        try tasks.setDone(true, tasks.addTask(title: "Write", topicID: topic.id, deadline: nil).id)
+        try addDone(1...200, in: topic.id, of: store)
+        tasks.refresh()
+        tasks.loadMoreDone()
+        #expect(tasks.doneTasks.count == 200 && !tasks.hasMoreDone)
+        #expect(tasks.doneEnd == nil)
+
+        let task = try tasks.addTask(title: "Task 201", topicID: topic.id, deadline: nil)
+        clock.advance(minutes: 1)
+        try tasks.setDone(true, task.id)
+        let end = try #require(tasks.doneEnd)
+        #expect(tasks.doneTasks.last?.title == "Task 2")
+        tasks.doneEndAppeared(end)
+        #expect(tasks.doneTasks.map(\.title) == (1...201).reversed().map { "Task \($0)" })
+    }
+
+    /// Another Mac's change that the facade has not been told of would shift the pages.
+    @Test func aPageAfterAnUnseenChangeIsReadWithTheOnesBefore() throws {
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        try addDone(1...300, in: topic.id, of: store)
+        tasks.refresh()
+        tasks.loadMoreDone()
+        try addDone(301...303, in: topic.id, of: store)
+        tasks.doneEndAppeared(try #require(tasks.doneEnd))
+        #expect(tasks.doneTasks.map(\.title) == (1...303).reversed().map { "Task \($0)" })
+    }
+
+    @Test func aPageThatCannotBeReadIsAskedForAgain() async throws {
+        let failing = Switch()
+        let temporary = try TemporaryStore(now: clock.now, hooks: failing.hooks(["done tasks", "more done tasks"]))
+        let store = temporary.store
+        let topic = try store.addTopic(name: "Work", colorHex: "#E5533D", now: clock.now)
+        try addDone(1...201, in: topic.id, of: store)
+        let tasks = facade(of: store)
+        try await settle(store)
+
+        // Folded: it stays so.
+        failing.isOn = true
         #expect(!tasks.loadMoreDone())
+        #expect(tasks.doneFailure?.title == "Couldn't load the done tasks")
+        #expect(!tasks.needsDoneRetry)
+        tasks.doneFailure = nil
+        failing.isOn = false
         #expect(tasks.loadMoreDone())
-        #expect(tasks.doneTasks.map(\.title) == ["Write"])
+
+        // The next page: the end gives way to a button, or it would have to be scrolled away and back.
+        failing.isOn = true
+        let end = try #require(tasks.doneEnd)
+        tasks.doneEndAppeared(end)
+        #expect(tasks.doneFailure != nil && tasks.needsDoneRetry && tasks.doneEnd == nil)
+        #expect(tasks.doneTasks.count == 200)
+        tasks.doneFailure = nil
+        #expect(!tasks.loadMoreDone())
+        #expect(tasks.doneFailure != nil)
+
+        // Any notice that can read the list brings the end back.
+        failing.isOn = false
+        _ = try store.updateTopic(topic.id, name: "Job", now: clock.now)
+        try await settle(store)
+        _ = try store.addTask(title: "Open", estimatedSessions: 1, topicID: topic.id, deadline: nil, now: clock.now)
+        #expect(await eventually { tasks.doneEnd == end })
+        #expect(tasks.doneFailure == nil && !tasks.needsDoneRetry)
+        #expect(tasks.loadMoreDone())
+        #expect(tasks.doneTasks.count == 201)
+    }
+
+    @Test func aFilterWhoseDoneTasksCannotBeReadSaysSo() async throws {
+        let failing = Switch()
+        let temporary = try TemporaryStore(now: clock.now, hooks: failing.hooks(["done tasks"]))
+        let store = temporary.store
+        let tasks = facade(of: store)
+        let work = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        try addDone(1...2, in: work.id, of: store)
+        tasks.refresh()
+        tasks.loadMoreDone()
+
+        // With a notice of a change already read still to come, which must read again all the same.
+        failing.isOn = true
+        tasks.filter = .topic(work.id)
+        #expect(tasks.doneTasks.isEmpty)
+        #expect(tasks.doneFailure?.title == "Couldn't load the done tasks")
+        #expect(tasks.needsDoneRetry)
+        failing.isOn = false
+        #expect(await eventually { tasks.doneTasks.count == 2 })
+        #expect(tasks.doneFailure == nil && !tasks.needsDoneRetry)
+
+        // And without one, by the button.
+        try await settle(store)
+        failing.isOn = true
+        tasks.filter = .all
+        failing.isOn = false
+        #expect(tasks.needsDoneRetry)
+        #expect(tasks.loadMoreDone())
+        #expect(tasks.doneTasks.count == 2 && !tasks.needsDoneRetry)
+    }
+
+    // MARK: Notices of its own changes
+
+    @Test func aCommandIsReadOnce() async throws {
+        let counter = ReadCounter()
+        let temporary = try TemporaryStore(now: clock.now, hooks: counter.hooks)
+        let tasks = facade(of: temporary.store)
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        tasks.loadMoreDone()
+        try await settle(temporary.store)
+        let names = ["topics", "the task board", "done tasks"]
+        let before = names.map(counter.count)
+        try tasks.addTask(title: "Write", topicID: topic.id, deadline: nil)
+        try await settle(temporary.store)
+        #expect(names.map(counter.count) == before.map { $0 + 1 })
+    }
+
+    /// Of someone else, between the command's own reads and its notice, which then stands for both.
+    @Test func aChangeBeforeTheOwnNoticeIsNotMissed() async throws {
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        try await settle(store)
+        try tasks.addTask(title: "Mine", topicID: topic.id, deadline: nil)
+        _ = try store.addTask(title: "Theirs", estimatedSessions: 1, topicID: topic.id, deadline: nil, now: clock.now)
+        #expect(tasks.openTasks.map(\.title) == ["Mine"])
+        #expect(await eventually { Set(tasks.openTasks.map(\.title)) == ["Mine", "Theirs"] })
+        #expect(tasks.topics.first?.openTasks == 2)
+    }
+
+    /// The same during those reads, right after each of them.
+    @Test(arguments: ["topics", "the task board", "done tasks"])
+    func aChangeDuringTheReadsOfACommandIsNotMissed(after query: String) async throws {
+        let (isArmed, now) = (Switch(), clock.now)
+        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { store, what throws(CoreStoreError) in
+            guard what == query, isArmed.isOn else { return }
+            isArmed.isOn = false
+            let topic = try store.topics()[0].id
+            let task = try store.addTask(title: "Theirs", estimatedSessions: 1, topicID: topic, deadline: nil, now: now)
+            _ = try store.setTaskDone(task.id, true, now: now)
+        }))
+        let tasks = facade(of: temporary.store)
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        tasks.loadMoreDone()
+        try await settle(temporary.store)
+        isArmed.isOn = true
+        try tasks.addTask(title: "Mine", topicID: topic.id, deadline: nil)
+        #expect(await eventually { tasks.doneTasks.map(\.title) == ["Theirs"] && tasks.topics.first?.doneTasks == 1 })
+        #expect(tasks.board.doneCount == 1)
+    }
+
+    @Test func aReadThatFailedAfterACommandIsTriedAgainByItsNotice() async throws {
+        let failing = Switch()
+        let temporary = try TemporaryStore(now: clock.now, hooks: failing.hooks(["topics", "the task board"]))
+        let tasks = facade(of: temporary.store)
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        try await settle(temporary.store)
+        failing.isOn = true
+        try tasks.addTask(title: "Write", topicID: topic.id, deadline: nil)
+        #expect(tasks.openTasks.isEmpty)
+        failing.isOn = false
+        #expect(await eventually { tasks.openTasks.count == 1 && tasks.topics.first?.openTasks == 1 })
     }
 
     /// For the timer's menu and the Deadlines card.
@@ -258,6 +421,89 @@ struct TaskStoreTests {
         #expect(!failure.attempt("Couldn't delete the topic") { try tasks.deleteTopic(topic.id, stopping: engine) })
         #expect(shown?.title == "Couldn't delete the topic")
         #expect(tasks.topics == topics && tasks.board == board)
+    }
+
+    /// The store is locked just as the stop begins, which reads the clock first.
+    @Test func aStopThatFailsNamesTheCause() throws {
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        let task = try tasks.addTask(title: "Write", topicID: topic.id, deadline: clock.now)
+        let (clock, other) = (clock, try OtherConnection(to: temporary.url))
+        var onClock: (() -> Void)?
+        let engine = TimerEngine(
+            store: store, settings: SettingsStore(store: store, clock: { clock.now }),
+            clock: {
+                onClock?()
+                return clock.now
+            })
+        engine.startFocus(on: task.timerTask)
+        onClock = {
+            onClock = nil
+            #expect(throws: Never.self) { try other.lock() }
+        }
+        #expect(throws: CoreStoreError.busy) { try tasks.deleteTask(task.id, stopping: engine) }
+        try other.unlock()
+        #expect(engine.isHoldingSession)
+        #expect(tasks.board.today.map(\.id) == [task.id])
+    }
+
+    /// Here it is locked once the session is stopped.
+    @Test func aDeleteThatFailsAfterTheStopSaysBoth() throws {
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        let task = try tasks.addTask(title: "Write", topicID: topic.id, deadline: clock.now)
+        let engine = timer(on: store)
+        engine.startFocus(on: task.timerTask)
+        let other = try OtherConnection(to: temporary.url)
+        engine.onSessionEnded = { _, _, _ in #expect(throws: Never.self) { try other.lock() } }
+
+        var shown: CommandFailure?
+        let failure = Binding(get: { shown }, set: { shown = $0 })
+        #expect(!failure.attempt("Couldn't delete the task") { try tasks.deleteTask(task.id, stopping: engine) })
+        try other.unlock()
+        #expect(shown?.message == """
+        The focus session was stopped, but nothing was deleted. TuneNook's data is in use. Try again in a moment.
+        """)
+        #expect(!engine.isActive)
+        #expect(tasks.board.today.map(\.id) == [task.id])
+        try tasks.deleteTask(task.id, stopping: engine)
+        #expect(tasks.board.today.isEmpty)
+    }
+
+    // MARK: The sheets
+
+    /// The sheet of something that is gone closes, and an alert of its own would go with it.
+    @Test(arguments: [false, true])
+    func aSaveOfSomethingGoneIsToldByTheParent(isTopic: Bool) throws {
+        let topic = try tasks.addTopic(name: "Work", colorHex: "#E5533D")
+        let task = try tasks.addTask(title: "Write", topicID: topic.id, deadline: clock.now)
+        try tasks.edit(task.id)
+        try store.deleteTopic(topic.id, now: clock.now)
+
+        var (sheet, parent): (CommandFailure?, CommandFailure?)
+        let failures = SheetFailures(
+            sheet: Binding(get: { sheet }, set: { sheet = $0 }), parent: Binding(get: { parent }, set: { parent = $0 }),
+            goneMessage: "Gone.")
+        let closes = failures.attempt("Couldn't save") {
+            if isTopic {
+                try tasks.updateTopic(topic.id, name: "Job")
+            } else {
+                try tasks.renameTask(task.id, to: "Edit")
+            }
+        }
+        #expect(closes)
+        #expect(tasks.edited == nil)
+        #expect(sheet == nil)
+        #expect(parent == CommandFailure("Couldn't save", message: "Gone."))
+    }
+
+    @Test func anyOtherFailedSaveStaysInTheSheet() throws {
+        var (sheet, parent): (CommandFailure?, CommandFailure?)
+        let failures = SheetFailures(
+            sheet: Binding(get: { sheet }, set: { sheet = $0 }), parent: Binding(get: { parent }, set: { parent = $0 }),
+            goneMessage: "Gone.")
+        #expect(!failures.attempt("Couldn't save") { throw CoreStoreError.busy })
+        #expect(sheet == CommandFailure("Couldn't save", CoreStoreError.busy))
+        #expect(parent == nil)
+        #expect(failures.attempt("Couldn't save") {})
     }
 
     // MARK: Ticking off and editing

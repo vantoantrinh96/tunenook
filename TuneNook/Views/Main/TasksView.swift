@@ -12,6 +12,7 @@ struct TasksView: View {
     private static let progressID = "progress"
 
     var body: some View {
+        @Bindable var store = tasks
         let board = tasks.board
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
@@ -53,16 +54,17 @@ struct TasksView: View {
                     scroller.scrollTo(Self.progressID, anchor: .top)
                 }
             }
+            .failureAlert($store.doneFailure)
         }
         .navigationTitle("Tasks")
         .navigationSubtitle(subtitle)
         .sheet(item: Binding(get: { tasks.edited }, set: { if $0 == nil { tasks.endEditing() } })) { task in
-            TaskEditor(task: task)
+            TaskEditor(task: task, listFailure: $failure)
         }
         .failureAlert($failure)
         .onAppear {
             // If this view was kept while it was off screen, the list is still unfolded.
-            if showDone, tasks.doneTasks.isEmpty { showDone = loaded(tasks.loadMoreDone()) }
+            if showDone, tasks.doneTasks.isEmpty { showDone = tasks.loadMoreDone() }
         }
         .onDisappear {
             tasks.endEditing()
@@ -110,7 +112,7 @@ struct TasksView: View {
         }
     }
 
-    /// The rows are the lazy stack's own, so the last one only appears once it is scrolled to.
+    /// The rows are the lazy stack's own, so the end of them only appears once it is scrolled to.
     @ViewBuilder
     private var done: some View {
         Button {
@@ -119,7 +121,7 @@ struct TasksView: View {
                     showDone = false
                     tasks.hideDone()
                 } else {
-                    showDone = loaded(tasks.loadMoreDone())
+                    showDone = tasks.loadMoreDone()
                 }
             }
         } label: {
@@ -136,27 +138,28 @@ struct TasksView: View {
         .padding(.top, 18)
         .padding(.bottom, 6)
         if showDone {
-            ForEach(tasks.doneTasks) { task in
-                dividedRow(task, showsTopic: tasks.filter == .all)
-                    .onAppear { loaded(tasks.doneTaskAppeared(task.id)) }
+            ForEach(tasks.doneTasks) { dividedRow($0, showsTopic: tasks.filter == .all) }
+            if let end = tasks.doneEnd {
+                // A new view for each end, so it appears again when the list grows or shifts in place.
+                Color.clear
+                    .frame(height: 1)
+                    .id("after \(end)")
+                    .onAppear { tasks.doneEndAppeared(end) }
+            }
+            if tasks.needsDoneRetry {
+                HStack {
+                    placeholder("Couldn't load these tasks.")
+                    Button("Try Again") { tasks.loadMoreDone() }
+                }
             }
         }
     }
 
-    /// Tells the user if a page could not be read.
-    @discardableResult
-    private func loaded(_ isLoaded: Bool) -> Bool {
-        if !isLoaded {
-            failure = CommandFailure("Couldn't load the done tasks", message: "Try again in a moment.")
-        }
-        return isLoaded
-    }
-
     private func dividedRow(_ task: TaskItem, showsTopic: Bool = false) -> some View {
-        let topic = tasks.topic(task.topicID)
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if showsTopic {
+                    let topic = tasks.topic(task.topicID)
                     TopicDot(topic: topic)
                         .help(topic?.name ?? "No topic")
                         .accessibilityElement()
@@ -361,6 +364,9 @@ private struct TaskRow: View {
 
 private struct TaskEditor: View {
     let task: TaskItem
+    /// Shown by the list, which outlives this sheet.
+    @Binding var listFailure: CommandFailure?
+
     @Environment(TaskStore.self) private var tasks
     @Environment(\.dismiss) private var dismiss
     @State private var failure: CommandFailure?
@@ -407,7 +413,10 @@ private struct TaskEditor: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    if $failure.attempt("Couldn't save the task", save) { dismiss() }
+                    let failures = SheetFailures(
+                        sheet: $failure, parent: $listFailure,
+                        goneMessage: "This task no longer exists. It was deleted elsewhere.")
+                    if failures.attempt("Couldn't save the task", save) { dismiss() }
                 }
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
