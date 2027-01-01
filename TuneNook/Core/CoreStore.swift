@@ -349,14 +349,20 @@ final class CoreStore: Sendable {
         try call { try $0.markFreshInstall(nowMs: now.milliseconds) }
     }
 
+    /// Gives the store the ID the other Macs know this one by. `importFailed` unless it is still
+    /// `pending` and holds nothing.
+    func adoptDeviceID(_ id: String) throws(CoreStoreError) {
+        try call { try $0.adoptDeviceId(id: id) }
+    }
+
     /// Takes over what the version before the core has, as a whole or not at all.
     func importLegacy(_ data: LegacyData) throws(CoreStoreError) -> ImportReport {
         try call { try $0.importLegacy(data: data) }
     }
 
-    /// Checks a copy of the old store and counts its rows, before SwiftData opens it. `schemaTooNew`
-    /// if a later version has written it. Never for the original, which this may change.
-    static func inspectLegacyStore(copy: URL) throws(CoreStoreError) -> LegacyRows {
+    /// Tells what a copy of the old store's file is, before SwiftData opens it. Never for the original,
+    /// which this may change.
+    static func inspectLegacyStore(copy: URL) throws(CoreStoreError) -> LegacyStoreKind {
         try translating { try CoreBindings.inspectLegacyStore(copyPath: copy.path(percentEncoded: false)) }
     }
 

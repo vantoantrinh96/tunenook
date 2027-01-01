@@ -90,7 +90,7 @@ final class RewardStore {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    private static let unlockedKey = "rewards.unlockedIcons"
+    static let unlockedKey = "rewards.unlockedIcons"
     private static let selectedKey = "rewards.menuBarIcon"
 
     init(defaults: UserDefaults = .standard) {

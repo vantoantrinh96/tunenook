@@ -43,6 +43,20 @@ private final class OldMac {
             path: root.appendingPathComponent("new/tunenook.sqlite"), defaults: defaults, locale: .utc, now: now)
     }
 
+    /// Why the import fails, which has to leave nothing behind.
+    func failure(sourceLocation: SourceLocation = #_sourceLocation) throws -> ImportFailure? {
+        let before = try files()
+        let store = try open()
+        guard case .failed(let failure) = run(store) else {
+            Issue.record("it was imported", sourceLocation: sourceLocation)
+            return nil
+        }
+        try store.expectNothing(sourceLocation: sourceLocation)
+        #expect(try files() == before, sourceLocation: sourceLocation)
+        #expect(!failure.detail.isEmpty && !failure.detail.contains(folder.path), sourceLocation: sourceLocation)
+        return failure
+    }
+
     func run(_ store: CoreStore, now: Date = importTime) -> ImportGate.Result {
         ImportGate.run(store: store, defaults: defaults, oldStoreURL: storeURL, baselineURL: baselineURL, now: now)
     }
@@ -53,6 +67,17 @@ private final class OldMac {
         #expect(run(store, now: now) == .ready)
         #expect(try store.importState() == .done)
         return store
+    }
+
+    /// A database at the place of the store.
+    func makeStore(_ sql: String) throws {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/sqlite3")
+        process.arguments = [storeURL.path, sql]
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
     }
 
     /// Name, content and modification date of everything in the folder.
@@ -212,6 +237,12 @@ struct LegacyImportTests {
         #expect(try store.topics().map(\.openTasks) == [20])
         #expect(try Set(store.allTasks().map(\.title)) == Set((0..<20).map { "Task \($0)" }))
         #expect(try store.allSessions().count == 20)
+
+        // The log is beside the file, not beside a link to it.
+        let linked = try OldMac()
+        try FileManager.default.createSymbolicLink(at: linked.storeURL, withDestinationURL: mac.storeURL)
+        #expect(try linked.imported().allTasks().count == 20)
+        #expect(try mac.files() == before)
         withExtendedLifetime(container) {}
     }
 
@@ -349,14 +380,34 @@ struct LegacyImportTests {
         #expect(new.defaults.string(forKey: SyncController.deviceIDKey) == nil)
     }
 
-    @Test func aStoreWithAnotherIDIsNotUsed() throws {
+    /// It was opened before the earlier version had an ID, and its import failed.
+    @Test func aWaitingStoreTakesTheIDOfThisMac() throws {
+        for fixture in ["legacy", nil] {
+            let mac = try OldMac(fixture)
+            let id = mac.defaults.string(forKey: SyncController.deviceIDKey) ?? "this-mac"
+            mac.defaults.removeObject(forKey: SyncController.deviceIDKey)
+            let store = try mac.open()
+            #expect(store.deviceID != id)
+            mac.defaults.set(id, forKey: SyncController.deviceIDKey)
+            #expect(mac.run(store) == .ready)
+            #expect(store.deviceID == id)
+            #expect(try mac.open().deviceID == id)
+        }
+    }
+
+    @Test func aStoreInUseKeepsItsID() throws {
         let mac = try OldMac("legacy")
-        let id = mac.defaults.string(forKey: SyncController.deviceIDKey)
         mac.defaults.set("another", forKey: SyncController.deviceIDKey)
         let store = try mac.open()
-        mac.defaults.set(id, forKey: SyncController.deviceIDKey)
-        #expect(mac.run(store) == .failed("The new data file was made for another Mac."))
-        try store.expectNothing()
+        _ = try store.addTopic(name: "Mine", colorHex: "#123456", now: importTime)
+        mac.defaults.set("this-mac", forKey: SyncController.deviceIDKey)
+        guard case .failed(let failure) = mac.run(store) else {
+            Issue.record("it was imported")
+            return
+        }
+        #expect(failure.cause == .rejected)
+        #expect(store.deviceID == "another")
+        #expect(try store.topics().map(\.name) == ["Mine"])
     }
 
     // MARK: The gate
@@ -385,21 +436,14 @@ struct LegacyImportTests {
 
     @Test func aCorruptStoreFailsAndLeavesNoMarker() throws {
         let whole = try Data(contentsOf: OldMac.fixture("legacy").appendingPathComponent("default.store"))
-        // Not a database, an empty file, half a store, and one with a page overwritten.
+        // Not a database, half a store, and one with pages overwritten.
         var overwritten = whole
         overwritten.replaceSubrange(4_096 * 3 ..< 4_096 * 12, with: Data(repeating: 0xA5, count: 4_096 * 9))
-        for broken in [Data("no store".utf8), Data(), whole.prefix(whole.count / 2), overwritten] {
+        for broken in [Data("no store".utf8), whole.prefix(whole.count / 2), overwritten] {
             let mac = try OldMac("legacy")
             try broken.write(to: mac.storeURL)
-            let files = try mac.files()
+            #expect(try mac.failure()?.cause == .damaged)
             let store = try mac.open()
-            guard case .failed(let reason) = mac.run(store) else {
-                Issue.record("\(broken.count) bytes were imported")
-                continue
-            }
-            #expect(!reason.isEmpty && !reason.contains(mac.folder.path))
-            try store.expectNothing()
-            #expect(try mac.files() == files)
 
             // Once the file is whole again, a retry takes it over.
             try whole.write(to: mac.storeURL)
@@ -410,11 +454,23 @@ struct LegacyImportTests {
 
     /// SwiftData would open it and drop what it doesn't know.
     @Test func aStoreOfANewerVersionFails() throws {
-        let mac = try OldMac("legacy-newer")
-        let store = try mac.open()
-        #expect(mac.run(store)
-            == .failed("It was saved by a newer version of TuneNook. Update the app to open it."))
-        try store.expectNothing()
+        #expect(try OldMac("legacy-newer").failure()?.cause == .newerVersion)
+    }
+
+    @Test func aStoreWithOtherTablesFails() throws {
+        for sql in ["CREATE TABLE other (id INTEGER)", "CREATE TABLE ZTOPIC (Z_PK INTEGER, ZNAME VARCHAR)"] {
+            let mac = try OldMac()
+            try mac.makeStore(sql)
+            #expect(try mac.failure()?.cause == .unknownContents)
+        }
+    }
+
+    /// The log may hold all that is left.
+    @Test func aStoreCutOffToNothingWithALogFails() throws {
+        let mac = try OldMac()
+        try Data().write(to: mac.storeURL)
+        try Data(repeating: 1, count: 100).write(to: URL(filePath: mac.storeURL.path + "-wal"))
+        #expect(try mac.failure()?.cause == .damaged)
     }
 
     @Test func aStoreOutOfReachIsNotAFreshInstall() throws {
@@ -422,10 +478,153 @@ struct LegacyImportTests {
         let store = try mac.open()
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: mac.folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: mac.folder.path) }
-        guard case .failed = mac.run(store) else {
+        guard case .failed(let failure) = mac.run(store) else {
             Issue.record("the store was taken for missing")
             return
         }
+        #expect(failure.cause == .temporary)
+        #expect(failure.oldStoreURL == mac.storeURL)
         try store.expectNothing()
+    }
+
+    /// An import without it is for good, and would bring deleted records back.
+    @Test func aBaselineOutOfReachFails() throws {
+        let mac = try OldMac("legacy")
+        let store = try mac.open()
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: mac.baselineURL.path)
+        guard case .failed(let failure) = mac.run(store) else {
+            Issue.record("the baseline was taken for missing")
+            return
+        }
+        #expect(failure.cause == .temporary)
+        try store.expectNothing()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mac.baselineURL.path)
+        #expect(mac.run(store) == .ready)
+        #expect(try store.syncHasBaseline())
+    }
+
+    // MARK: No rows
+
+    /// An empty file, and a database in which nothing was made.
+    @Test(arguments: [false, true])
+    func anEmptyStoreIsImportedWithoutTheBaseline(isDatabase: Bool) async throws {
+        let mac = try OldMac("legacy")
+        try FileManager.default.removeItem(at: mac.storeURL)
+        if isDatabase {
+            try mac.makeStore("PRAGMA journal_mode = WAL; CREATE TABLE a (b); DROP TABLE a")
+        } else {
+            try Data().write(to: mac.storeURL)
+        }
+        let before = try mac.files()
+        let store = try mac.imported()
+        #expect(try mac.files() == before)
+        try await expectOnlyDefaults(store)
+    }
+
+    @Test func aMissingStoreLeavesTheDefaultsToImport() async throws {
+        let mac = try OldMac("legacy")
+        try FileManager.default.removeItem(at: mac.storeURL)
+        let store = try mac.imported()
+        #expect(try !LegacyStore.exists(at: mac.storeURL))
+        try await expectOnlyDefaults(store)
+    }
+
+    /// Those of `legacy`, and nothing that would delete records on other Macs.
+    private func expectOnlyDefaults(_ store: CoreStore) async throws {
+        #expect(try store.topics().isEmpty)
+        #expect(try store.allSessions().isEmpty)
+        #expect(try store.goal() == DailyGoal(kind: .minutes, target: 150))
+        #expect(try store.settings().focusMinutes == 50)
+        #expect(try store.settings().dayStartHour == 4)
+        #expect(try store.rewardState().selectedID == "flame")
+        #expect(try store.rewardState().unlockedIDs == ["flame", "leaf", "note", "timer"])
+        #expect(try !store.syncHasBaseline())
+        let file = try DeviceSnapshot.decode(await store.firstPass(now: importTime))
+        #expect(file.topics.isEmpty && file.tasks.isEmpty && file.sessions.isEmpty)
+        #expect(file.goals.count == 3)
+        #expect(file.goals.allSatisfy { !$0.meta.deleted })
+        #expect(file.settings.values.allSatisfy { !$0.meta.deleted && $0.meta.modifiedAt == .distantPast })
+    }
+
+    @Test func anyImportedDefaultIsEarlierData() throws {
+        let values: [String: Any] = [
+            "timer.focusMinutes": 25, "goals.dayStartHour": 0, "goals.history": Data(), "rewards.menuBarIcon": "note",
+            "rewards.unlockedIcons": ["note"], "music.breakStationID": "fluid",
+        ]
+        for (key, value) in values {
+            let mac = try OldMac()
+            mac.defaults.set(value, forKey: key)
+            _ = try mac.imported()
+        }
+        // The ID alone is made by the first start.
+        let mac = try OldMac()
+        mac.defaults.set("this-mac", forKey: SyncController.deviceIDKey)
+        let store = try mac.open()
+        #expect(mac.run(store) == .ready)
+        #expect(try store.importState() == .fresh)
+    }
+
+    // MARK: Files
+
+    @Test func aLinkedStoreIsCopiedToo() throws {
+        let real = try OldMac("legacy-duplicates")
+        let mac = try OldMac()
+        try FileManager.default.createSymbolicLink(at: mac.storeURL, withDestinationURL: real.storeURL)
+        // Twins get new IDs, which would be written to the original.
+        let before = try real.files()
+        #expect(try mac.imported().topics().count == 4)
+        #expect(try real.files() == before)
+
+        // A link to nothing is not a missing store.
+        let broken = try OldMac()
+        try FileManager.default.createSymbolicLink(
+            at: broken.storeURL, withDestinationURL: broken.folder.appendingPathComponent("none"))
+        guard case .failed(let failure) = broken.run(try broken.open()) else {
+            Issue.record("a broken link was taken for no store")
+            return
+        }
+        #expect(failure.cause == .temporary)
+    }
+
+    /// With another path everybody would start empty.
+    @Test func theOldStoreIsWhereSwiftDataPutsIt() {
+        #expect(ImportGate.oldStoreURL.standardizedFileURL == ModelConfiguration().url.standardizedFileURL)
+    }
+
+    // MARK: What the user is told
+
+    @Test func eachErrorHasItsCause() {
+        let url = URL(filePath: "/old/default.store")
+        let causes: [(any Error, ImportFailure.Cause)] = [
+            (ImportProblem.damaged, .damaged),
+            (ImportProblem.unknownContents, .unknownContents),
+            (ImportProblem.newerVersion, .newerVersion),
+            (ImportProblem.rowsMissing(expected: "2", found: "1"), .rejected),
+            (CoreStoreError.importFailed(reason: "r"), .rejected),
+            (CoreStoreError.invalid(reason: "r"), .rejected),
+            (CoreStoreError.schemaTooNew, .newerVersion),
+            (CoreStoreError.database(reason: "r"), .temporary),
+            (CoreStoreError.busy, .temporary),
+            (CocoaError(.fileReadNoPermission), .temporary),
+        ]
+        for (error, cause) in causes {
+            let failure = ImportFailure(error, oldStoreURL: url)
+            #expect(failure.cause == cause, "\(error)")
+            #expect(failure.oldStoreURL == url)
+        }
+    }
+
+    @Test func theTextClaimsOnlyWhatIsKnown() {
+        for cause in ImportFailure.Cause.allCases {
+            let failure = ImportFailure(cause: cause, detail: "", oldStoreURL: URL(filePath: "/old"))
+            #expect(failure.canPass == (cause == .temporary))
+            #expect(failure.nextStep.contains("Trying again won't help") == !failure.canPass)
+            #expect(failure.nextStep.contains("Update TuneNook") == (cause == .newerVersion))
+            #expect(failure.nextStep.contains("Keep a copy") == [.damaged, .unknownContents, .rejected].contains(cause))
+            #expect(!failure.oldDataNote.contains("lost"))
+            #expect(failure.oldDataNote.contains("here"))
+        }
+        let withoutFile = ImportFailure(cause: .temporary, detail: "", oldStoreURL: nil)
+        #expect(!withoutFile.oldDataNote.contains("file"))
     }
 }

@@ -9,8 +9,8 @@ import Foundation
 enum ImportGate {
     enum Result: Equatable {
         case ready
-        /// Why, for `ImportFailedView`. The store must be neither shown nor synced.
-        case failed(String)
+        /// The store must be neither shown nor synced. For `ImportFailedView`.
+        case failed(ImportFailure)
     }
 
     /// Where the app kept its SwiftData store.
@@ -27,43 +27,34 @@ enum ImportGate {
     static func run(
         store: CoreStore, defaults: UserDefaults, oldStoreURL: URL, baselineURL: URL, now: Date
     ) -> Result {
+        // Until it is known that there is none.
+        var oldFile: URL? = oldStoreURL
         do {
             switch try store.importState() {
             case .done, .fresh: return .ready
             case .pending: break
             }
-            // Only a missing file means there is no old data. An empty new store says nothing: that is
-            // also what a failed import leaves.
-            guard try LegacyStore.exists(at: oldStoreURL) else {
+            // The store may have been opened before the earlier version had an ID, and its import failed.
+            if let old = oldDeviceID(in: defaults), old != store.deviceID { try store.adoptDeviceID(old) }
+            // An empty new store says nothing about the old one: that is also what a failed import leaves.
+            if try !LegacyStore.exists(at: oldStoreURL) { oldFile = nil }
+            guard oldFile != nil || LegacyImporter.hasData(in: defaults) else {
                 try store.markFreshInstall(now: now)
                 DiagnosticLog.write(.system, "import: no earlier data")
                 return .ready
             }
-            if let old = oldDeviceID(in: defaults), old != store.deviceID { throw ImportProblem.otherDevice }
             let report = try LegacyImporter.run(
-                into: store, defaults: defaults, oldStoreURL: oldStoreURL, baselineURL: baselineURL, now: now)
+                into: store, defaults: defaults, oldStoreURL: oldFile, baselineURL: baselineURL, now: now)
             DiagnosticLog.write(.system, "import: \(report)")
             return .ready
         } catch {
-            let reason = reason(for: error)
-            DiagnosticLog.write(.system, "import failed: \(reason)")
-            return .failed(reason)
+            let failure = ImportFailure(error, oldStoreURL: oldFile)
+            DiagnosticLog.write(.system, "import failed, \(failure.cause): \(failure.detail)")
+            return .failed(failure)
         }
     }
 
     private static func oldDeviceID(in defaults: UserDefaults) -> String? {
         defaults.string(forKey: SyncController.deviceIDKey).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    /// With the details the core gives, which are all there is to go by.
-    private static func reason(for error: Error) -> String {
-        switch error as? CoreStoreError {
-        case .database(let detail), .importFailed(let detail), .invalid(let detail):
-            "The earlier data couldn't be read or saved: \(detail)."
-        case .schemaTooNew:
-            "It was saved by a newer version of TuneNook. Update the app to open it."
-        default:
-            error.localizedDescription
-        }
     }
 }

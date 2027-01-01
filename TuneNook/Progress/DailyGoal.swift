@@ -79,7 +79,7 @@ final class GoalStore {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    private static let historyKey = "goals.history"
+    static let historyKey = "goals.history"
     private static let dayStartKey = "goals.dayStartHour"
 
     init(defaults: UserDefaults = .standard) {

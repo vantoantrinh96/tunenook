@@ -11,19 +11,26 @@
 //!
 //! Without a baseline everything is live, with the stamp any real change beats.
 //!
+//! With one, its records go in first and then, as changes to them, what differs. So the store notes
+//! what the last file has of those, as for any change made here, and the next pass treats them alike:
+//! it stamps the tombstones, however late it comes, and finds a change that was taken back.
+//!
 //! All of it is one transaction that ends with the marker. A store without the marker holds nothing,
 //! and the app must neither show nor sync it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::fs;
+use std::hash::Hash;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::types::FromSql;
+use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
 use crate::core::{Area, Core, SettingKey, SettingValue, Write};
 use crate::error::CoreError;
 use crate::stats::days;
 use crate::store::{DISTANT_PAST_MS, icons, meta, new_id, parse_id, resolve};
-use crate::sync::capture::{Here, Rows};
+use crate::sync::capture::Here;
 use crate::sync::pass::save_published;
 use crate::sync::rows::{self, Record};
 use crate::sync::snapshot::same_value;
@@ -130,6 +137,21 @@ pub struct LegacyRows {
     pub sessions: u32,
 }
 
+/// What the file of the old store is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyStoreKind {
+    /// A store of a released version before the core. SwiftData must find that many rows.
+    Store { rows: LegacyRows },
+    /// A whole database in which nothing was ever made, as SQLite takes an empty file.
+    Empty,
+    /// Not a database, or not a whole one.
+    Damaged,
+    /// A database with other tables, or without some of the store's.
+    Unknown,
+    /// Written by a version after the last one before the core.
+    Newer,
+}
+
 /// The tables of the old store and every column a released version gave them, beside Core Data's own
 /// (`Z_...`). Topics had the deadlines before 0.10, and nothing had a `syncID` before 0.9.
 const LEGACY_TABLES: [(&str, &[&str]); 3] = [
@@ -168,38 +190,69 @@ const LEGACY_TABLES: [(&str, &[&str]); 3] = [
 /// makes a new store of an empty file and may leave out what it cannot read, all without a word.
 /// Never for the original, as it may take the log into the file.
 ///
-/// Fails if the file is damaged or holds no such tables, and with `SchemaTooNew` if a version after
-/// the last one before the core has written it. The counts are what SwiftData must find.
-pub fn inspect_legacy_store(copy_path: &str) -> Result<LegacyRows, CoreError> {
+/// Fails only if the copy could not be read for another reason than what is in it.
+pub fn inspect_legacy_store(copy_path: &str) -> Result<LegacyStoreKind, CoreError> {
+    let size = |path: &str| fs::metadata(path).map(|file| file.len());
+    let length = size(copy_path).map_err(|_| CoreError::database("the file cannot be read"))?;
+    // SQLite deletes the log of an empty file. It never leaves the two so, as a store has its first
+    // page before it has a log, so the file was cut off and the log may hold the last that is left.
+    // One byte is an empty file to it as well.
+    if length <= 1 && size(&format!("{copy_path}-wal")).is_ok_and(|length| length > 0) {
+        return Ok(LegacyStoreKind::Damaged);
+    }
+    match inspect(copy_path) {
+        Err(rusqlite::Error::SqliteFailure(failure, _))
+            if matches!(
+                failure.code,
+                ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt
+            ) =>
+        {
+            Ok(LegacyStoreKind::Damaged)
+        }
+        Err(rusqlite::Error::SqliteFailure(failure, _)) => {
+            // Without the message, which may have the path in it.
+            Err(rusqlite::Error::SqliteFailure(failure, None).into())
+        }
+        kind => Ok(kind?),
+    }
+}
+
+fn inspect(copy_path: &str) -> rusqlite::Result<LegacyStoreKind> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let c = Connection::open_with_flags(copy_path, flags)
-        // Without the message, which has the path in it.
-        .map_err(|_| CoreError::database("the file cannot be opened"))?;
+    let c = Connection::open_with_flags(copy_path, flags)?;
     let health: String = c.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
     if health != "ok" {
-        return Err(CoreError::database("the file is damaged"));
+        return Ok(LegacyStoreKind::Damaged);
+    }
+    let is_empty = "SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)";
+    if c.query_row(is_empty, [], |row| row.get(0))? {
+        return Ok(LegacyStoreKind::Empty);
     }
     let mut counts = [0; 3];
+    let mut is_newer = false;
     for ((table, known), count) in LEGACY_TABLES.into_iter().zip(&mut counts) {
         let mut columns = c.prepare("SELECT name FROM pragma_table_info(?1)")?;
-        let columns: Vec<String> =
-            (columns.query_map([table], |row| row.get(0))?).collect::<Result<_, _>>()?;
+        let columns: Vec<String> = columns
+            .query_map([table], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
         if columns.is_empty() {
-            return Err(refused("the file holds no TuneNook data"));
+            return Ok(LegacyStoreKind::Unknown);
         }
         let is_known = |name: &String| name.starts_with("Z_") || known.contains(&name.as_str());
-        if !columns.iter().all(is_known) {
-            return Err(CoreError::SchemaTooNew);
-        }
-        *count = c.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
-            row.get(0)
-        })?;
+        is_newer |= !columns.iter().all(is_known);
+        let sql = format!("SELECT count(*) FROM {table}");
+        *count = c.query_row(&sql, [], |row| row.get(0))?;
+    }
+    if is_newer {
+        return Ok(LegacyStoreKind::Newer);
     }
     let [topics, tasks, sessions] = counts;
-    Ok(LegacyRows {
-        topics,
-        tasks,
-        sessions,
+    Ok(LegacyStoreKind::Store {
+        rows: LegacyRows {
+            topics,
+            tasks,
+            sessions,
+        },
     })
 }
 
@@ -208,13 +261,32 @@ impl Core {
         self.read(state)
     }
 
-    /// Notes that there is nothing to import. Only for when the old store's file does not exist: one
-    /// that cannot be read is a failed import.
+    /// Notes that there is nothing to import. Only for when neither the old store's file nor old
+    /// settings exist: a file that cannot be read is a failed import.
     pub fn mark_fresh_install(&self, now_ms: i64) -> Result<(), CoreError> {
         self.write(|tx| match state(tx)? {
             ImportState::Pending => meta::set(tx, meta::IMPORT, &format!("fresh:{now_ms}")),
             ImportState::Fresh => Ok(()),
             ImportState::Done => Err(refused("already imported")),
+        })
+    }
+
+    /// Gives the store the ID the other Macs know this one by, if it was opened before that was known.
+    /// Only for a store that still waits for its import and holds nothing stamped with the ID it has.
+    pub fn adopt_device_id(&self, id: &str) -> Result<(), CoreError> {
+        if id.is_empty() {
+            return Err(invalid("the device ID is empty"));
+        }
+        self.replace_device_id(id, |tx, old| {
+            if state(tx)? != ImportState::Pending {
+                return Err(refused("the store is in use under another ID"));
+            }
+            refuse_if_used(tx)?;
+            tx.execute(
+                "UPDATE settings SET modified_by = ?1 WHERE modified_by = ?2",
+                [id, old],
+            )?;
+            Ok(())
         })
     }
 
@@ -256,43 +328,43 @@ fn import(
     let now_ms = data.now_ms;
     let bytes = data.baseline.take();
     let baseline = (bytes.as_deref()).and_then(|bytes| DeviceSnapshot::decode(bytes).ok());
+    let had_baseline = baseline.is_some();
     let here = Here {
         device_id,
-        now_ms: if baseline.is_some() {
+        now_ms: if had_baseline {
             now_ms
         } else {
             DISTANT_PAST_MS
         },
     };
     let local = Local::new(data, here)?;
-    let expected = local.counts();
+    let handed = Handed::new(&local);
     let tasks_without_topic = local.tasks_without_topic;
 
-    // The triggers note no change while there is no baseline, so the rows come out as what the last
-    // file has, and a later delete of any of them becomes a tombstone.
-    write(tx, local, baseline.as_ref(), here)?;
+    // The defaults every new store has.
+    tx.execute("DELETE FROM settings", [])?;
+    if let Some(baseline) = &baseline {
+        write_baseline(tx, baseline)?;
+    }
+    let keeps_sessions = write_changes(tx, local, baseline.as_ref(), here)?;
     resolve(tx)?;
     days::forget(tx)?;
+    handed.check(tx)?;
 
-    let shown = Counts::shown(tx)?;
-    if shown != expected {
-        return Err(refused(format!(
-            "the earlier version shows {expected}, but {shown} arrived"
-        )));
-    }
-
-    if let Some(baseline) = &baseline {
-        // As that version decided whether its file stays as it is.
-        let identity = DeviceSnapshot {
+    if let Some(baseline) = baseline
+        && keeps_sessions
+    {
+        // The next pass keeps the time of the last file if it writes the same again. It sees by what
+        // is noted whether it does, and by their number for icons and sessions, so not if a session
+        // differs. Nor does it see whose file it was, or if another version would write it otherwise.
+        let last = DeviceSnapshot {
             format_version: DeviceSnapshot::CURRENT_FORMAT,
             device_id: device_id.to_owned(),
-            ..baseline.clone()
+            ..baseline
         };
-        let file = Rows::read(tx)?.snapshot(&identity);
-        if Some(file.encode()?) == bytes {
-            save_published(tx, &file)?;
+        if Some(last.encode()?) == bytes {
+            save_published(tx, &last)?;
         }
-        meta::set(tx, meta::HAS_BASELINE, "1")?;
     }
     meta::set(tx, meta::IMPORT, &format!("done:{now_ms}"))?;
 
@@ -306,13 +378,14 @@ fn import(
     ] {
         tx.changed(area);
     }
+    let shown = Counts::shown(tx)?;
     Ok(ImportReport {
         topics: shown.topics,
         tasks: shown.tasks,
         sessions: shown.sessions,
         goals: shown.goals,
         tasks_without_topic,
-        had_baseline: baseline.is_some(),
+        had_baseline,
     })
 }
 
@@ -321,8 +394,9 @@ fn refuse_if_used(c: &Connection) -> Result<(), CoreError> {
     let is_used: bool = c.query_row(
         "SELECT EXISTS (SELECT 1 FROM topics) OR EXISTS (SELECT 1 FROM tasks)
              OR EXISTS (SELECT 1 FROM sessions) OR EXISTS (SELECT 1 FROM goals)
+             OR EXISTS (SELECT 1 FROM settings WHERE modified_at <> ?2)
              OR EXISTS (SELECT 1 FROM meta WHERE key = ?1)",
-        [meta::HAS_BASELINE],
+        params![meta::HAS_BASELINE, DISTANT_PAST_MS],
         |row| row.get(0),
     )?;
     if is_used {
@@ -393,16 +467,18 @@ impl Local {
 
         let mut sessions = Vec::with_capacity(data.sessions.len());
         for session in data.sessions {
-            if !session.active_seconds.is_finite() {
-                return Err(invalid("a session's active time is not a number"));
-            }
             sessions.push(SyncSession {
                 id: parse_id(&session.id)?,
                 meta: meta.clone(),
                 kind: session.kind,
                 started_at_ms: session.started_at_ms,
                 ended_at_ms: session.ended_at_ms,
-                active_seconds: session.active_seconds,
+                // No file can hold another, and for 0 the app takes the time from start to end.
+                active_seconds: if session.active_seconds.is_finite() {
+                    session.active_seconds
+                } else {
+                    0.0
+                },
                 completed: session.completed,
                 task_id: optional_id(session.task_id)?,
             });
@@ -436,16 +512,6 @@ impl Local {
             merged_topics,
             tasks_without_topic,
         })
-    }
-
-    fn counts(&self) -> Counts {
-        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-        Counts {
-            topics: count(self.topics.len()),
-            tasks: count(self.tasks.len()),
-            sessions: count(self.sessions.len()),
-            goals: count(self.goals.len()),
-        }
     }
 }
 
@@ -492,12 +558,31 @@ fn settings(
     Ok(settings)
 }
 
-fn write(
+/// The records of the last file as they are, and the note that the rows are those of a file. Changes
+/// are noted from here on.
+fn write_baseline(tx: &mut Write<'_>, baseline: &DeviceSnapshot) -> Result<(), CoreError> {
+    put(tx, by_key(&baseline.topics).into_values())?;
+    put(tx, by_key(&baseline.tasks).into_values())?;
+    put(tx, by_key(&baseline.sessions).into_values())?;
+    put(tx, by_key(&baseline.goals).into_values())?;
+    for (key, setting) in &baseline.settings {
+        // Those of a newer version too.
+        rows::put_setting(tx, key, setting)?;
+    }
+    icons::unlock(tx, &baseline.unlocked_icons)?;
+    // What is noted of a task includes the topic it shows in.
+    resolve(tx)?;
+    meta::set(tx, meta::HAS_BASELINE, "1")
+}
+
+/// What is not as the last file has it; all there is without one. Returns whether each session of
+/// that file is as it was.
+fn write_changes(
     tx: &mut Write<'_>,
     local: Local,
     baseline: Option<&DeviceSnapshot>,
     here: Here<'_>,
-) -> Result<(), CoreError> {
+) -> Result<bool, CoreError> {
     let empty = DeviceSnapshot {
         format_version: DeviceSnapshot::CURRENT_FORMAT,
         device_id: String::new(),
@@ -515,28 +600,28 @@ fn write(
     let seen: ResolvedState = sync::resolve(raw);
 
     let merged_topics = &local.merged_topics;
-    let topics = diff(
+    let topics = changes(
         local.topics,
         (&raw.topics, &seen.topics),
         SyncTopic::same_content,
         here,
         |topic| topic.merged_into = merged_topics.get(&topic.id).cloned(),
     );
-    let tasks = diff(
+    let tasks = changes(
         local.tasks,
         (&raw.tasks, &seen.tasks),
         SyncTask::same_content,
         here,
         |_| {},
     );
-    let sessions = diff(
+    let sessions = changes(
         local.sessions,
         (&raw.sessions, &seen.sessions),
         SyncSession::same_content,
         here,
         |_| {},
     );
-    let goals = diff(
+    let goals = changes(
         local.goals,
         (&raw.goals, &seen.goals),
         SyncGoal::same_content,
@@ -548,12 +633,6 @@ fn write(
     put(tx, &sessions)?;
     put(tx, &goals)?;
 
-    // The defaults every new store has.
-    tx.execute("DELETE FROM settings", [])?;
-    for (key, setting) in &raw.settings {
-        // Those of a newer version too.
-        rows::put_setting(tx, key, setting)?;
-    }
     for (key, setting) in &local.settings {
         let is_unchanged = (raw.settings.get(*key)).is_some_and(|published| {
             !published.meta.deleted && same_value(&published.value, &setting.value)
@@ -563,54 +642,56 @@ fn write(
         }
     }
     icons::unlock(tx, &local.icons)?;
-    icons::unlock(tx, &raw.unlocked_icons)
+
+    let published = by_key(&raw.sessions);
+    Ok(!sessions
+        .iter()
+        .any(|session| published.contains_key(&session.id)))
 }
 
-fn put<R: Record>(c: &Connection, records: &[R]) -> Result<(), CoreError> {
-    rows::put(c, &records.iter().collect::<Vec<_>>())
+fn put<'a, R: Record + 'a>(
+    c: &Connection,
+    records: impl IntoIterator<Item = &'a R>,
+) -> Result<(), CoreError> {
+    rows::put(c, &records.into_iter().collect::<Vec<_>>())
 }
 
-/// `SnapshotCapture.diff`. The baseline comes as it is in its file and as the views show it: those
-/// hide some records, a task of a deleted topic, and change others, the sessions of that task and
-/// the tasks of a merged topic. A record is unchanged if it is as either has it.
+/// `SnapshotCapture.diff`, without the records that stay as the baseline has them. The baseline comes
+/// as it is in its file and as the views show it: those hide some records, a task of a deleted topic,
+/// and change others, the sessions of that task and the tasks of a merged topic. A record is unchanged
+/// if it is as either has it.
 ///
 /// `local` comes stamped as changed. `bury` gives a tombstone what it has beside its stamp.
-fn diff<R: Record>(
+fn changes<R: Record>(
     local: Vec<R>,
     (raw, seen): (&[R], &[R]),
     is_same: impl Fn(&R, &R) -> bool,
     here: Here<'_>,
     bury: impl Fn(&mut R),
 ) -> Vec<R> {
-    let raw_by_key = by_key(raw);
-    let seen_by_key = by_key(seen);
-    let mut done = HashSet::with_capacity(raw.len().max(local.len()));
-    let mut result = Vec::with_capacity(raw.len().max(local.len()));
+    let raw = by_key(raw);
+    let mut gone = by_key(seen);
+    let mut changes = Vec::new();
     for record in local {
         let key = record.key();
-        let original = raw_by_key.get(&key).copied();
-        let as_published = original.filter(|original| !original.meta().deleted);
-        let is_unchanged = (seen_by_key.get(&key).copied().into_iter())
-            .chain(as_published)
+        let as_shown = gone.remove(&key);
+        let as_published = raw.get(&key).filter(|record| !record.meta().deleted);
+        let is_unchanged = (as_shown.into_iter())
+            .chain(as_published.copied())
             .any(|previous| is_same(&record, previous));
-        result.push(match original {
-            Some(original) if is_unchanged => original.clone(),
-            _ => record,
-        });
-        done.insert(key);
-    }
-    for record in raw {
-        let key = record.key();
-        let mut record = record.clone();
-        if seen_by_key.contains_key(&key) {
-            *record.meta_mut() = here.stamp(here.now_ms, true);
-            bury(&mut record);
-        }
-        if done.insert(key) {
-            result.push(record);
+        if !is_unchanged {
+            changes.push(record);
         }
     }
-    result
+    for key in gone.into_keys() {
+        if let Some(record) = raw.get(&key) {
+            let mut tombstone = (*record).clone();
+            *tombstone.meta_mut() = here.stamp(here.now_ms, true);
+            bury(&mut tombstone);
+            changes.push(tombstone);
+        }
+    }
+    changes
 }
 
 fn by_key<R: Record>(records: &[R]) -> HashMap<R::Key, &R> {
@@ -619,6 +700,77 @@ fn by_key<R: Record>(records: &[R]) -> HashMap<R::Key, &R> {
         by_key.entry(record.key()).or_insert(record);
     }
     by_key
+}
+
+/// The keys of what the earlier version shows.
+struct Handed {
+    topics: HashSet<String>,
+    tasks: HashSet<String>,
+    sessions: HashSet<String>,
+    goals: HashSet<i64>,
+}
+
+impl Handed {
+    fn new(local: &Local) -> Self {
+        fn keys<R: Record>(records: &[R]) -> HashSet<R::Key> {
+            records.iter().map(Record::key).collect()
+        }
+        Self {
+            topics: keys(&local.topics),
+            tasks: keys(&local.tasks),
+            sessions: keys(&local.sessions),
+            goals: keys(&local.goals),
+        }
+    }
+
+    /// Fails unless the views show all of it. They may show more: if the old store is older than its
+    /// baseline, restored from a backup, it can have a topic the baseline had deleted, and the tasks
+    /// the baseline still has in it show again.
+    fn check(&self, c: &Connection) -> Result<(), CoreError> {
+        let expected = Counts {
+            topics: count(self.topics.len()),
+            tasks: count(self.tasks.len()),
+            sessions: count(self.sessions.len()),
+            goals: count(self.goals.len()),
+        };
+        let arrived = Counts {
+            topics: found(c, SHOWN_TOPICS, &self.topics)?,
+            tasks: found(c, SHOWN_TASKS, &self.tasks)?,
+            sessions: found(c, SHOWN_SESSIONS, &self.sessions)?,
+            goals: found(c, SHOWN_GOALS, &self.goals)?,
+        };
+        if arrived == expected {
+            return Ok(());
+        }
+        Err(refused(format!(
+            "the earlier version shows {expected}, but {arrived} arrived"
+        )))
+    }
+}
+
+/// The keys of what the views show.
+const SHOWN_TOPICS: &str = "SELECT id FROM topics WHERE deleted = 0";
+const SHOWN_TASKS: &str = "SELECT id FROM tasks WHERE visible_topic_id IS NOT NULL";
+const SHOWN_SESSIONS: &str = "SELECT id FROM sessions WHERE deleted = 0";
+const SHOWN_GOALS: &str = "SELECT day FROM goals WHERE deleted = 0";
+
+fn found<K: FromSql + Eq + Hash>(
+    c: &Connection,
+    shown: &str,
+    keys: &HashSet<K>,
+) -> Result<u32, CoreError> {
+    let mut statement = c.prepare(shown)?;
+    let mut number = 0;
+    for key in statement.query_map([], |row| row.get::<_, K>(0))? {
+        if keys.contains(&key?) {
+            number += 1;
+        }
+    }
+    Ok(number)
+}
+
+fn count(number: usize) -> u32 {
+    u32::try_from(number).unwrap_or(u32::MAX)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -630,24 +782,19 @@ struct Counts {
 }
 
 impl Counts {
-    /// What the views show of the rows.
+    /// All the views show.
     fn shown(c: &Connection) -> Result<Self, CoreError> {
-        let counts = c.query_row(
-            "SELECT (SELECT count(*) FROM topics WHERE deleted = 0),
-                    (SELECT count(*) FROM tasks WHERE visible_topic_id IS NOT NULL),
-                    (SELECT count(*) FROM sessions WHERE deleted = 0),
-                    (SELECT count(*) FROM goals WHERE deleted = 0)",
-            [],
-            |row| {
-                Ok(Counts {
-                    topics: row.get(0)?,
-                    tasks: row.get(1)?,
-                    sessions: row.get(2)?,
-                    goals: row.get(3)?,
-                })
-            },
-        )?;
-        Ok(counts)
+        let count = |shown: &str| {
+            c.query_row(&format!("SELECT count(*) FROM ({shown})"), [], |row| {
+                row.get(0)
+            })
+        };
+        Ok(Self {
+            topics: count(SHOWN_TOPICS)?,
+            tasks: count(SHOWN_TASKS)?,
+            sessions: count(SHOWN_SESSIONS)?,
+            goals: count(SHOWN_GOALS)?,
+        })
     }
 }
 
@@ -663,11 +810,11 @@ impl fmt::Display for Counts {
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::params;
-
     use super::*;
+    use crate::core::TaskPatch;
     use crate::store::testing::{DEVICE, Place, assert_resolved, listen, strings};
     use crate::sync::SyncMeta;
+    use crate::sync::capture::Rows;
     use crate::sync::testing::{
         DAY, T0, dump, goal, gone, input, meta, run, session, setting, snapshot, sync, task, topic,
         uuid,
@@ -875,7 +1022,7 @@ mod tests {
 
     #[test]
     fn records_that_share_an_id_are_refused() {
-        let edits: [fn(&mut LegacyData); 4] = [
+        let edits: [Edit; 4] = [
             |data| data.topics.push(data.topics[0].clone()),
             |data| {
                 let twin = LegacyTask {
@@ -901,9 +1048,8 @@ mod tests {
 
     #[test]
     fn what_no_store_holds_is_refused() {
-        let edits: [fn(&mut LegacyData); 4] = [
+        let edits: [Edit; 3] = [
             |data| data.topics[0].id = "1".to_owned(),
-            |data| data.sessions[0].active_seconds = f64::NAN,
             |data| data.settings.push(("other".to_owned(), SettingValue::Null)),
             |data| {
                 let icon = SettingKey::MenuBarIcon.name().to_owned();
@@ -1235,31 +1381,109 @@ mod tests {
             tasks: 1,
             sessions: 0,
         };
-        assert_eq!(inspect_legacy_store(&path), Ok(rows));
+        let kind = LegacyStoreKind::Store { rows };
+        assert_eq!(inspect_legacy_store(&path), Ok(kind));
     }
 
     #[test]
-    fn an_old_store_of_a_newer_version_is_refused() {
-        let (_dir, path) = old_store(&format!("{TABLES} ALTER TABLE ZTODOTASK ADD COLUMN ZNOTE;"));
-        assert_eq!(inspect_legacy_store(&path), Err(CoreError::SchemaTooNew));
-    }
-
-    #[test]
-    fn a_file_that_is_no_old_store_is_refused() {
-        // An empty file is an empty database.
-        for sql in ["", "CREATE TABLE ZTOPIC (Z_PK INTEGER)"] {
+    fn an_old_store_is_told_from_other_files() {
+        use LegacyStoreKind::{Empty, Newer, Unknown};
+        let newer = format!("{TABLES} ALTER TABLE ZTODOTASK ADD COLUMN ZNOTE;");
+        // All its tables and rows gone again is a database that once had some.
+        let emptied = "PRAGMA journal_mode = WAL; CREATE TABLE a (b); DROP TABLE a;";
+        for (sql, kind) in [
+            (newer.as_str(), Newer),
+            ("", Empty),
+            (emptied, Empty),
+            ("CREATE TABLE ZTOPIC (Z_PK INTEGER)", Unknown),
+            ("CREATE TABLE other (id INTEGER)", Unknown),
+        ] {
             let (_dir, path) = old_store(sql);
-            let error = inspect_legacy_store(&path).unwrap_err();
+            assert_eq!(inspect_legacy_store(&path), Ok(kind), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_old_store_is_told_from_an_empty_one() {
+        let (_dir, path) = old_store(TABLES);
+        let whole = fs::read(&path).unwrap();
+        for broken in [&b"xy"[..], &[b'x'; 5_000], &[0; 4_096], &whole[..5_000]] {
+            fs::write(&path, broken).unwrap();
+            let kind = inspect_legacy_store(&path);
+            assert_eq!(kind, Ok(LegacyStoreKind::Damaged), "{}", broken.len());
+        }
+        // Cut off to nothing, with what was saved last still in the log.
+        fs::write(&path, []).unwrap();
+        fs::write(format!("{path}-wal"), [1; 100]).unwrap();
+        assert_eq!(inspect_legacy_store(&path), Ok(LegacyStoreKind::Damaged));
+        assert!(fs::exists(format!("{path}-wal")).unwrap());
+    }
+
+    #[test]
+    fn a_copy_that_is_not_there_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("none").to_str().unwrap().to_owned();
+        let error = inspect_legacy_store(&path).unwrap_err();
+        assert!(matches!(error, CoreError::Database { .. }), "{error}");
+        assert!(!error.to_string().contains(&path));
+        assert!(!fs::exists(&path).unwrap());
+    }
+
+    const OTHER_ID: &str = "C4D1E0A7-9F52-4B1D-8E36-70A2B95D3C48";
+
+    #[test]
+    fn a_store_that_waits_takes_another_id() {
+        let place = Place::new();
+        let core = place.open_utc();
+        core.adopt_device_id(OTHER_ID).unwrap();
+        assert_eq!(core.device_id(), OTHER_ID);
+        core.adopt_device_id(OTHER_ID).unwrap();
+        let stamped = "SELECT DISTINCT modified_by FROM settings";
+        let ids = core.read(|c| Ok(strings(c, stamped))).unwrap();
+        assert_eq!(ids, [OTHER_ID]);
+        drop(core);
+        let core = place.open_utc();
+        assert_eq!(core.device_id(), OTHER_ID);
+
+        // The ID it was opened with is nowhere, and what is done later has the new one.
+        core.import_legacy(after(&file())).unwrap();
+        core.add_topic("New", "#fff", NOW).unwrap();
+        let sent = sync(&core, &[], NOW);
+        assert_eq!(sent.device_id, OTHER_ID);
+        let new = sent.topics.iter().find(|topic| topic.name == "New");
+        assert_eq!(new.unwrap().meta.modified_by, OTHER_ID);
+    }
+
+    #[test]
+    fn a_store_in_use_keeps_its_id() {
+        let uses: [fn(&Core); 5] = [
+            |core| {
+                core.import_legacy(after(&file())).unwrap();
+            },
+            |core| core.mark_fresh_install(NOW).unwrap(),
+            |core| {
+                core.add_topic("Mine", "#fff", NOW).unwrap();
+            },
+            |core| {
+                core.set_setting(SettingKey::FocusMinutes, SettingValue::Int(30), NOW)
+                    .unwrap();
+            },
+            |core| {
+                sync(core, &[], NOW);
+            },
+        ];
+        for using in uses {
+            let place = Place::new();
+            let core = place.open_utc();
+            using(&core);
+            let before = dump(&core);
+            let error = core.adopt_device_id(OTHER_ID).unwrap_err();
             assert!(matches!(error, CoreError::Import { .. }), "{error}");
+            assert_eq!(core.device_id(), DEVICE);
+            assert_eq!(dump(&core), before);
         }
-        let (dir, path) = old_store(TABLES);
-        std::fs::write(&path, [b'x'; 5_000]).unwrap();
-        for path in [path.as_str(), dir.path().join("none").to_str().unwrap()] {
-            let error = inspect_legacy_store(path).unwrap_err();
-            assert!(matches!(error, CoreError::Database { .. }), "{error}");
-            assert!(!error.to_string().contains(dir.path().to_str().unwrap()));
-        }
-        assert!(!dir.path().join("none").exists());
+        let error = Place::new().open_utc().adopt_device_id("").unwrap_err();
+        assert!(matches!(error, CoreError::Invalid { .. }), "{error}");
     }
 
     /// A merge or a delete whose tombstone has gone in the meantime is no longer in the file, which
@@ -1277,5 +1501,306 @@ mod tests {
         let sent = sync(&core, &[], now);
         assert_eq!(sent.exported_at_ms, now);
         assert!(sent.topics.iter().all(|topic| !topic.meta.deleted));
+    }
+
+    /// B on the version before the core, which has all that `file` has and hears of nothing, as of
+    /// `now_ms`.
+    fn unaware(file: &DeviceSnapshot, now_ms: i64) -> DeviceSnapshot {
+        DeviceSnapshot {
+            device_id: "B".to_owned(),
+            exported_at_ms: now_ms,
+            ..file.clone()
+        }
+    }
+
+    /// What A shows after its first two passes, `days` after the import. The first one may still send
+    /// what the second has forgotten.
+    fn shown_after_two_passes(data: LegacyData, days: i64) -> ResolvedState {
+        let place = Place::new();
+        let core = place.open_utc();
+        core.import_legacy(data).unwrap();
+        let now = NOW + days * DAY;
+        sync(&core, &[&unaware(&file(), now)], now);
+        let second = sync(&core, &[&unaware(&file(), now + 1_000)], now + 2_000);
+        assert_resolved(&core);
+        sync::resolve(&second)
+    }
+
+    fn ids<R: Record<Key = String>>(records: &[R]) -> Vec<String> {
+        let mut ids: Vec<String> = records.iter().map(Record::key).collect();
+        ids.sort();
+        ids
+    }
+
+    /// A tombstone is kept for 90 days from when it is first sent, not from the import.
+    #[test]
+    fn what_was_deleted_before_the_import_stays_deleted() {
+        for days in [1, 89, 91] {
+            let mut data = after(&file());
+            // Work with its two tasks, and the goal.
+            data.topics.retain(|topic| topic.id != uuid("a1"));
+            data.tasks.clear();
+            for session in &mut data.sessions {
+                session.task_id = None;
+            }
+            data.goals.clear();
+            let shown = shown_after_two_passes(data, days);
+            assert_eq!(ids(&shown.topics), [uuid("a4")], "{days} days");
+            assert!(shown.tasks.is_empty(), "{days} days");
+            assert!(shown.goals.is_empty(), "{days} days");
+            assert_eq!(shown.sessions.len(), 3, "{days} days");
+        }
+    }
+
+    #[test]
+    fn what_was_merged_before_the_import_stays_merged() {
+        for days in [1, 89, 91] {
+            let mut data = after(&file());
+            data.topics.retain(|topic| topic.id != uuid("a1"));
+            for task in &mut data.tasks {
+                task.topic_id = Some(uuid("a4"));
+            }
+            data.merged_topics = vec![(uuid("a1"), uuid("a4"))];
+            let shown = shown_after_two_passes(data, days);
+            assert_eq!(ids(&shown.topics), [uuid("a4")], "{days} days");
+            assert_eq!(ids(&shown.tasks), [uuid("b1"), uuid("b2")], "{days} days");
+            for task in &shown.tasks {
+                assert_eq!(task.topic_id, Some(uuid("a4")), "{days} days");
+            }
+        }
+    }
+
+    /// The change was never sent, so to the others it was never made.
+    #[test]
+    fn a_change_undone_after_the_import_is_no_edit() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let mut data = after(&file());
+        data.topics[0].name = "Office".to_owned();
+        core.import_legacy(data).unwrap();
+        core.update_topic(&uuid("a1"), Some("Work"), None, NOW + 5)
+            .unwrap();
+        // B renamed it after the last pass, but before that.
+        let mut other = unaware(&file(), NOW + 6);
+        other.topics[0].name = "Arbeit".to_owned();
+        other.topics[0].meta = meta(30_000, "B");
+        let sent = sync(&core, &[&other], NOW + 10);
+        assert_eq!(topic_in(&sent, &uuid("a1")), other.topics[0]);
+    }
+
+    /// The file has the task in the topic that was merged, the store in the one it shows in.
+    #[test]
+    fn a_change_undone_in_a_merged_topic_is_no_edit() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let mut data = after(&file());
+        let task = data.tasks.iter_mut().find(|task| task.id == uuid("b2"));
+        let title = std::mem::replace(&mut task.unwrap().title, "Other".to_owned());
+        core.import_legacy(data).unwrap();
+        let patch = TaskPatch {
+            title: Some(title),
+            ..TaskPatch::default()
+        };
+        core.update_task(&uuid("b2"), patch, NOW + 5).unwrap();
+        let (bytes, _) = run(&core, input(&[], NOW + 10));
+        assert_eq!(bytes, file().encode().unwrap());
+    }
+
+    #[test]
+    fn what_no_file_had_leaves_no_trace_when_deleted() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let mut data = after(&file());
+        data.topics.push(LegacyTopic {
+            id: uuid("a7"),
+            ..data.topics[0].clone()
+        });
+        data.tasks.push(LegacyTask {
+            id: uuid("b7"),
+            topic_id: Some(uuid("a7")),
+            ..data.tasks[0].clone()
+        });
+        core.import_legacy(data).unwrap();
+        core.delete_topic(&uuid("a7"), NOW + 5).unwrap();
+        let (bytes, _) = run(&core, input(&[], NOW + 10));
+        assert_eq!(bytes, file().encode().unwrap());
+    }
+
+    /// Other bytes than the last file must not go out under its time. Sessions are not noted when they
+    /// change, so this rests on what the import says about the file.
+    #[test]
+    fn a_file_that_differs_gets_a_new_time() {
+        let edits: [Edit; 5] = [
+            |data| data.sessions[2].active_seconds += 1.0,
+            |data| {
+                data.sessions.remove(2);
+            },
+            |data| data.unlocked_icons.push("star".to_owned()),
+            // Written by another Mac, or not as this version writes it.
+            |data| {
+                let mut file = file();
+                file.device_id = "B".to_owned();
+                data.baseline = Some(file.encode().unwrap());
+            },
+            |data| data.baseline.as_mut().unwrap().push(b' '),
+        ];
+        for (index, edit) in edits.into_iter().enumerate() {
+            let place = Place::new();
+            let core = place.open_utc();
+            let mut data = after(&file());
+            edit(&mut data);
+            core.import_legacy(data).unwrap();
+            assert_eq!(sync(&core, &[], NOW).exported_at_ms, NOW, "edit {index}");
+        }
+    }
+
+    /// The store came back from a backup and the baseline did not.
+    #[test]
+    fn a_store_older_than_its_baseline_is_imported() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let mut data = after(&file());
+        // Still there, so the task the file has in it shows again.
+        data.topics.push(LegacyTopic {
+            id: uuid("a3"),
+            ..data.topics[0].clone()
+        });
+        let report = core.import_legacy(data.clone()).unwrap();
+        assert_eq!((report.topics, report.tasks), (3, 3));
+        assert!(task_in(&records(&core), &uuid("b3")).meta == file().tasks[2].meta);
+
+        // It does not make up for one that is lost.
+        data.tasks[0].topic_id = Some(uuid("a9"));
+        let core = Place::new();
+        let error = core.open_utc().import_legacy(data).unwrap_err();
+        assert!(error.to_string().contains("2 tasks"), "{error}");
+        assert!(error.to_string().contains("1 tasks"), "{error}");
+    }
+
+    #[test]
+    fn a_duration_that_is_no_number_becomes_0() {
+        for seconds in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let place = Place::new();
+            let core = place.open_utc();
+            let mut data = after(&file());
+            data.sessions[0].active_seconds = seconds;
+            core.import_legacy(data).unwrap();
+            let id = uuid("c1");
+            let sessions = sync(&core, &[], NOW).sessions;
+            let session = sessions.iter().find(|session| session.id == id).unwrap();
+            assert_eq!(session.active_seconds, 0.0);
+        }
+    }
+
+    type Edit = fn(&mut LegacyData);
+
+    /// Nothing the app writes, but nothing its store or the types rule out either.
+    #[test]
+    fn odd_data_is_imported_as_it_is() {
+        const YEAR_1: i64 = DISTANT_PAST_MS;
+        const YEAR_9999: i64 = 253_402_300_799_999;
+        let edits: [(&str, Edit); 11] = [
+            ("as it is", |_| {}),
+            ("negative time", |data| {
+                data.sessions[0].active_seconds = -5.0
+            }),
+            ("huge time", |data| data.sessions[0].active_seconds = 1e300),
+            ("ends before it starts", |data| {
+                data.sessions[0].ended_at_ms = data.sessions[0].started_at_ms - 1_000_000;
+            }),
+            ("year 1", |data| {
+                data.topics[0].created_at_ms = YEAR_1;
+                data.tasks[0].deadline_ms = Some(YEAR_1);
+                data.sessions[0].started_at_ms = YEAR_1;
+                data.sessions[0].ended_at_ms = YEAR_1;
+            }),
+            ("year 9999", |data| {
+                data.topics[0].created_at_ms = YEAR_9999;
+                data.tasks[0].deadline_ms = Some(YEAR_9999);
+                data.sessions[0].started_at_ms = YEAR_9999;
+                data.sessions[0].ended_at_ms = YEAR_9999;
+            }),
+            ("empty texts", |data| {
+                data.topics[0].name.clear();
+                data.topics[0].color_hex.clear();
+                data.tasks[0].title.clear();
+            }),
+            ("a zero character and a long text", |data| {
+                data.topics[0].name = "a\0b".to_owned();
+                data.tasks[0].title = "ế".repeat(500_000);
+            }),
+            ("unknown kind", |data| {
+                data.sessions[0].kind = "nap".to_owned()
+            }),
+            ("session of no task", |data| {
+                data.sessions[0].task_id = Some(uuid("b9"));
+            }),
+            ("one ID for three kinds", |data| {
+                let id = data.topics[0].id.clone();
+                data.tasks[0].id.clone_from(&id);
+                data.sessions[0].id.clone_from(&id);
+                data.sessions[0].task_id = Some(id);
+            }),
+        ];
+        for (name, edit) in edits {
+            for with_baseline in [true, false] {
+                let place = Place::new();
+                let core = place.open_utc();
+                let mut data = after(&file());
+                edit(&mut data);
+                if !with_baseline {
+                    data.baseline = None;
+                }
+                let (topic, task, session) = (&data.topics[0], &data.tasks[0], &data.sessions[0]);
+                let (topic, task, session) = (topic.clone(), task.clone(), session.clone());
+                let report = core.import_legacy(data).unwrap();
+                let counts = (report.topics, report.tasks, report.sessions);
+                assert_eq!(counts, (2, 2, 3), "{name}");
+
+                let rows = records(&core);
+                let row = topic_in(&rows, &topic.id);
+                let content = (row.name, row.color_hex, row.created_at_ms);
+                let expected = (topic.name, topic.color_hex, topic.created_at_ms);
+                assert!(content == expected, "{name}");
+                let row = task_in(&rows, &task.id);
+                assert!(row.title == task.title, "{name}");
+                assert_eq!(row.deadline_ms, task.deadline_ms, "{name}");
+                let mut sessions = rows.sessions.iter();
+                let row = sessions.find(|row| row.id == session.id).unwrap();
+                let content = (&row.kind, row.started_at_ms, row.ended_at_ms);
+                let expected = (&session.kind, session.started_at_ms, session.ended_at_ms);
+                assert_eq!(content, expected, "{name}");
+                assert_eq!(row.active_seconds, session.active_seconds, "{name}");
+
+                ask_everything(&core);
+                let first = run(&core, input(&[], NOW)).0;
+                assert!(DeviceSnapshot::decode(&first).is_ok(), "{name}");
+                ask_everything(&core);
+                assert_resolved(&core);
+            }
+        }
+    }
+
+    /// What the app asks for on its screens.
+    fn ask_everything(core: &Core) {
+        let all = crate::core::SessionFilter {
+            from_ms: i64::MIN,
+            to_ms: i64::MAX,
+            kind: None,
+            task_id: None,
+            topic_id: None,
+            completed: None,
+        };
+        assert_eq!(core.sessions_page(all, 0, 10).unwrap().rows.len(), 3);
+        assert_eq!(core.topics().unwrap().len(), 2);
+        core.task_board(None, NOW).unwrap();
+        core.done_tasks(None, 0, 10, NOW).unwrap();
+        core.progress(NOW).unwrap();
+        core.heatmap(NOW - 30 * DAY, NOW, NOW).unwrap();
+        core.weekly_totals(12, NOW).unwrap();
+        core.estimate_report(None, 5).unwrap();
+        core.reward_state().unwrap();
+        core.settings().unwrap();
+        core.current_goal().unwrap();
     }
 }

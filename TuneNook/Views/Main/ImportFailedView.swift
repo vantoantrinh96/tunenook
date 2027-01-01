@@ -2,9 +2,7 @@ import SwiftUI
 
 /// Shown instead of the app while the data of the earlier version can't be taken over.
 struct ImportFailedView: View {
-    /// From `ImportGate.Result.failed`.
-    let reason: String
-    let oldStoreURL: URL
+    let failure: ImportFailure
     var onRetry: () -> Void
     var onQuit: () -> Void
 
@@ -12,20 +10,27 @@ struct ImportFailedView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("TuneNook couldn't move your data to its new format", systemImage: "exclamationmark.triangle")
                 .font(.headline)
-            Text(reason)
-                .textSelection(.enabled)
-            Text("Nothing was changed or lost. Your topics, tasks and history are still in this file:")
+            Text(failure.explanation)
+            Text(failure.nextStep)
+            Text(failure.oldDataNote)
                 .foregroundStyle(.secondary)
-            Text(oldStoreURL.path(percentEncoded: false))
-                .font(.caption.monospaced())
+            if let url = failure.oldStoreURL {
+                Text(url.path(percentEncoded: false))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            Text("Details: \(failure.detail)")
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             HStack {
                 Spacer()
+                // Return does what may help.
                 Button("Quit", action: onQuit)
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(failure.canPass ? .cancelAction : .defaultAction)
                 Button("Retry", action: onRetry)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(failure.canPass ? .defaultAction : nil)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -36,6 +41,5 @@ struct ImportFailedView: View {
 
 #Preview {
     ImportFailedView(
-        reason: "The earlier data couldn't be read or saved: the file is damaged.",
-        oldStoreURL: ImportGate.oldStoreURL, onRetry: {}, onQuit: {})
+        failure: ImportFailure(ImportProblem.damaged, oldStoreURL: ImportGate.oldStoreURL), onRetry: {}, onQuit: {})
 }

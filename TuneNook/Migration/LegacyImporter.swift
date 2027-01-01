@@ -10,13 +10,30 @@ enum LegacyImporter {
     /// The topic of tasks that have none, named as the task list shows them.
     static let noTopicName = "No topic"
 
+    /// Whether the defaults hold anything that is imported. The app writes each of these only once it is
+    /// changed.
+    static func hasData(in defaults: UserDefaults) -> Bool {
+        let keys = SyncedSetting.all.map(\.key) + [GoalStore.historyKey, RewardStore.unlockedKey]
+        return keys.contains { defaults.object(forKey: $0) != nil }
+    }
+
+    /// - Parameter oldStoreURL: nil if there is no such file. Then, and if it is empty, the baseline is left
+    ///   out: compared with it, everything would count as deleted, on the other Macs too.
     static func run(
-        into store: CoreStore, defaults: UserDefaults, oldStoreURL: URL, baselineURL: URL, now: Date
+        into store: CoreStore, defaults: UserDefaults, oldStoreURL: URL?, baselineURL: URL, now: Date
     ) throws -> ImportReport {
-        let data = try LegacyStore.read(at: oldStoreURL) { rows in
-            legacyData(rows, defaults: defaults, baseline: try? Data(contentsOf: baselineURL), now: now)
+        func data(_ rows: LegacyStore.Rows?) throws -> LegacyData {
+            legacyData(
+                rows ?? LegacyStore.Rows(), defaults: defaults,
+                baseline: try rows.flatMap { _ in try baseline(at: baselineURL) }, now: now)
         }
-        return try store.importLegacy(data)
+        return try store.importLegacy(oldStoreURL.map { try LegacyStore.read(at: $0, data) } ?? data(nil))
+    }
+
+    /// Nil only if there is no such file. One that can't be read now may be readable later, while an import
+    /// without it is for good. What the core can't make sense of counts as none, as in the earlier version.
+    private static func baseline(at url: URL) throws -> Data? {
+        try LegacyStore.exists(at: url) ? Data(contentsOf: url) : nil
     }
 
     private static func legacyData(

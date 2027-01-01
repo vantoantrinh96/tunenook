@@ -1,3 +1,4 @@
+import CoreBindings
 import Foundation
 import SwiftData
 
@@ -9,15 +10,15 @@ import SwiftData
 enum LegacyStore {
     /// What SwiftData finds in the store, each `syncID` once.
     struct Rows {
-        let topics: [Topic]
-        let tasks: [TodoTask]
-        let sessions: [FocusSession]
+        var topics: [Topic] = []
+        var tasks: [TodoTask] = []
+        var sessions: [FocusSession] = []
     }
 
     /// The store's file and the two SQLite keeps beside it. What was saved last may be only in `-wal`.
     private static let suffixes = ["", "-wal", "-shm"]
 
-    /// Throws if it can't tell, so that a store out of reach is never taken for none.
+    /// Throws if it can't tell, so that a file out of reach is never taken for none.
     static func exists(at url: URL) throws -> Bool {
         do {
             _ = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
@@ -27,14 +28,24 @@ enum LegacyStore {
         }
     }
 
-    /// Calls `body` with the rows of the store at `url`. They are gone once it returns.
-    static func read<T>(at url: URL, _ body: (Rows) throws -> T) throws -> T {
+    /// Calls `body` with the rows of the store at `url`, which are gone once it returns. With nil if the
+    /// file is an empty database: no version ever made its tables in it.
+    static func read<T>(at url: URL, _ body: (Rows?) throws -> T) throws -> T {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("tunenook-import-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let copy = try copyStore(at: url, to: folder)
-        let expected = try CoreStore.inspectLegacyStore(copy: copy)
+        // SwiftData itself would make a new store of an empty file, drop columns it doesn't know, and may
+        // leave out what it can't read, all without a word.
+        let expected: LegacyRows
+        switch try CoreStore.inspectLegacyStore(copy: copy) {
+        case .store(let rows): expected = rows
+        case .empty: return try body(nil)
+        case .damaged: throw ImportProblem.damaged
+        case .unknown: throw ImportProblem.unknownContents
+        case .newer: throw ImportProblem.newerVersion
+        }
         // SwiftData lets go of the files when the pool ends, before the folder is removed.
         return try autoreleasepool {
             let container = try ModelContainer(
@@ -61,31 +72,31 @@ enum LegacyStore {
     }
 
     private static func copyStore(at url: URL, to folder: URL) throws -> URL {
+        // A copied link would lead to the original. SQLite keeps the other two beside the file itself.
+        let original = url.resolvingSymlinksInPath().path(percentEncoded: false)
         let copy = folder.appendingPathComponent("default.store")
         for suffix in suffixes {
-            let source = URL(filePath: url.path(percentEncoded: false) + suffix)
-            guard try exists(at: source) else { continue }
-            let target = copy.path(percentEncoded: false) + suffix
-            try FileManager.default.copyItem(atPath: source.path(percentEncoded: false), toPath: target)
+            let source = URL(filePath: original + suffix).resolvingSymlinksInPath()
+            // Only the other two may be missing.
+            guard try suffix.isEmpty || exists(at: source) else { continue }
+            let path = source.path(percentEncoded: false), target = copy.path(percentEncoded: false) + suffix
+            try FileManager.default.copyItem(atPath: path, toPath: target)
+            let (type, isSame) = try compare(target, with: path)
+            // A link that could not be followed, perhaps to a disk that is not there.
+            guard type != .typeSymbolicLink else { throw CocoaError(.fileReadNoSuchFile) }
+            guard type == .typeRegular, !isSame else { throw ImportProblem.unknownContents }
             // A store that may only be read has to be imported too.
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target)
         }
         return copy
     }
-}
 
-/// Why the old data can't be taken over, beside what the core reports.
-enum ImportProblem: LocalizedError, Equatable {
-    case rowsMissing(expected: String, found: String)
-    /// The new store stamps its changes with another ID than the other Macs know this one by.
-    case otherDevice
-
-    var errorDescription: String? {
-        switch self {
-        case .rowsMissing(let expected, let found):
-            "The file has \(expected), but only \(found) could be read."
-        case .otherDevice:
-            "The new data file was made for another Mac."
-        }
+    /// What a copy is, and whether it is still its source.
+    private static func compare(_ path: String, with source: String) throws -> (FileAttributeType?, isSame: Bool) {
+        let copy = try FileManager.default.attributesOfItem(atPath: path)
+        let original = try FileManager.default.attributesOfItem(atPath: source)
+        let isSame = copy[.systemFileNumber] as? Int == original[.systemFileNumber] as? Int
+            && copy[.systemNumber] as? Int == original[.systemNumber] as? Int
+        return (copy[.type] as? FileAttributeType, isSame)
     }
 }

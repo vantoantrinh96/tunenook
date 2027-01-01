@@ -117,6 +117,21 @@ pub struct LegacyRows {
     pub sessions: u32,
 }
 
+/// What the file of the old store is.
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum LegacyStoreKind {
+    /// A store of a released version before the core. SwiftData must find that many rows.
+    Store { rows: LegacyRows },
+    /// A whole database in which nothing was ever made, as SQLite takes an empty file.
+    Empty,
+    /// Not a database, or not a whole one.
+    Damaged,
+    /// A database with other tables, or without some of the store's.
+    Unknown,
+    /// Written by a version after the last one before the core.
+    Newer,
+}
+
 impl From<LegacyData> for import::LegacyData {
     fn from(data: LegacyData) -> Self {
         Self {
@@ -223,13 +238,24 @@ impl From<import::LegacyRows> for LegacyRows {
     }
 }
 
+impl From<import::LegacyStoreKind> for LegacyStoreKind {
+    fn from(kind: import::LegacyStoreKind) -> Self {
+        match kind {
+            import::LegacyStoreKind::Store { rows } => Self::Store { rows: rows.into() },
+            import::LegacyStoreKind::Empty => Self::Empty,
+            import::LegacyStoreKind::Damaged => Self::Damaged,
+            import::LegacyStoreKind::Unknown => Self::Unknown,
+            import::LegacyStoreKind::Newer => Self::Newer,
+        }
+    }
+}
+
 /// Looks at a copy of the old store before SwiftData opens it. Never for the original, as it may take
 /// the log into the file.
 ///
-/// Fails if the file is damaged or holds no data of the app, and with `SchemaTooNew` if a version
-/// after the last one before the core has written it. The counts are what SwiftData must find.
+/// Fails only if the copy could not be read for another reason than what is in it.
 #[uniffi::export]
-pub fn inspect_legacy_store(copy_path: String) -> Result<LegacyRows, StoreError> {
+pub fn inspect_legacy_store(copy_path: String) -> Result<LegacyStoreKind, StoreError> {
     Ok(import::inspect_legacy_store(&copy_path)?.into())
 }
 
@@ -243,6 +269,12 @@ impl Core {
     /// that cannot be read is a failed import.
     pub fn mark_fresh_install(&self, now_ms: i64) -> Result<(), StoreError> {
         Ok(self.inner.mark_fresh_install(now_ms)?)
+    }
+
+    /// Gives the store the ID the other Macs know this one by, if it was opened before that was known.
+    /// Only for a store that still waits for its import and holds nothing stamped with the ID it has.
+    pub fn adopt_device_id(&self, id: String) -> Result<(), StoreError> {
+        Ok(self.inner.adopt_device_id(&id)?)
     }
 
     /// Takes over the data as a whole or, if it fails, not at all. For a store that has neither
@@ -359,6 +391,17 @@ mod tests {
         (place.core)
             .set_setting(SettingKey::FocusMinutes, minutes, NOW_MS)
             .unwrap();
+    }
+
+    #[test]
+    fn the_id_changes_only_before_the_import() {
+        let place = open();
+        place.core.adopt_device_id("first".to_owned()).unwrap();
+        assert_eq!(place.core.device_id(), "first");
+        place.core.import_legacy(data()).unwrap();
+        let error = place.core.adopt_device_id("second".to_owned()).unwrap_err();
+        assert!(matches!(error, StoreError::Import { .. }));
+        assert_eq!(place.core.device_id(), "first");
     }
 
     #[test]
