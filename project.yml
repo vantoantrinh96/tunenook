@@ -25,7 +25,38 @@ packages:
   MCP:
     url: https://github.com/modelcontextprotocol/swift-sdk
     exactVersion: 0.12.1
+aggregateTargets:
+  # Runs cargo before CoreBindings, so pressing Build in Xcode picks up Rust changes. A phase in
+  # the app would run after CoreBindings is built, and one in CoreBindings itself is a build cycle.
+  CoreBuild:
+    platform: macOS
+    buildScripts:
+      - name: Build Rust core
+        script: '"$SRCROOT/scripts/build-core.sh"'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/core/generated/TuneNookCoreFFI.xcframework
+          - $(SRCROOT)/core/generated/Swift/tunenook_ffi.swift
+    settings:
+      base:
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
 targets:
+  # The Rust core's generated Swift bindings. scripts/build-core.sh writes them and the xcframework.
+  CoreBindings:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: core/generated/Swift
+    dependencies:
+      - target: CoreBuild
+      - framework: core/generated/TuneNookCoreFFI.xcframework
+        embed: false
+        link: true
+    settings:
+      base:
+        SWIFT_OBJC_INTERFACE_HEADER_NAME: ""
+        # Many of the Rust library's object files are empty; don't warn about each.
+        OTHER_LIBTOOLFLAGS: -no_warning_for_no_symbols
   TuneNook:
     type: application
     platform: macOS
@@ -61,6 +92,7 @@ targets:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
     dependencies:
+      - target: CoreBindings
       - package: Sparkle
       - package: MCP
     settings:

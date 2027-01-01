@@ -36,6 +36,7 @@ struct TuneNookApp: App {
         try? SyncIDBackfill.run(in: container.mainContext)
         let systemEventLog = SystemEventLog()
         systemEventLog.start()
+        DiagnosticLog.write(.system, "core \(CoreInfo.version)")
         let wakeGuard = WakeGuard()
         wakeGuard.start()
         let engine = TimerEngine()

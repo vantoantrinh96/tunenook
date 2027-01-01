@@ -70,9 +70,10 @@ TuneNook must be running. The server listens on 127.0.0.1 only, so nothing off t
 
 ## Development
 
-Requirements: a Mac with Apple silicon (Intel is not supported), macOS 14+, Xcode 16.3+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+Requirements: a Mac with Apple silicon (Intel is not supported), macOS 14+, Xcode 16.3+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and Rust through [rustup](https://rustup.rs), which installs the toolchain pinned in `core/rust-toolchain.toml` by itself.
 
 ```sh
+scripts/build-core.sh       # builds the Rust core and its Swift bindings into core/generated
 xcodegen generate           # creates TuneNook.xcodeproj from project.yml
 open TuneNook.xcodeproj
 ```
@@ -85,7 +86,9 @@ xcodebuild -scheme TuneNook -destination 'platform=macOS' -derivedDataPath build
 open build/Build/Products/Debug/TuneNook.app
 ```
 
-The Xcode project, `Info.plist` and entitlements are generated, so edit `project.yml` instead.
+Keep that order on a clean checkout: XcodeGen needs the files in `core/generated`. After that, every Xcode build runs `scripts/build-core.sh` itself, so editing Rust and pressing Build is enough. Run `xcodegen generate` again only after changing `project.yml` or adding files.
+
+The Xcode project, `Info.plist`, entitlements and everything in `core/generated` are generated and not committed, so edit `project.yml` or the Rust code instead.
 
 The app icon comes from `design/app-icon.svg`. After editing it, run `swift scripts/render-app-icon.swift` to regenerate the PNGs in `AppIcon.appiconset`.
 
@@ -128,6 +131,7 @@ Changes that only touch Markdown skip CI. `main` is protected by a GitHub rulese
 ```
 TuneNook/
   App/            App entry, scenes, SessionCoordinator (timer events → data, rewards, music)
+  Core/           Swift side of the Rust core
   Models/         SwiftData models: Topic, TodoTask, FocusSession
   Timer/          TimerEngine (state machine) and TimerSettings
   Progress/       Daily goals, focus-day calendar, streak & heatmap stats, weekly totals & estimate accuracy
@@ -137,9 +141,10 @@ TuneNook/
   Notifications/  Phase-end, goal and away notifications
   Views/          Menu bar menu, main window (Focus, Tasks and Progress), settings
   Resources/      stations.json, Assets.xcassets (app icon)
+core/             Shared Rust core: tunenook-core (logic) and tunenook-ffi (UniFFI bridge to Swift)
 TuneNookTests/    Timer, streak, estimate, reward and music rule tests (Swift Testing)
 design/           App icon source (SVG)
-scripts/          Release versioning, disk image packaging, app icon rendering
+scripts/          Rust core build, release versioning, disk image packaging, app icon rendering
 ```
 
 Streaks and the heatmap are derived from `FocusSession` rows, so there is a single source of truth. Goal changes are stored as a history, so raising the goal today never rewrites past days.
