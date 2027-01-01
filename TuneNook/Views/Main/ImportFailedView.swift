@@ -14,8 +14,8 @@ struct ImportFailedView: View {
             Text(failure.nextStep)
             Text(failure.oldDataNote)
                 .foregroundStyle(.secondary)
-            if let url = failure.oldStoreURL {
-                Text(url.path(percentEncoded: false))
+            if let oldFiles = failure.oldFiles {
+                Text(oldFiles.folder)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

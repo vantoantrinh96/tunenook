@@ -361,9 +361,11 @@ final class CoreStore: Sendable {
     }
 
     /// Tells what a copy of the old store's file is, before SwiftData opens it. Never for the original,
-    /// which this may change.
-    static func inspectLegacyStore(copy: URL) throws(CoreStoreError) -> LegacyStoreKind {
-        try translating { try CoreBindings.inspectLegacyStore(copyPath: copy.path(percentEncoded: false)) }
+    /// which this may change. With the baseline it can tell rows that were lost from deleted ones.
+    static func inspectLegacyStore(copy: URL, baseline: Data?) throws(CoreStoreError) -> LegacyStoreKind {
+        try translating {
+            try CoreBindings.inspectLegacyStore(copyPath: copy.path(percentEncoded: false), baseline: baseline)
+        }
     }
 
     // MARK: Private

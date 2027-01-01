@@ -157,7 +157,8 @@ impl Core {
         id: &str,
         allow: impl FnOnce(&mut Write<'_>, &str) -> Result<(), CoreError>,
     ) -> Result<(), CoreError> {
-        // Held until both agree, so that no command stamps a change with the old one in between.
+        // A command takes the ID before this lock, so one that runs meanwhile could still stamp its
+        // change with the old one. None does: this is part of the import, before the store is used.
         let mut connection = lock(&self.connection);
         let old = self.device_id();
         if old == id {

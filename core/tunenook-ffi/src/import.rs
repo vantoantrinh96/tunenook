@@ -124,7 +124,8 @@ pub enum LegacyStoreKind {
     Store { rows: LegacyRows },
     /// A whole database in which nothing was ever made, as SQLite takes an empty file.
     Empty,
-    /// Not a database, or not a whole one.
+    /// Not a database, or not a whole one. Also if it is empty beside a log with something in it, or
+    /// if rows may have been lost with the log.
     Damaged,
     /// A database with other tables, or without some of the store's.
     Unknown,
@@ -253,10 +254,17 @@ impl From<import::LegacyStoreKind> for LegacyStoreKind {
 /// Looks at a copy of the old store before SwiftData opens it. Never for the original, as it may take
 /// the log into the file.
 ///
+/// `baseline` is the last file this device wrote, if any. If that has records, while the store has
+/// none beside a log that could not be read, they were lost and not deleted: an import would delete
+/// them on the other Macs too.
+///
 /// Fails only if the copy could not be read for another reason than what is in it.
 #[uniffi::export]
-pub fn inspect_legacy_store(copy_path: String) -> Result<LegacyStoreKind, StoreError> {
-    Ok(import::inspect_legacy_store(&copy_path)?.into())
+pub fn inspect_legacy_store(
+    copy_path: String,
+    baseline: Option<Vec<u8>>,
+) -> Result<LegacyStoreKind, StoreError> {
+    Ok(import::inspect_legacy_store(&copy_path, baseline.as_deref())?.into())
 }
 
 #[uniffi::export]
@@ -406,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_there_is_an_error() {
-        let error = inspect_legacy_store("/nowhere/default.store".to_owned()).unwrap_err();
+        let error = inspect_legacy_store("/nowhere/default.store".to_owned(), None).unwrap_err();
         assert!(matches!(error, StoreError::Database { .. }));
     }
 }

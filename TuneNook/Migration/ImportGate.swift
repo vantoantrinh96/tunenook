@@ -37,7 +37,10 @@ enum ImportGate {
             // The store may have been opened before the earlier version had an ID, and its import failed.
             if let old = oldDeviceID(in: defaults), old != store.deviceID { try store.adoptDeviceID(old) }
             // An empty new store says nothing about the old one: that is also what a failed import leaves.
-            if try !LegacyStore.exists(at: oldStoreURL) { oldFile = nil }
+            if try !LegacyStore.exists(at: oldStoreURL) {
+                guard try !LegacyStore.hasLog(at: oldStoreURL) else { throw ImportProblem.damaged }
+                oldFile = nil
+            }
             guard oldFile != nil || LegacyImporter.hasData(in: defaults) else {
                 try store.markFreshInstall(now: now)
                 DiagnosticLog.write(.system, "import: no earlier data")

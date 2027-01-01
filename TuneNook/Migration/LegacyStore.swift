@@ -28,9 +28,18 @@ enum LegacyStore {
         }
     }
 
+    /// Whether there is a log with something in it where the store would be. Without the file nothing can
+    /// read it, but then the store was lost and not never there.
+    static func hasLog(at url: URL) throws -> Bool {
+        let log = URL(filePath: url.path(percentEncoded: false) + "-wal").resolvingSymlinksInPath()
+        guard try exists(at: log) else { return false }
+        let attributes = try FileManager.default.attributesOfItem(atPath: log.path(percentEncoded: false))
+        return attributes[.size] as? Int != 0
+    }
+
     /// Calls `body` with the rows of the store at `url`, which are gone once it returns. With nil if the
     /// file is an empty database: no version ever made its tables in it.
-    static func read<T>(at url: URL, _ body: (Rows?) throws -> T) throws -> T {
+    static func read<T>(at url: URL, baseline: Data?, _ body: (Rows?) throws -> T) throws -> T {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("tunenook-import-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -39,7 +48,7 @@ enum LegacyStore {
         // SwiftData itself would make a new store of an empty file, drop columns it doesn't know, and may
         // leave out what it can't read, all without a word.
         let expected: LegacyRows
-        switch try CoreStore.inspectLegacyStore(copy: copy) {
+        switch try CoreStore.inspectLegacyStore(copy: copy, baseline: baseline) {
         case .store(let rows): expected = rows
         case .empty: return try body(nil)
         case .damaged: throw ImportProblem.damaged

@@ -2,7 +2,7 @@ import Foundation
 
 /// What is wrong with the old store.
 enum ImportProblem: Error, Equatable {
-    /// Not a database, or not a whole one.
+    /// Not a database, not a whole one, or one that lost its log.
     case damaged
     /// A database, but not the app's.
     case unknownContents
@@ -39,7 +39,7 @@ struct ImportFailure: Equatable {
     init(_ error: Error, oldStoreURL: URL?) {
         self.oldStoreURL = oldStoreURL
         switch error {
-        case ImportProblem.damaged: (cause, detail) = (.damaged, "not a whole database")
+        case ImportProblem.damaged: (cause, detail) = (.damaged, "the store or its log is not whole")
         case ImportProblem.unknownContents: (cause, detail) = (.unknownContents, "not TuneNook's tables")
         case ImportProblem.newerVersion: (cause, detail) = (.newerVersion, "unknown columns")
         case ImportProblem.rowsMissing(let expected, let found):
@@ -55,10 +55,19 @@ struct ImportFailure: Equatable {
     /// Whether another try can end differently with nothing else done.
     var canPass: Bool { cause == .temporary }
 
+    /// The folder of the store and the name all its files start with. SQLite keeps them beside the file a
+    /// link leads to, and what was saved last may be in one of the others.
+    var oldFiles: (folder: String, name: String)? {
+        oldStoreURL.map { url in
+            let file = url.resolvingSymlinksInPath()
+            return (file.deletingLastPathComponent().path(percentEncoded: false), file.lastPathComponent)
+        }
+    }
+
     var explanation: String {
         switch cause {
         case .temporary: "Your earlier data couldn't be read or saved just now."
-        case .damaged: "The file with your earlier data is damaged."
+        case .damaged: "The files with your earlier data are damaged or not complete."
         case .unknownContents: "The file with your earlier data holds something TuneNook doesn't know."
         case .newerVersion: "The file with your earlier data was saved by a newer version of TuneNook."
         case .rejected: "Some of your earlier data can't be moved, so none of it was."
@@ -70,16 +79,23 @@ struct ImportFailure: Equatable {
         case .temporary:
             "Make sure the disk isn't full, then try again. If that doesn't help, please report the problem."
         case .damaged, .unknownContents, .rejected:
-            "Trying again won't help by itself. Keep a copy of the file, then please report the problem."
+            if let oldFiles {
+                """
+                Trying again won't help by itself. Copy every file whose name starts with “\(oldFiles.name)” \
+                in the folder below to a safe place, then please report the problem.
+                """
+            } else {
+                "Trying again won't help by itself. Please report the problem."
+            }
         case .newerVersion:
             "Trying again won't help. Update TuneNook, then open it again."
         }
     }
 
-    /// Only what is known: whether the file is whole is another matter.
+    /// Only what is known: whether the files are whole is another matter.
     var oldDataNote: String {
         oldStoreURL == nil
             ? "TuneNook didn't change or delete your earlier settings."
-            : "TuneNook didn't change or delete the file. It is here:"
+            : "TuneNook didn't change or delete the files of your earlier data. Their folder:"
     }
 }

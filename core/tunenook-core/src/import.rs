@@ -144,7 +144,8 @@ pub enum LegacyStoreKind {
     Store { rows: LegacyRows },
     /// A whole database in which nothing was ever made, as SQLite takes an empty file.
     Empty,
-    /// Not a database, or not a whole one.
+    /// Not a database, or not a whole one. Also if it is empty beside a log with something in it, or
+    /// if rows may have been lost with the log.
     Damaged,
     /// A database with other tables, or without some of the store's.
     Unknown,
@@ -190,17 +191,25 @@ const LEGACY_TABLES: [(&str, &[&str]); 3] = [
 /// makes a new store of an empty file and may leave out what it cannot read, all without a word.
 /// Never for the original, as it may take the log into the file.
 ///
+/// `baseline` is the last file this device wrote, if any. If that has records, while the store has
+/// none beside a log that could not be read, they were lost and not deleted: an import would delete
+/// them on the other Macs too.
+///
 /// Fails only if the copy could not be read for another reason than what is in it.
-pub fn inspect_legacy_store(copy_path: &str) -> Result<LegacyStoreKind, CoreError> {
+pub fn inspect_legacy_store(
+    copy_path: &str,
+    baseline: Option<&[u8]>,
+) -> Result<LegacyStoreKind, CoreError> {
     let size = |path: &str| fs::metadata(path).map(|file| file.len());
     let length = size(copy_path).map_err(|_| CoreError::database("the file cannot be read"))?;
-    // SQLite deletes the log of an empty file. It never leaves the two so, as a store has its first
-    // page before it has a log, so the file was cut off and the log may hold the last that is left.
-    // One byte is an empty file to it as well.
-    if length <= 1 && size(&format!("{copy_path}-wal")).is_ok_and(|length| length > 0) {
+    // Before SQLite opens the file, which may delete the log.
+    let has_log = size(&format!("{copy_path}-wal")).is_ok_and(|length| length > 0);
+    // SQLite deletes the log of an empty file, and takes one byte for that as well. It never leaves
+    // the two so, as a store has its first page before it has a log.
+    if length <= 1 && has_log {
         return Ok(LegacyStoreKind::Damaged);
     }
-    match inspect(copy_path) {
+    match inspect(copy_path, has_log, baseline) {
         Err(rusqlite::Error::SqliteFailure(failure, _))
             if matches!(
                 failure.code,
@@ -217,7 +226,11 @@ pub fn inspect_legacy_store(copy_path: &str) -> Result<LegacyStoreKind, CoreErro
     }
 }
 
-fn inspect(copy_path: &str) -> rusqlite::Result<LegacyStoreKind> {
+fn inspect(
+    copy_path: &str,
+    has_log: bool,
+    baseline: Option<&[u8]>,
+) -> rusqlite::Result<LegacyStoreKind> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let c = Connection::open_with_flags(copy_path, flags)?;
     let health: String = c.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
@@ -226,7 +239,12 @@ fn inspect(copy_path: &str) -> rusqlite::Result<LegacyStoreKind> {
     }
     let is_empty = "SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)";
     if c.query_row(is_empty, [], |row| row.get(0))? {
-        return Ok(LegacyStoreKind::Empty);
+        // The log may hold all that is left.
+        return Ok(if has_log {
+            LegacyStoreKind::Damaged
+        } else {
+            LegacyStoreKind::Empty
+        });
     }
     let mut counts = [0; 3];
     let mut is_newer = false;
@@ -246,6 +264,9 @@ fn inspect(copy_path: &str) -> rusqlite::Result<LegacyStoreKind> {
     if is_newer {
         return Ok(LegacyStoreKind::Newer);
     }
+    if counts == [0; 3] && has_log && has_records(baseline) && frames_in_log(&c)? == 0 {
+        return Ok(LegacyStoreKind::Damaged);
+    }
     let [topics, tasks, sessions] = counts;
     Ok(LegacyStoreKind::Store {
         rows: LegacyRows {
@@ -254,6 +275,26 @@ fn inspect(copy_path: &str) -> rusqlite::Result<LegacyStoreKind> {
             sessions,
         },
     })
+}
+
+/// How much of the log SQLite has read, which is what it takes for valid: up to the last transaction
+/// that was finished, if the header and every frame before have the right checksum. It reads the log
+/// anew for the first connection, whatever the `-shm` says. With nothing read since, a checkpoint
+/// reports that number, also for what an earlier one has already taken into the file.
+fn frames_in_log(c: &Connection) -> rusqlite::Result<i64> {
+    // -1 if there is no log.
+    let frames: i64 = c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get(1))?;
+    Ok(frames.max(0))
+}
+
+/// Whether the baseline has any of what the store holds. Goals and settings are not kept in it.
+fn has_records(baseline: Option<&[u8]>) -> bool {
+    let Some(baseline) = baseline.and_then(|bytes| DeviceSnapshot::decode(bytes).ok()) else {
+        return false;
+    };
+    baseline.topics.iter().any(|topic| !topic.meta.deleted)
+        || baseline.tasks.iter().any(|task| !task.meta.deleted)
+        || (baseline.sessions.iter()).any(|session| !session.meta.deleted)
 }
 
 impl Core {
@@ -1382,7 +1423,7 @@ mod tests {
             sessions: 0,
         };
         let kind = LegacyStoreKind::Store { rows };
-        assert_eq!(inspect_legacy_store(&path), Ok(kind));
+        assert_eq!(inspect_legacy_store(&path, None), Ok(kind));
     }
 
     #[test]
@@ -1399,7 +1440,7 @@ mod tests {
             ("CREATE TABLE other (id INTEGER)", Unknown),
         ] {
             let (_dir, path) = old_store(sql);
-            assert_eq!(inspect_legacy_store(&path), Ok(kind), "{sql}");
+            assert_eq!(inspect_legacy_store(&path, None), Ok(kind), "{sql}");
         }
     }
 
@@ -1409,21 +1450,133 @@ mod tests {
         let whole = fs::read(&path).unwrap();
         for broken in [&b"xy"[..], &[b'x'; 5_000], &[0; 4_096], &whole[..5_000]] {
             fs::write(&path, broken).unwrap();
-            let kind = inspect_legacy_store(&path);
+            let kind = inspect_legacy_store(&path, None);
             assert_eq!(kind, Ok(LegacyStoreKind::Damaged), "{}", broken.len());
         }
         // Cut off to nothing, with what was saved last still in the log.
         fs::write(&path, []).unwrap();
         fs::write(format!("{path}-wal"), [1; 100]).unwrap();
-        assert_eq!(inspect_legacy_store(&path), Ok(LegacyStoreKind::Damaged));
+        assert_eq!(
+            inspect_legacy_store(&path, None),
+            Ok(LegacyStoreKind::Damaged)
+        );
         assert!(fs::exists(format!("{path}-wal")).unwrap());
+    }
+
+    type LogEdit = fn(&mut Vec<u8>);
+
+    /// An old store that was open when its files were copied: `sql` is only in the log, which `edit`
+    /// changes, and `checkpointed` in the file.
+    fn open_store(checkpointed: &str, sql: &str, edit: LogEdit) -> (tempfile::TempDir, String) {
+        let (dir, path) = old_store("PRAGMA journal_mode = WAL;");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(checkpointed).unwrap();
+        c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
+        c.execute_batch(sql).unwrap();
+        let copy = dir.path().join("copy").to_str().unwrap().to_owned();
+        fs::copy(&path, &copy).unwrap();
+        fs::copy(format!("{path}-shm"), format!("{copy}-shm")).unwrap();
+        let mut log = fs::read(format!("{path}-wal")).unwrap();
+        edit(&mut log);
+        fs::write(format!("{copy}-wal"), log).unwrap();
+        (dir, copy)
+    }
+
+    /// Logs of which SQLite takes nothing, without an error.
+    const UNREADABLE: [(&str, LogEdit); 4] = [
+        ("garbage", |log| log.fill(0xA5)),
+        ("header", |log| log[9] ^= 1),
+        ("first frame", |log| log[32 + 24 + 100] ^= 1),
+        ("cut in the first frame", |log| log.truncate(1_000)),
+    ];
+
+    /// The tables of a young store may be nowhere but in its log.
+    #[test]
+    fn an_empty_file_with_a_log_is_damaged_unless_the_log_has_the_tables() {
+        for (name, edit) in UNREADABLE {
+            let (_dir, path) = open_store("", TABLES, edit);
+            assert!(fs::metadata(&path).unwrap().len() >= 4_096);
+            let kind = inspect_legacy_store(&path, None);
+            assert_eq!(kind, Ok(LegacyStoreKind::Damaged), "{name}");
+        }
+        let (_dir, path) = open_store("", TABLES, |_| {});
+        let kind = inspect_legacy_store(&path, None);
+        assert!(
+            matches!(kind, Ok(LegacyStoreKind::Store { .. })),
+            "{kind:?}"
+        );
+    }
+
+    const NO_ROWS: LegacyStoreKind = LegacyStoreKind::Store {
+        rows: LegacyRows {
+            topics: 0,
+            tasks: 0,
+            sessions: 0,
+        },
+    };
+
+    fn empty_tables() -> String {
+        format!("{TABLES} DELETE FROM ZTOPIC; DELETE FROM ZTODOTASK;")
+    }
+
+    /// Else the next pass would delete all of it on every Mac.
+    #[test]
+    fn no_rows_beside_an_unreadable_log_are_not_taken_for_deleted() {
+        const ROW: &str = "INSERT INTO ZTOPIC VALUES (1, 'a', 0)";
+        let published = file().encode().unwrap();
+        let mut nothing_live = file();
+        for topic in &mut nothing_live.topics {
+            topic.meta.deleted = true;
+        }
+        for task in &mut nothing_live.tasks {
+            task.meta.deleted = true;
+        }
+        for session in &mut nothing_live.sessions {
+            session.meta.deleted = true;
+        }
+        let nothing_live = nothing_live.encode().unwrap();
+        for (name, edit) in UNREADABLE {
+            for (baseline, expected) in [
+                (Some(&published[..]), LegacyStoreKind::Damaged),
+                (Some(&nothing_live[..]), NO_ROWS),
+                (Some(&b"no snapshot"[..]), NO_ROWS),
+                (None, NO_ROWS),
+            ] {
+                let (_dir, path) = open_store(&empty_tables(), ROW, edit);
+                let kind = inspect_legacy_store(&path, baseline);
+                assert_eq!(kind, Ok(expected), "{name}");
+            }
+            // What the file itself has shows that not all was deleted.
+            let (_dir, path) = open_store(TABLES, ROW, edit);
+            let kind = inspect_legacy_store(&path, Some(&published));
+            assert!(matches!(kind, Ok(LegacyStoreKind::Store { .. })), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_store_whose_rows_were_all_deleted_is_whole() {
+        const DELETE: &str = "DELETE FROM ZTOPIC; DELETE FROM ZTODOTASK;";
+        let published = file().encode().unwrap();
+        // The deletes are in the log, or in the file with an empty log or none beside it.
+        let (_dir, logged) = open_store(TABLES, DELETE, |_| {});
+        let (_dir, emptied) = open_store(&empty_tables(), "", |_| {});
+        let (_dir, closed) = old_store(&empty_tables());
+        // Or in both, as a checkpoint leaves the log as it is.
+        let sql = format!("{DELETE} PRAGMA wal_checkpoint(FULL);");
+        let (_dir, kept) = open_store(TABLES, &sql, |_| {});
+        assert!(fs::metadata(format!("{kept}-wal")).unwrap().len() > 0);
+        for path in [logged, emptied, closed, kept] {
+            let kind = inspect_legacy_store(&path, Some(&published));
+            assert_eq!(kind, Ok(NO_ROWS), "{path}");
+        }
     }
 
     #[test]
     fn a_copy_that_is_not_there_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("none").to_str().unwrap().to_owned();
-        let error = inspect_legacy_store(&path).unwrap_err();
+        let error = inspect_legacy_store(&path, None).unwrap_err();
         assert!(matches!(error, CoreError::Database { .. }), "{error}");
         assert!(!error.to_string().contains(&path));
         assert!(!fs::exists(&path).unwrap());

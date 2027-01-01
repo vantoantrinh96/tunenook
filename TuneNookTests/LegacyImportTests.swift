@@ -11,6 +11,8 @@ private final class OldMac {
     let folder: URL
     let defaults = TestDefaults.make()
     var storeURL: URL { folder.appendingPathComponent("default.store") }
+    /// SQLite's log of the store.
+    var logURL: URL { URL(filePath: storeURL.path + "-wal") }
     var baselineURL: URL { folder.appendingPathComponent("sync-baseline.json") }
     private let root: URL
 
@@ -473,6 +475,74 @@ struct LegacyImportTests {
         #expect(try mac.failure()?.cause == .damaged)
     }
 
+    /// With tables or without, and not there at all.
+    @Test func aLogWithoutItsStoreFails() throws {
+        let garbage = Data(repeating: 0xA5, count: 5_000)
+        for fixture in ["legacy", nil] {
+            let mac = try OldMac(fixture)
+            try? FileManager.default.removeItem(at: mac.storeURL)
+            try garbage.write(to: mac.logURL)
+            let failure = try mac.failure()
+            #expect(failure?.cause == .damaged)
+            #expect(failure?.oldStoreURL == mac.storeURL)
+
+            // A file with nothing in it yet.
+            try mac.makeStore("PRAGMA user_version = 1")
+            try garbage.write(to: mac.logURL)
+            #expect(try mac.failure()?.cause == .damaged)
+        }
+        // An empty log says nothing.
+        let mac = try OldMac()
+        try Data().write(to: mac.logURL)
+        let store = try mac.open()
+        #expect(mac.run(store) == .ready)
+        #expect(try store.importState() == .fresh)
+    }
+
+    /// No rows, a baseline that has some, and a log: whether that can be read makes the difference between
+    /// rows that were lost and ones the user deleted.
+    @Test func rowsLostWithTheLogAreNotDeletedOnOtherMacs() async throws {
+        let mac = try OldMac("legacy")
+        let published = try DeviceSnapshot.decode(Data(contentsOf: mac.baselineURL))
+        let source = try OldMac("legacy")
+        let container = try container(at: source.storeURL)
+        let context = ModelContext(container)
+        for session in try context.fetch(FetchDescriptor<FocusSession>()) { context.delete(session) }
+        for task in try context.fetch(FetchDescriptor<TodoTask>()) { context.delete(task) }
+        for topic in try context.fetch(FetchDescriptor<Topic>()) { context.delete(topic) }
+        try context.save()
+        // As if the app had been stopped here, so the deletes are only in the log.
+        for (from, to) in [(source.storeURL, mac.storeURL), (source.logURL, mac.logURL)] {
+            try? FileManager.default.removeItem(at: to)
+            try FileManager.default.copyItem(at: from, to: to)
+        }
+        let log = try Data(contentsOf: mac.logURL)
+        #expect(!log.isEmpty)
+        let store = try mac.imported()
+        #expect(try store.topics().isEmpty)
+        let file = try DeviceSnapshot.decode(await store.firstPass(now: importTime))
+        let live = Set(published.topics.filter { !$0.meta.deleted }.map(\.id))
+        #expect(!live.isEmpty)
+        #expect(Set(file.topics.filter(\.meta.deleted).map(\.id)).isSuperset(of: live))
+        #expect(file.topics.allSatisfy { $0.meta.deleted })
+
+        // The same store with no rows in the file, and a log that can't be read.
+        let lost = try OldMac("legacy")
+        for url in [lost.storeURL, lost.logURL] { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.copyItem(at: mac.storeURL, to: lost.storeURL)
+        try lost.makeStore("DELETE FROM ZFOCUSSESSION; DELETE FROM ZTODOTASK; DELETE FROM ZTOPIC")
+        try? FileManager.default.removeItem(at: lost.logURL)
+        #expect(try lost.imported().topics().isEmpty)
+        let damaged = try OldMac("legacy")
+        for url in [damaged.storeURL, damaged.logURL] { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.copyItem(at: lost.storeURL, to: damaged.storeURL)
+        var broken = log
+        broken[broken.startIndex + 9] ^= 1
+        try broken.write(to: damaged.logURL)
+        #expect(try damaged.failure()?.cause == .damaged)
+        withExtendedLifetime(container) {}
+    }
+
     @Test func aStoreOutOfReachIsNotAFreshInstall() throws {
         let mac = try OldMac("legacy")
         let store = try mac.open()
@@ -616,15 +686,20 @@ struct LegacyImportTests {
 
     @Test func theTextClaimsOnlyWhatIsKnown() {
         for cause in ImportFailure.Cause.allCases {
-            let failure = ImportFailure(cause: cause, detail: "", oldStoreURL: URL(filePath: "/old"))
+            let failure = ImportFailure(cause: cause, detail: "", oldStoreURL: URL(filePath: "/old/default.store"))
             #expect(failure.canPass == (cause == .temporary))
             #expect(failure.nextStep.contains("Trying again won't help") == !failure.canPass)
             #expect(failure.nextStep.contains("Update TuneNook") == (cause == .newerVersion))
-            #expect(failure.nextStep.contains("Keep a copy") == [.damaged, .unknownContents, .rejected].contains(cause))
+            // `default.store` alone may be worthless.
+            let keepsAll = failure.nextStep.contains("every file whose name starts with “default.store”")
+            #expect(keepsAll == [.damaged, .unknownContents, .rejected].contains(cause))
+            #expect(failure.oldFiles?.folder == "/old/")
             #expect(!failure.oldDataNote.contains("lost"))
-            #expect(failure.oldDataNote.contains("here"))
+            #expect(failure.oldDataNote.contains("folder"))
         }
         let withoutFile = ImportFailure(cause: .temporary, detail: "", oldStoreURL: nil)
         #expect(!withoutFile.oldDataNote.contains("file"))
+        #expect(withoutFile.oldFiles == nil)
+        #expect(!ImportFailure(cause: .rejected, detail: "", oldStoreURL: nil).nextStep.contains("file"))
     }
 }

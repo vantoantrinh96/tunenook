@@ -22,12 +22,15 @@ enum LegacyImporter {
     static func run(
         into store: CoreStore, defaults: UserDefaults, oldStoreURL: URL?, baselineURL: URL, now: Date
     ) throws -> ImportReport {
-        func data(_ rows: LegacyStore.Rows?) throws -> LegacyData {
-            legacyData(
-                rows ?? LegacyStore.Rows(), defaults: defaults,
-                baseline: try rows.flatMap { _ in try baseline(at: baselineURL) }, now: now)
+        guard let oldStoreURL else {
+            return try store.importLegacy(
+                legacyData(LegacyStore.Rows(), defaults: defaults, baseline: nil, now: now))
         }
-        return try store.importLegacy(oldStoreURL.map { try LegacyStore.read(at: $0, data) } ?? data(nil))
+        let baseline = try baseline(at: baselineURL)
+        return try store.importLegacy(LegacyStore.read(at: oldStoreURL, baseline: baseline) { rows in
+            legacyData(
+                rows ?? LegacyStore.Rows(), defaults: defaults, baseline: rows == nil ? nil : baseline, now: now)
+        })
     }
 
     /// Nil only if there is no such file. One that can't be read now may be readable later, while an import
