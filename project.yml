@@ -108,6 +108,26 @@ targets:
     platform: macOS
     sources:
       - path: TuneNookTests
+        excludes: ["Fixtures/legacy*"]
+      # Folders as they are, since each has a default.store.
+      - path: TuneNookTests/Fixtures/legacy
+        type: folder
+        buildPhase: resources
+      - path: TuneNookTests/Fixtures/legacy-changed
+        type: folder
+        buildPhase: resources
+      - path: TuneNookTests/Fixtures/legacy-duplicates
+        type: folder
+        buildPhase: resources
+      - path: TuneNookTests/Fixtures/legacy-v0.8
+        type: folder
+        buildPhase: resources
+      - path: TuneNookTests/Fixtures/legacy-v0.9
+        type: folder
+        buildPhase: resources
+      - path: TuneNookTests/Fixtures/legacy-newer
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: TuneNook
     settings:
