@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tunenook_core::{error, timer};
+use tunenook_core::timer;
 
 #[derive(Debug, uniffi::Error)]
 pub enum CoreError {
@@ -80,14 +80,6 @@ impl fmt::Display for CoreError {
 }
 
 impl std::error::Error for CoreError {}
-
-impl From<error::CoreError> for CoreError {
-    fn from(error: error::CoreError) -> Self {
-        match error {
-            error::CoreError::UnknownTimeZone { id } => Self::UnknownTimeZone { id },
-        }
-    }
-}
 
 impl From<TimerSettings> for timer::TimerSettings {
     fn from(settings: TimerSettings) -> Self {
@@ -179,7 +171,9 @@ impl TimerCore {
     /// An idle timer whose days are those of `time_zone`, an IANA name.
     #[uniffi::constructor]
     pub fn new(time_zone: String, now_ms: i64) -> Result<Self, CoreError> {
-        let timer = timer::Timer::new(&time_zone, now_ms)?;
+        // An unknown name is the only way this fails.
+        let timer = timer::Timer::new(&time_zone, now_ms)
+            .map_err(|_| CoreError::UnknownTimeZone { id: time_zone })?;
         Ok(Self {
             timer: Mutex::new(timer),
         })

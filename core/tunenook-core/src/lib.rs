@@ -10,9 +10,12 @@
     )
 )]
 
+pub mod core;
 pub mod error;
+mod locale;
 pub mod music;
 pub mod rewards;
+mod store;
 pub mod timer;
 
 /// The version of the core, as declared in its manifest.
