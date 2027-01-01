@@ -24,8 +24,9 @@ final class CoreStore: Sendable {
     private let core: Core
     /// The core holds it too. It doesn't know the store, so there is no cycle.
     private let notices: Notices
-    /// Held while the core is told too, so the two always agree.
-    private let currentLocale: OSAllocatedUnfairLock<CoreLocale>
+    /// What the core was last told, or is being told. Never held while the core is called: that may end in
+    /// a notice, and whoever gets it may ask for the locale.
+    private let currentLocale: OSAllocatedUnfairLock<(locale: CoreLocale, version: Int)>
     private let hooks: Hooks
 
     /// Where tests step in. The app uses none.
@@ -46,7 +47,7 @@ final class CoreStore: Sendable {
             timeZone: locale.timeZone.identifier, utcOffsetSeconds: Int32(clamping: locale.utcOffsetSeconds),
             firstWeekday: UInt8(clamping: locale.firstWeekday), nowMs: now.milliseconds)
         core = try Self.translating { try Core.open(config: config) }
-        currentLocale = OSAllocatedUnfairLock(initialState: locale)
+        currentLocale = OSAllocatedUnfairLock(initialState: (locale, 0))
         notices = Notices(didChange: hooks.didChange)
         self.hooks = hooks
         core.setListener(listener: notices)
@@ -62,15 +63,25 @@ final class CoreStore: Sendable {
 
     // MARK: Locale
 
-    var locale: CoreLocale { currentLocale.withLock { $0 } }
+    var locale: CoreLocale { currentLocale.withLock { $0.locale } }
 
-    /// Changes which days and weeks everything is counted in. Waits for a write in progress.
+    /// Changes which days and weeks everything is counted in. Waits for a write in progress. Of several
+    /// callers at a time one wins, and once all have returned the core and `locale` agree on which.
     func setLocale(_ locale: CoreLocale) {
-        currentLocale.withLock { current in
+        var told = currentLocale.withLock { current in
+            current = (locale, current.version + 1)
+            return current
+        }
+        while true {
             core.setLocale(
-                timeZone: locale.timeZone.identifier, utcOffsetSeconds: Int32(clamping: locale.utcOffsetSeconds),
-                firstWeekday: UInt8(clamping: locale.firstWeekday))
-            current = locale
+                timeZone: told.locale.timeZone.identifier,
+                utcOffsetSeconds: Int32(clamping: told.locale.utcOffsetSeconds),
+                firstWeekday: UInt8(clamping: told.locale.firstWeekday))
+            // Another caller may have told the core a newer one before this one got there. Whoever told it
+            // last sees that here and puts it right.
+            let latest = currentLocale.withLock { $0 }
+            if latest.version == told.version { break }
+            told = latest
         }
         notices.localeChanged()
     }

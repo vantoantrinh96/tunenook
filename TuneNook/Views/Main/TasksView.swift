@@ -194,9 +194,9 @@ struct TasksView: View {
     }
 
     private func delete(_ task: TodoTask) {
-        if engine.currentTask == task {
+        if engine.currentTaskID == task.syncID {
             engine.abandon()
-            engine.currentTask = nil
+            engine.setCurrentTask(nil)
         }
         context.delete(task)
         try? context.save()
@@ -301,7 +301,7 @@ private struct TaskRow: View {
     private var isLocked: Bool { task.isLocked(now: today) }
 
     private var isCurrent: Bool {
-        engine.currentTask == task && engine.isActive && engine.phase == .focus
+        engine.currentTaskID == task.syncID && engine.isActive && engine.phase == .focus
     }
 
     var body: some View {
@@ -341,7 +341,7 @@ private struct TaskRow: View {
 
             if !task.isDone {
                 Button {
-                    pendingSwitch = engine.requestSwitch(to: task, startNow: true)
+                    pendingSwitch = engine.requestSwitch(to: task.timerTask, startNow: true)
                 } label: {
                     Image(systemName: "play.fill")
                 }

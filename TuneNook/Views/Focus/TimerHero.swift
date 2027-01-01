@@ -109,13 +109,20 @@ private struct CurrentTask: View {
     @Query(sort: \Topic.createdAt) private var topics: [Topic]
     @State private var pendingSwitch: TaskSwitch?
 
+    /// Task 13 removes it: the row comes from the core then.
+    private var currentTask: TodoTask? {
+        guard let id = engine.currentTaskID else { return nil }
+        return topics.lazy.flatMap(\.tasks).first { $0.syncID == id }
+    }
+
     var body: some View {
+        let currentTask = currentTask
         VStack(alignment: .leading, spacing: 8) {
             Text("Focusing on")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
-                if let task = engine.currentTask {
+                if let task = currentTask {
                     Button {
                         // Re-checked here: the window may have been drawn before midnight.
                         guard !task.isLocked() else { return }
@@ -140,7 +147,7 @@ private struct CurrentTask: View {
                 taskMenu
             }
             .font(.title2)
-            if let task = engine.currentTask {
+            if let task = currentTask {
                 HStack(spacing: 8) {
                     if let topic = task.topic {
                         TopicDot(topic: topic)
@@ -163,16 +170,16 @@ private struct CurrentTask: View {
                     Section(topic.name) {
                         ForEach(open) { task in
                             Button(task.title) {
-                                pendingSwitch = engine.requestSwitch(to: task, startNow: false)
+                                pendingSwitch = engine.requestSwitch(to: task.timerTask, startNow: false)
                             }
-                            .disabled(task == engine.currentTask)
+                            .disabled(task.syncID == engine.currentTaskID)
                         }
                     }
                 }
             }
-            if engine.currentTask != nil && !engine.isTaskLocked {
+            if engine.currentTaskID != nil && !engine.isTaskLocked {
                 Divider()
-                Button("Clear Task") { engine.currentTask = nil }
+                Button("Clear Task") { engine.setCurrentTask(nil) }
             }
         } label: {
             Image(systemName: "list.bullet")
@@ -185,21 +192,14 @@ private struct CurrentTask: View {
 }
 
 private struct TodayCard: View {
-    @Environment(GoalStore.self) private var goalStore
+    @Environment(ProgressStore.self) private var store
     @Environment(WindowNavigation.self) private var navigation
-    @Query(filter: FocusSession.completedFocus) private var sessions: [FocusSession]
 
     var body: some View {
-        // Redrawn every minute, so a window left open overnight moves on to the new day.
-        TimelineView(.everyMinute) { timeline in
-            card(FocusProgress(sessions: sessions, goalStore: goalStore, now: timeline.date))
-        }
-    }
-
-    private func card(_ progress: FocusProgress) -> some View {
-        let goal = progress.todayGoal
+        let progress = store.progress
+        let goal = progress.goal
         let total = progress.todayTotal
-        return Button(action: navigation.showProgress) {
+        Button(action: navigation.showProgress) {
             HStack(spacing: 12) {
                 GoalRing(progress: goal.progress(total))
                     .frame(width: 30, height: 30)
@@ -211,11 +211,11 @@ private struct TodayCard: View {
                         .monospacedDigit()
                 }
                 Spacer()
-                Label("\(progress.streak.current)", systemImage: "flame.fill")
+                Label("\(progress.currentStreak)", systemImage: "flame.fill")
                     .monospacedDigit()
-                    .help("Current streak: \(progress.streak.current) days")
-                if progress.streak.freezesAvailable > 0 {
-                    Label("\(progress.streak.freezesAvailable)", systemImage: "snowflake")
+                    .help("Current streak: \(progress.currentStreak) days")
+                if progress.freezesAvailable > 0 {
+                    Label("\(progress.freezesAvailable)", systemImage: "snowflake")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .help("Streak freezes available")

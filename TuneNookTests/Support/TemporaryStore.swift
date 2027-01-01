@@ -3,16 +3,19 @@ import os
 import Testing
 @testable import TuneNook
 
-/// An open core store in a folder of its own, which is removed with it. Its days are those of UTC.
+/// An open core store in a folder of its own, which is removed with it. Its days are those of UTC unless
+/// told otherwise.
 final class TemporaryStore {
     let store: CoreStore
     private let folder: URL
 
-    init(now: Date, deviceID: String = "this-mac", hooks: CoreStore.Hooks = .init()) throws {
+    init(
+        now: Date, deviceID: String = "this-mac", locale: CoreLocale = .utc, hooks: CoreStore.Hooks = .init()
+    ) throws {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("tunenook-tests-\(UUID().uuidString)", isDirectory: true)
         store = try CoreStore(
-            path: folder.appendingPathComponent("tunenook.sqlite"), deviceID: deviceID, locale: .utc, now: now,
+            path: folder.appendingPathComponent("tunenook.sqlite"), deviceID: deviceID, locale: locale, now: now,
             hooks: hooks)
     }
 

@@ -62,16 +62,18 @@ struct TopicMergerTests {
         let (source, target) = makeTopics()
         let task = TodoTask(title: "A", topic: source)
         context.insert(task)
-        try context.save()
+        let engines = TestEngines()
         let settings = TimerSettings(autoStartBreaks: false, autoStartFocus: false)
-        let engine = TimerEngine(clock: { Date(timeIntervalSince1970: 1_800_000_000) }, settings: { settings })
-        engine.startFocus(on: task)
+        let engine = try engines.make(settings) { Date(timeIntervalSince1970: 1_800_000_000) }
+        try engines.add(task)
+        try context.save()
+        engine.startFocus(on: task.timerTask)
         #expect(engine.isActive)
 
         try TopicMerger.merge(source, into: target, context: context, defaults: defaults)
 
         #expect(engine.isActive)
-        #expect(engine.currentTask === task)
+        #expect(engine.currentTaskID == task.syncID)
         #expect(task.topic === target)
     }
 

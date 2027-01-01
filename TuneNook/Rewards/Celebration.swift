@@ -51,11 +51,8 @@ enum CelebrationLevel: String, CaseIterable, Sendable {
     case milestones
     case everySession
 
+    /// Where the version before the core keeps it. Only the MCP tools still do, until Task 14.
     static let key = "celebrations.level"
-
-    static var current: CelebrationLevel {
-        UserDefaults.standard.string(forKey: key).flatMap(CelebrationLevel.init) ?? .milestones
-    }
 
     func allows(_ celebration: Celebration) -> Bool {
         levelAllows(level: core, celebration: celebration.core)
@@ -66,35 +63,6 @@ enum CelebrationLevel: String, CaseIterable, Sendable {
         case .off: "Off"
         case .milestones: "Milestones only"
         case .everySession: "Every session"
-        }
-    }
-}
-
-/// Progress right before and right after a session was saved.
-struct RewardSnapshot: Equatable, Sendable {
-    var todayMet = false
-    var currentStreak = 0
-}
-
-enum Celebrations {
-    static let streakMilestones: Set<Int> = Set(CoreBindings.streakMilestones().map { Int($0) })
-
-    /// What to celebrate after a completed focus session, most important first.
-    static func events(
-        before: RewardSnapshot,
-        after: RewardSnapshot,
-        unlocked: [MenuBarIcon],
-        taskTitle: String?
-    ) -> [Celebration] {
-        let events = celebrations(
-            before: before.core, after: after.core, unlockedIconIds: unlocked.map(\.id))
-        return events.compactMap { event in
-            switch event {
-            case .sessionComplete: .sessionComplete(taskTitle: taskTitle)
-            case .goalReached(let streak): .goalReached(streak: Int(streak))
-            case .streakMilestone(let days): .streakMilestone(days: Int(days))
-            case .iconUnlocked(let iconID): unlocked.first { $0.id == iconID }.map(Celebration.iconUnlocked)
-            }
         }
     }
 }
@@ -118,11 +86,5 @@ private extension CelebrationLevel {
         case .milestones: .milestones
         case .everySession: .everySession
         }
-    }
-}
-
-private extension RewardSnapshot {
-    var core: CoreBindings.RewardSnapshot {
-        CoreBindings.RewardSnapshot(todayMet: todayMet, currentStreak: UInt32(clamping: currentStreak))
     }
 }

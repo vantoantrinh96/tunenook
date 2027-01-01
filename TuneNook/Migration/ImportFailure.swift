@@ -12,9 +12,10 @@ enum ImportProblem: Error, Equatable {
     case rowsMissing(expected: String, found: String)
 }
 
-/// Why the data of the earlier version was not taken over, for `ImportFailedView`.
-struct ImportFailure: Equatable {
-    enum Cause: CaseIterable {
+/// Why TuneNook can't start with the user's data, for `ImportFailedView`: mostly because that of the earlier
+/// version was not taken over.
+struct ImportFailure: Equatable, Sendable {
+    enum Cause: CaseIterable, Sendable {
         /// Something around the data, such as a full disk or a file out of reach. May pass.
         case temporary
         case damaged
@@ -22,12 +23,16 @@ struct ImportFailure: Equatable {
         case newerVersion
         /// The file is fine, but some of what is in it can't be taken over.
         case rejected
+        /// Another copy of the app is open and could still write to the old store.
+        case alreadyRunning
+        /// The data is where it belongs, but its store can't be opened. May pass.
+        case cannotOpen
     }
 
     var cause: Cause
     /// For a report of the problem.
     var detail: String
-    /// Nil if there was none, only settings.
+    /// Nil if there was none, only settings. For `cannotOpen` the store that failed.
     var oldStoreURL: URL?
 
     init(cause: Cause, detail: String, oldStoreURL: URL?) {
@@ -52,8 +57,30 @@ struct ImportFailure: Equatable {
         }
     }
 
-    /// Whether another try can end differently with nothing else done.
-    var canPass: Bool { cause == .temporary }
+    /// For a store that is not being imported but opened, the core's or the old one.
+    static func opening(_ error: Error, storeURL: URL) -> ImportFailure {
+        var failure = ImportFailure(error, oldStoreURL: storeURL)
+        if failure.cause != .newerVersion { failure.cause = .cannotOpen }
+        return failure
+    }
+
+    /// Whether another try can end differently.
+    var canPass: Bool {
+        switch cause {
+        case .temporary, .alreadyRunning, .cannotOpen: true
+        case .damaged, .unknownContents, .newerVersion, .rejected: false
+        }
+    }
+
+    var title: String {
+        switch cause {
+        case .temporary, .damaged, .unknownContents, .rejected:
+            "TuneNook couldn't move your data to its new format"
+        case .newerVersion: "TuneNook is too old for your data"
+        case .alreadyRunning: "TuneNook is already running"
+        case .cannotOpen: "TuneNook couldn't open your data"
+        }
+    }
 
     /// The folder of the store and the name all its files start with. SQLite keeps them beside the file a
     /// link leads to, and what was saved last may be in one of the others.
@@ -71,12 +98,16 @@ struct ImportFailure: Equatable {
         case .unknownContents: "The file with your earlier data holds something TuneNook doesn't know."
         case .newerVersion: "The file with your earlier data was saved by a newer version of TuneNook."
         case .rejected: "Some of your earlier data can't be moved, so none of it was."
+        case .alreadyRunning:
+            "TuneNook is already running. This version has to move your data to a new format, and can't while the other one may change it."
+        case .cannotOpen: "The file with your data couldn't be opened just now."
         }
     }
 
     var nextStep: String {
         switch cause {
-        case .temporary:
+        case .alreadyRunning: "Quit the other TuneNook, then try again."
+        case .temporary, .cannotOpen:
             "Make sure the disk isn't full, then try again. If that doesn't help, please report the problem."
         case .damaged, .unknownContents, .rejected:
             if let oldFiles {
@@ -94,7 +125,8 @@ struct ImportFailure: Equatable {
 
     /// Only what is known: whether the files are whole is another matter.
     var oldDataNote: String {
-        oldStoreURL == nil
+        if cause == .cannotOpen { return "TuneNook didn't delete anything. Your data is in this folder:" }
+        return oldStoreURL == nil
             ? "TuneNook didn't change or delete your earlier settings."
             : "TuneNook didn't change or delete the files of your earlier data. Their folder:"
     }

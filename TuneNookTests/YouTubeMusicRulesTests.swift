@@ -1,10 +1,9 @@
 import Foundation
-import SwiftData
 import Testing
 @testable import TuneNook
 
 @MainActor
-private final class FakeYouTube: YouTubePlayback {
+final class FakeYouTube: YouTubePlayback {
     var isPlaying: Bool
     var pauses = 0
     var resumes = 0
@@ -204,21 +203,18 @@ struct YouTubeMusicRulesTests {
 
     /// A break that runs out leaves the timer idle by default, and the music must not stay quiet.
     @MainActor @Test func musicIsBackAtFullVolumeWhenABreakRunsOut() throws {
-        let container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self, configurations: .init(isStoredInMemoryOnly: true))
         let youtube = FakeYouTube(playing: true)
         let director = MusicDirector(radio: RadioPlayer(stations: []), youtube: youtube, rules: { MusicRules() })
-        let engine = TimerEngine()
+        let engines = TestEngines()
+        let engine = try engines.make { .now }
         let coordinator = SessionCoordinator(
-            context: container.mainContext, engine: engine, goalStore: GoalStore(defaults: TestDefaults.make()),
-            rewards: RewardStore(defaults: TestDefaults.make()), notifications: NotificationService(),
-            celebrations: CelebrationCenter(), music: director)
+            engine: engine, notifications: NotificationService(), celebrate: { _ in }, music: director)
         coordinator.attach()
         director.handle(.breakTime)
         #expect(youtube.volume == MusicRules.breakVolume)
-        engine.onSessionEnded?(SessionRecord(
+        engine.onSessionEnded?(EndedSession(
             kind: .shortBreak, startedAt: .now.addingTimeInterval(-300), endedAt: .now,
-            activeDuration: 300, completed: true, task: nil))
+            activeDuration: 300, completed: true, taskID: nil), nil, nil)
         #expect(youtube.volume == 1)
         #expect(youtube.isPlaying)
     }

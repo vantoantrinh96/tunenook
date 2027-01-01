@@ -280,7 +280,8 @@ struct SnapshotCaptureTests {
         let baseline = try DeviceSnapshot.decode(merged.encoded())
 
         let clock = FakeClock()
-        let engine = TimerEngine(clock: { clock.now }, settings: { TimerSettings() })
+        let engines = TestEngines()
+        let engine = try engines.make { clock.now }
         try SnapshotApplier(context: context, defaults: defaults, goalStore: goalStore, rewards: rewards,
                             engine: engine, radioIsStopped: { true },
                             setRadioStation: { _ in Issue.record("radio station is unchanged") },

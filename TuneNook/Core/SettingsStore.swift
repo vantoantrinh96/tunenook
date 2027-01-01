@@ -90,6 +90,23 @@ final class SettingsStore {
             })
     }
 
+    /// For the controls of the goal, which go back to the old one as with `binding` if it is refused.
+    var goalBinding: Binding<DailyGoal> {
+        Binding(
+            get: {
+                _ = self.refusals
+                return self.goal
+            },
+            set: { goal in
+                do {
+                    try self.setGoal(goal)
+                } catch {
+                    DiagnosticLog.write(.system, "store: could not save the goal: \(error)")
+                    self.refusals += 1
+                }
+            })
+    }
+
     /// Sets the goal from today on. Whether past days met theirs never changes.
     func setGoal(_ goal: DailyGoal) throws(CoreStoreError) {
         try store.setGoal(goal, now: clock())
@@ -138,6 +155,21 @@ final class SettingsStore {
     private func show<Value: Equatable>(_ value: Value, in property: ReferenceWritableKeyPath<SettingsStore, Value>) {
         if self[keyPath: property] != value { self[keyPath: property] = value }
     }
+}
+
+// The settings as the parts of the app use them together.
+extension SettingsStore {
+    var timer: TimerSettings {
+        TimerSettings(
+            focusMinutes: focusMinutes, shortBreakMinutes: shortBreakMinutes, longBreakMinutes: longBreakMinutes,
+            // An import may bring any number, and this one is divided by.
+            longBreakInterval: max(1, longBreakInterval),
+            autoStartBreaks: autoStartBreaks, autoStartFocus: autoStartFocus)
+    }
+
+    var musicRules: MusicRules { MusicRules(breakAction: breakAction, breakStationID: breakStationID) }
+
+    var awayPolicy: AwayPolicy { AwayPolicy(pauseOnLock: pauseOnLock, idleMinutes: idleMinutes) }
 }
 
 // The menu bar icon is not in the list: `selectIcon` changes it.

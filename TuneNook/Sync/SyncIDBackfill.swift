@@ -5,7 +5,6 @@ import SwiftData
 /// apply identically to every migrated row. Give every duplicate a fresh ID, keeping the oldest.
 enum SyncIDBackfill {
     /// Returns how many rows received a new ID.
-    @MainActor
     static func run(in context: ModelContext) throws -> Int {
         var changed = 0
         changed += dedupe(try context.fetch(FetchDescriptor<Topic>(sortBy: [SortDescriptor(\.createdAt)])),

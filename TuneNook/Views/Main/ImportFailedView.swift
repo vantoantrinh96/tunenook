@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shown instead of the app while the data of the earlier version can't be taken over.
+/// Shown instead of the app while it can't start with the user's data.
 struct ImportFailedView: View {
     let failure: ImportFailure
     var onRetry: () -> Void
@@ -8,7 +8,7 @@ struct ImportFailedView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("TuneNook couldn't move your data to its new format", systemImage: "exclamationmark.triangle")
+            Label(failure.title, systemImage: "exclamationmark.triangle")
                 .font(.headline)
             Text(failure.explanation)
             Text(failure.nextStep)

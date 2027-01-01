@@ -145,4 +145,24 @@ struct ProgressStoreTests {
         #expect(progress.estimateReport(.all).overall.tasks == 1)
         #expect(progress.progress == summary)
     }
+    /// Without any notice, as when a view is drawn again.
+    @Test func aReadThatFailedIsTriedAgainByTheNextView() throws {
+        let (heatmap, report, now) = (FirstCall(), FirstCall(), clock.now)
+        let temporary = try TemporaryStore(now: now, hooks: CoreStore.Hooks(didRead: { _, what throws(CoreStoreError) in
+            let fail = { () throws(CoreStoreError) in throw CoreStoreError.busy }
+            if what == "the heatmap" { try heatmap(fail) }
+            if what == "the estimate report" { try report(fail) }
+        }))
+        let store = temporary.store
+        let topic = try store.addTopic(name: "Work", colorHex: "#E5533D", now: now)
+        let task = try store.addTask(title: "Write", estimatedSessions: 3, topicID: topic.id, deadline: nil, now: now)
+        _ = try store.timerStart(taskID: task.id, now: now.addingTimeInterval(-1500))
+        _ = try store.timerTick(now: now)
+        _ = try store.setTaskDone(task.id, true, now: now)
+        let progress = ProgressStore(store: store, clock: { now })
+        #expect(progress.heatmap(weeks: 2).isEmpty)
+        #expect(!progress.heatmap(weeks: 2).isEmpty)
+        #expect(progress.estimateReport(.all) == EstimateAccuracy())
+        #expect(progress.estimateReport(.all).overall.tasks == 1)
+    }
 }

@@ -27,6 +27,7 @@ final class SyncTestMac {
     let defaults: UserDefaults
     let goalStore: GoalStore
     let rewards: RewardStore
+    let engines = TestEngines()
     let engine: TimerEngine
     let baselineURL: URL
     let controller: SyncController
@@ -46,7 +47,7 @@ final class SyncTestMac {
         goalStore = GoalStore(defaults: defaults)
         rewards = RewardStore(defaults: defaults)
         let settings = TimerSettings(autoStartBreaks: false, autoStartFocus: false)
-        engine = TimerEngine(clock: { clock.now }, settings: { settings })
+        engine = try engines.make(settings) { clock.now }
         self.baselineURL = baselineURL
         let radio = self.radio
         let notices = self.notices

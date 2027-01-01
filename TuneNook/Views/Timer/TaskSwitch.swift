@@ -3,8 +3,9 @@ import SwiftUI
 /// A task change that needs the user's OK because it resets a focus session in progress.
 struct TaskSwitch: Identifiable {
     let id = UUID()
-    let from: TodoTask
-    let to: TodoTask
+    /// The title of the task in progress.
+    let from: String
+    let to: TimerTask
     let remaining: TimeInterval
 }
 
@@ -12,9 +13,9 @@ extension TimerEngine {
     /// Switches straight away when nothing is at stake; otherwise returns the switch to confirm.
     /// - Parameter startNow: whether a free switch also starts focus. A confirmed switch always does,
     ///   so the user keeps focusing on the new task.
-    func requestSwitch(to task: TodoTask, startNow: Bool) -> TaskSwitch? {
-        if isTaskLocked, let current = currentTask, current != task {
-            return TaskSwitch(from: current, to: task, remaining: remaining)
+    func requestSwitch(to task: TimerTask, startNow: Bool) -> TaskSwitch? {
+        if isTaskLocked, currentTaskID != task.id {
+            return TaskSwitch(from: currentTaskTitle ?? "", to: task, remaining: remaining)
         }
         if startNow {
             startFocus(on: task)
@@ -56,7 +57,7 @@ extension View {
 private func message(for change: TaskSwitch) -> String {
     let next = "The timer restarts with a new focus session on “\(change.to.title)”."
     return """
-    A focus session on “\(change.from.title)” is in progress (\(change.remaining.clockString) left). \
+    A focus session on “\(change.from)” is in progress (\(change.remaining.clockString) left). \
     Switching tasks resets the timer, and this session won't count toward the task or your daily goal. \(next)
     """
 }

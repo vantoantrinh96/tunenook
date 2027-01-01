@@ -3,7 +3,7 @@ import SwiftUI
 
 struct MenuBarLabel: View {
     let engine: TimerEngine
-    let rewards: RewardStore
+    let settings: SettingsStore
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -17,7 +17,7 @@ struct MenuBarLabel: View {
                 Text(activeText)
             }
         } else {
-            Image(systemName: rewards.selectedIcon.symbol)
+            Image(systemName: settings.rewardState.selectedIcon.symbol)
         }
     }
 
@@ -27,7 +27,7 @@ struct MenuBarLabel: View {
 
     private func renderedActiveLabel() -> NSImage? {
         let content = HStack(spacing: 4) {
-            Image(systemName: engine.phase.isBreak ? "cup.and.saucer.fill" : rewards.selectedIcon.symbol)
+            Image(systemName: engine.phase.isBreak ? "cup.and.saucer.fill" : settings.rewardState.selectedIcon.symbol)
             Text(activeText)
                 .monospacedDigit()
         }

@@ -6,7 +6,6 @@ import SwiftData
 ///
 /// Only ever read from a copy. Opening the original would change it: SQLite writes to its `-shm` file even
 /// for a reader, and a store from before 0.10 opens only if SwiftData may bring it up to date.
-@MainActor
 enum LegacyStore {
     /// What SwiftData finds in the store, each `syncID` once.
     struct Rows {

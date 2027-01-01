@@ -100,9 +100,9 @@ struct TopicChips: View {
     }
 
     private func delete(_ topic: Topic) {
-        if let current = engine.currentTask, current.topic == topic {
+        if topic.tasks.contains(where: { $0.syncID == engine.currentTaskID }) {
             engine.abandon()
-            engine.currentTask = nil
+            engine.setCurrentTask(nil)
         }
         if filter == .topic(topic) { filter = .all }
         context.delete(topic)

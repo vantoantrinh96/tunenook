@@ -20,6 +20,9 @@ final class ProgressStore {
     private var reportVersion = 0
     @ObservationIgnored private var heatmaps: [Int: [HeatmapDay]] = [:]
     @ObservationIgnored private var reports: [EstimateRange: EstimateAccuracy] = [:]
+    /// What a view asked for and could not be read. The next notice tries again, and so does the next view.
+    @ObservationIgnored private var failedHeatmaps: Set<Int> = []
+    @ObservationIgnored private var failedReports: Set<EstimateRange> = []
 
     @ObservationIgnored private let store: CoreStore
     @ObservationIgnored private let clock: () -> Date
@@ -51,13 +54,21 @@ final class ProgressStore {
         refreshReports()
     }
 
+    /// The days and weeks the numbers are counted in.
+    var calendar: FocusCalendar {
+        FocusCalendar(calendar: store.locale.calendar, dayStartHour: dayStartHour)
+    }
+
     /// The focus days of the last `weeks` weeks up to today, the first being the first day of its week.
     func heatmap(weeks: Int) -> [HeatmapDay] {
         _ = heatmapVersion
         let weeks = min(max(weeks, 1), Self.maxHeatmapWeeks)
         if let days = heatmaps[weeks] { return days }
-        // Kept even if it could not be read, so the next notice tries again.
-        let days = readHeatmap(weeks: weeks) ?? []
+        guard let days = readHeatmap(weeks: weeks) else {
+            failedHeatmaps.insert(weeks)
+            return []
+        }
+        failedHeatmaps.remove(weeks)
         heatmaps[weeks] = days
         return days
     }
@@ -66,16 +77,16 @@ final class ProgressStore {
     func estimateReport(_ range: EstimateRange) -> EstimateAccuracy {
         _ = reportVersion
         if let report = reports[range] { return report }
-        let report = readReport(range) ?? EstimateAccuracy()
+        guard let report = readReport(range) else {
+            failedReports.insert(range)
+            return EstimateAccuracy()
+        }
+        failedReports.remove(range)
         reports[range] = report
         return report
     }
 
     // MARK: Private
-
-    private var calendar: FocusCalendar {
-        FocusCalendar(calendar: store.locale.calendar, dayStartHour: dayStartHour)
-    }
 
     private func refreshProgress() {
         let now = clock()
@@ -93,7 +104,12 @@ final class ProgressStore {
         }
         if let weeks, weeklyTotals != weeks { weeklyTotals = weeks }
 
-        let heatmaps = heatmaps.reduce(into: heatmaps) { $0[$1.key] = readHeatmap(weeks: $1.key) ?? $1.value }
+        var heatmaps = heatmaps
+        for weeks in failedHeatmaps.union(heatmaps.keys) {
+            guard let days = readHeatmap(weeks: weeks) else { continue }
+            heatmaps[weeks] = days
+            failedHeatmaps.remove(weeks)
+        }
         if self.heatmaps != heatmaps {
             self.heatmaps = heatmaps
             heatmapVersion += 1
@@ -103,7 +119,12 @@ final class ProgressStore {
     }
 
     private func refreshReports() {
-        let reports = reports.reduce(into: reports) { $0[$1.key] = readReport($1.key) ?? $1.value }
+        var reports = reports
+        for range in failedReports.union(reports.keys) {
+            guard let report = readReport(range) else { continue }
+            reports[range] = report
+            failedReports.remove(range)
+        }
         if self.reports != reports {
             self.reports = reports
             reportVersion += 1

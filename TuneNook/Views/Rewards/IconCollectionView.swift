@@ -2,19 +2,25 @@ import SwiftUI
 
 /// Every menu bar icon, with locked ones showing what earns them.
 struct IconCollectionView: View {
-    @Environment(RewardStore.self) private var rewards
+    @Environment(SettingsStore.self) private var settings
     var columns = [GridItem(.adaptive(minimum: 92), spacing: 10)]
 
     var body: some View {
+        let rewards = settings.rewardState
         LazyVGrid(columns: columns, spacing: 10) {
             ForEach(MenuBarIcon.all) { icon in
                 IconTile(
                     icon: icon,
                     unlocked: rewards.isUnlocked(icon),
-                    selected: rewards.selectedIconID == icon.id,
+                    selected: rewards.selectedID == icon.id,
                     progress: rewards.achievements
                 ) {
-                    rewards.select(icon)
+                    guard rewards.isUnlocked(icon) else { return }
+                    do {
+                        try settings.selectIcon(icon)
+                    } catch {
+                        DiagnosticLog.write(.system, "store: could not save the icon: \(error)")
+                    }
                 }
             }
         }
