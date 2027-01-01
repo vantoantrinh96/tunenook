@@ -744,6 +744,12 @@ impl Core {
     pub fn timer_tick(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         Ok(self.inner.timer_tick(now_ms)?.into())
     }
+
+    /// Saves the phase that has ended and leaves the timer idle, whatever starts by itself. For when a
+    /// tick could not save it.
+    pub fn timer_finish_phase(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
+        Ok(self.inner.timer_finish_phase(now_ms)?.into())
+    }
 }
 
 #[cfg(test)]

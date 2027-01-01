@@ -77,3 +77,16 @@ impl From<rusqlite::Error> for CoreError {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The app looks for this name to tell the user.
+    #[test]
+    fn a_full_disk_is_named() {
+        let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
+        let error = CoreError::from(rusqlite::Error::SqliteFailure(full, None));
+        assert!(matches!(error, CoreError::Database { reason } if reason.starts_with("DiskFull ")));
+    }
+}

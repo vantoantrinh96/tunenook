@@ -173,6 +173,15 @@ impl Core {
             |_, timer, settings| Ok(timer.tick(settings, now_ms)),
         )
     }
+
+    /// Saves the phase that has ended and leaves the timer idle, whatever starts by itself. For when a
+    /// tick could not save it: the phases that would have followed never ran for the user. Does nothing
+    /// if no phase has ended by `now_ms`.
+    pub fn timer_finish_phase(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
+        self.run_timer(now_ms, |_, timer, settings| {
+            Ok(timer.finish_phase(settings, now_ms))
+        })
+    }
 }
 
 /// Saves the sessions that ended, one after the other, as each is part of what the next one's
@@ -538,6 +547,49 @@ mod tests {
         other.execute_batch("ROLLBACK").unwrap();
         f.core.timer_tick(START + FOCUS + 1).unwrap();
         assert_eq!(patience(), 5_000);
+        assert_eq!(f.sessions().len(), 1);
+    }
+
+    #[test]
+    fn a_phase_saved_late_is_the_only_one() {
+        let f = Fixture::new();
+        f.set(SettingKey::AutoStartBreaks, SettingValue::Bool(true));
+        f.set(SettingKey::AutoStartFocus, SettingValue::Bool(true));
+        f.core.timer_start(Some(&f.task), START).unwrap();
+        // Not over yet, so there is nothing to save.
+        assert!(
+            f.core
+                .timer_finish_phase(START + 1)
+                .unwrap()
+                .events
+                .is_empty()
+        );
+        assert_ne!(f.core.timer_state().status, TimerStatus::Idle);
+        let other = f.place.raw();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(f.core.timer_tick(START + FOCUS).is_err());
+        other.execute_batch("ROLLBACK").unwrap();
+
+        let now = START + FOCUS + 91 * MINUTE;
+        let outcome = f.core.timer_finish_phase(now).unwrap();
+        assert!(matches!(
+            outcome.events.as_slice(),
+            [TimerEvent::SessionEnded {
+                record: SessionRecord { ended_at_ms, active_ms: FOCUS, completed: true, .. },
+                follow_up: Some(_),
+            }] if *ended_at_ms == START + FOCUS
+        ));
+        assert_eq!(outcome.state.status, TimerStatus::Idle);
+        assert_eq!(outcome.state.phase, SessionKind::ShortBreak);
+        assert_eq!(outcome.state.completed_focus_count, 1);
+        f.core.timer_tick(now + 91 * MINUTE).unwrap();
+        assert!(
+            f.core
+                .timer_finish_phase(now + 91 * MINUTE)
+                .unwrap()
+                .events
+                .is_empty()
+        );
         assert_eq!(f.sessions().len(), 1);
     }
 
