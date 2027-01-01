@@ -104,9 +104,12 @@ Work on a branch, push it and open a pull request into `main`. A ruleset enforce
 
 [CI](.github/workflows/ci.yml) runs on every pull request into `main` and again after the merge:
 
-1. **Security scan** (Linux): [Gitleaks](https://github.com/gitleaks/gitleaks) checks the whole git history for secrets, and [Semgrep](https://semgrep.dev) checks the code with the Swift, Rust, secrets and GitHub Actions rule packs, and [cargo-audit](https://github.com/rustsec/rustsec) checks `core/Cargo.lock` for known vulnerabilities.
+1. **Security scan** (Linux):
+   - [Gitleaks](https://github.com/gitleaks/gitleaks) checks the whole git history for secrets.
+   - [Semgrep](https://semgrep.dev) checks the code with the Swift, Rust, secrets and GitHub Actions rule packs.
+   - [cargo-audit](https://github.com/rustsec/rustsec) checks `core/Cargo.lock` for known vulnerabilities.
 2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy and runs its tests.
-3. **Test** (macOS, runs only if both pass): builds the core, generates the project with XcodeGen and runs the test suite.
+3. **Test** (macOS): fails when Security scan or Core fails. Otherwise it builds the core, generates the project with XcodeGen and runs the test suite.
 
 ### Versioning
 

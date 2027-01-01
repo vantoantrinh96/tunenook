@@ -83,18 +83,24 @@ jobs:
 
       - name: Lint
         # --all-features also lints the bindgen binary, which is behind the "cli" feature.
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test -p tunenook-core -p tunenook-ffi
+        run: cargo test --locked -p tunenook-core -p tunenook-ffi
 
   test:
     name: Test
-    # Waits for "Core" too, so the required check "Test" also gates on it.
+    # GitHub counts a skipped required check as passed. So this job runs even when an earlier
+    # one failed, and its first step fails it: that is how "Test" also gates on "Core".
     needs: [security, core]
+    if: ${{ always() }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
+      - name: Require the earlier jobs
+        if: needs.security.result != 'success' || needs.core.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Show Xcode
