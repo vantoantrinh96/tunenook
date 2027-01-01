@@ -547,6 +547,7 @@ mod tests {
 
     use super::*;
     use crate::core::{SettingKey, SyncedSettings};
+    use crate::store::DISTANT_PAST_MS;
     use crate::store::testing::Place;
 
     const TOPIC: &str = "00000000-0000-4000-8000-00000000000A";
@@ -815,6 +816,48 @@ mod tests {
         assert!(json.contains(r#""exportedAt":"2023-11-14T22:13:20.123Z""#));
         let back = DeviceSnapshot::decode(json.as_bytes()).unwrap();
         assert_eq!(back.exported_at_ms, 1_700_000_000_123);
+    }
+
+    /// A setting nobody has chosen, as an older Mac writes it.
+    const NEVER_CHOSEN: &str = concat!(
+        r#""timer.focusMinutes":{"meta":{"deleted":false,"#,
+        r#""modifiedAt":"0001-01-01T00:00:00.000Z","modifiedBy":"A"},"value":25}"#
+    );
+
+    fn with_never_chosen() -> DeviceSnapshot {
+        let setting = SyncSetting {
+            value: SyncValue::Int(25),
+            meta: meta(DISTANT_PAST_MS, "A"),
+        };
+        DeviceSnapshot {
+            settings: BTreeMap::from([("timer.focusMinutes".to_owned(), setting)]),
+            ..sample()
+        }
+    }
+
+    #[test]
+    fn the_distant_past_is_written_as_swift_writes_it() {
+        let json = text(&with_never_chosen());
+        assert!(json.contains(NEVER_CHOSEN), "{json}");
+    }
+
+    #[test]
+    fn the_distant_past_is_read_back_as_the_stamp_of_a_new_store() {
+        let json = text(&DeviceSnapshot {
+            settings: BTreeMap::new(),
+            ..sample()
+        })
+        .replace(
+            "\"settings\":{}",
+            &format!("\"settings\":{{{NEVER_CHOSEN}}}"),
+        );
+        assert!(json.contains(NEVER_CHOSEN));
+        let back = DeviceSnapshot::decode(json.as_bytes()).unwrap();
+        let read = &back.settings["timer.focusMinutes"].meta;
+        assert_eq!(read.modified_at_ms, DISTANT_PAST_MS);
+        // So neither wins over the other on time alone.
+        let ours = meta(DISTANT_PAST_MS, "A");
+        assert!(!ours.wins_over(read) && !read.wins_over(&ours));
     }
 
     #[test]

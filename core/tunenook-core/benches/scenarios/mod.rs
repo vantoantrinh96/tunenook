@@ -1,5 +1,5 @@
-//! What `benches/store.rs` and `benches/sync.rs` measure and `tests/budgets.rs` holds to its budget: the store's calls on
-//! ten years of data.
+//! What `benches/store.rs` and `benches/sync.rs` measure and `tests/budgets.rs` holds to its budget:
+//! the store's calls on ten years of data.
 //!
 //! Each scenario starts from the original store, whichever ran before it: `Original::restore` is
 //! part of the untimed setup of its first run. The store then keeps its size and shape however often

@@ -29,9 +29,10 @@ use crate::error::CoreError;
 #[cfg(any(test, feature = "testkit"))]
 pub(crate) use resolve::resolve;
 
-/// 0001-01-01T00:00:00Z, Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which
-/// any real change beats.
-pub(crate) const DISTANT_PAST_MS: i64 = -62_135_596_800_000;
+/// Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which any real change beats.
+/// It is 1 January of the year 1 in the Julian calendar, which Foundation's formatter uses for dates
+/// that old, and two days before the 1 January that counting back in the Gregorian one gives.
+pub(crate) const DISTANT_PAST_MS: i64 = -62_135_769_600_000;
 
 /// How long a statement waits for another connection's lock before it fails as `Busy`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -572,7 +573,7 @@ mod tests {
             "timer.longBreakMinutes 15",
             "timer.shortBreakMinutes 5",
         ]
-        .map(|setting| format!("{setting} -62135596800000 {DEVICE} 0"));
+        .map(|setting| format!("{setting} -62135769600000 {DEVICE} 0"));
         assert_eq!(settings, expected);
         assert_eq!(icons(&core), ["note"]);
         core.read(|c| {

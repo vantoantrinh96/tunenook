@@ -34,6 +34,104 @@
 //!   none, deadline = percent(30) ? time : none. 2,000 sessions: task = percent(70) ? between(0, 799)
 //!   : none, `id()`, stamp, pick(focus, shortBreak, longBreak), start, end, active = between(0,
 //!   3000000) ms, completed = percent(90).
+//!
+//! This test does all of that. Put it in `TuneNookTests`, run `xcodegen generate` and then only this
+//! test with `xcodebuild test`. It checks the numbered files and writes the others to the folder it
+//! prints. On another macOS, what differs there is what that version does differently.
+//!
+//! ```swift
+//! import Foundation
+//! import Testing
+//! @testable import TuneNook
+//!
+//! @Test func snapshotGolden() throws {
+//!     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+//!     let golden = root.appendingPathComponent("core/tunenook-core/tests/golden/snapshots")
+//!     let out = FileManager.default.temporaryDirectory.appendingPathComponent("snapshot-golden")
+//!     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+//!     print("GOLDEN", out.path, ProcessInfo.processInfo.operatingSystemVersionString)
+//!
+//!     func read<T>(_ name: String) throws -> T {
+//!         let data = try Data(contentsOf: golden.appendingPathComponent(name))
+//!         return try #require(try JSONSerialization.jsonObject(with: data) as? T)
+//!     }
+//!     func write(_ object: Any, _ name: String) throws {
+//!         let options: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+//!         let data = try JSONSerialization.data(withJSONObject: object, options: options)
+//!         try (data + Data("\n".utf8)).write(to: out.appendingPathComponent(name))
+//!     }
+//!     func text(_ snapshot: DeviceSnapshot) throws -> String {
+//!         String(decoding: try snapshot.encoded(), as: UTF8.self)
+//!     }
+//!     func part(_ text: String, after key: String, upTo end: Character) -> String {
+//!         String(text[text.range(of: key)!.upperBound...].prefix { $0 != end })
+//!     }
+//!     func exported(_ text: String) -> String { part(text, after: #""exportedAt":""#, upTo: "\"") }
+//!
+//!     let names = try FileManager.default.contentsOfDirectory(atPath: golden.path)
+//!     for name in names.sorted() where name.first!.isNumber {
+//!         let data = try Data(contentsOf: golden.appendingPathComponent(name))
+//!         #expect(try DeviceSnapshot.decode(data).encoded() == data, "\(name)")
+//!     }
+//!
+//!     var cases: [[String: Any]] = try read("decoding.json")
+//!     for i in cases.indices {
+//!         (cases[i]["output"], cases[i]["error"]) = (nil, nil)
+//!         var data = Data((cases[i]["input"] as? String ?? "").utf8)
+//!         if let hex = (cases[i]["inputHex"] as? String).map(Array.init) {
+//!             data = Data(stride(from: 0, to: hex.count, by: 2).map { UInt8(String(hex[$0...$0 + 1]), radix: 16)! })
+//!         }
+//!         do { cases[i]["output"] = try text(DeviceSnapshot.decode(data)) } catch {
+//!             let (kind, context) = switch error as! DecodingError {
+//!             case .typeMismatch(_, let c): ("typeMismatch", c)
+//!             case .valueNotFound(_, let c): ("valueNotFound", c)
+//!             case .keyNotFound(_, let c): ("keyNotFound", c)
+//!             case .dataCorrupted(let c): ("dataCorrupted", c)
+//!             @unknown default: fatalError()
+//!             }
+//!             let cause = (context.underlyingError as NSError?)?.userInfo[NSDebugDescriptionErrorKey] as? String
+//!             cases[i]["error"] = "\(kind): \(cause ?? context.debugDescription)"
+//!         }
+//!     }
+//!     try write(cases, "decoding.json")
+//!
+//!     var empty = DeviceSnapshot.empty(deviceID: "d", deviceName: "n")
+//!     var doubles: [[String: Any]] = try read("doubles.json")
+//!     for i in doubles.indices {
+//!         let value = Double(bitPattern: UInt64(doubles[i]["bits"] as! String, radix: 16)!)
+//!         let meta = SyncMeta(modifiedAt: .distantPast, modifiedBy: "A", deleted: false)
+//!         empty.sessions = [SyncSession(
+//!             id: UUID(), meta: meta, kind: "focus", startedAt: .distantPast, endedAt: .distantPast,
+//!             activeSeconds: value, completed: true, taskID: nil)]
+//!         doubles[i]["text"] = part(try text(empty), after: #""activeSeconds":"#, upTo: ",")
+//!     }
+//!     try write(doubles, "doubles.json")
+//!     empty.sessions = []
+//!
+//!     var dates: [String: [[String: Any]]] = try read("dates.json")
+//!     for i in dates["written"]!.indices {
+//!         let ms = (dates["written"]![i]["ms"] as! NSNumber).int64Value
+//!         empty.exportedAt = Date(timeIntervalSince1970: Double(ms) / 1000)
+//!         dates["written"]![i]["text"] = exported(try text(empty))
+//!     }
+//!     for i in dates["rounded"]!.indices {
+//!         let seconds = (dates["rounded"]![i]["seconds"] as! NSNumber).doubleValue
+//!         empty.exportedAt = Date(timeIntervalSince1970: seconds)
+//!         dates["rounded"]![i]["text"] = exported(try text(empty))
+//!     }
+//!     empty.exportedAt = Date(timeIntervalSince1970: 0)
+//!     let file = try text(empty)
+//!     for i in dates["read"]!.indices {
+//!         let input = dates["read"]![i]["input"] as! String
+//!         let quoted = try JSONSerialization.data(withJSONObject: input, options: .fragmentsAllowed)
+//!         let changed = file.replacingOccurrences(
+//!             of: #""1970-01-01T00:00:00.000Z""#, with: String(decoding: quoted, as: UTF8.self))
+//!         let snapshot = try? DeviceSnapshot.decode(Data(changed.utf8))
+//!         dates["read"]![i]["text"] = try snapshot.map { exported(try text($0)) } ?? NSNull()
+//!     }
+//!     try write(dates, "dates.json")
+//! }
+//! ```
 
 #![allow(
     clippy::unwrap_used,
@@ -215,7 +313,11 @@ fn reads_and_refuses_what_swift_does() {
         let ours = DeviceSnapshot::decode(&case.bytes());
         let name = &case.name;
         match (ours, case.output, case.error) {
-            (Ok(_), None, Some(_)) if name == ZERO_ONLY_THE_CORE_READS => {}
+            (ours, None, Some(_)) if name == ZERO_ONLY_THE_CORE_READS => {
+                let ours = ours.expect(name);
+                assert_eq!(ours.sessions.len(), 1);
+                assert_eq!(ours.sessions[0].active_seconds.to_bits(), 0);
+            }
             (Ok(ours), Some(swift), None) if name == ORDER_ONLY_THE_CORE_KNOWS => {
                 assert!(swift.ends_with("[\"\u{C5}1\",\"\u{212B}\"]}"));
                 let ours = String::from_utf8(ours.encode().unwrap()).unwrap();
