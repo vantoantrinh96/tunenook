@@ -10,6 +10,8 @@
     )
 )]
 
+mod music;
+
 uniffi::setup_scaffolding!();
 
 /// The version of the core that is linked into the app.

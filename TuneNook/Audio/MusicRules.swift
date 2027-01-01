@@ -1,3 +1,4 @@
+import CoreBindings
 import Foundation
 
 /// What the radio should do as the timer moves between phases.
@@ -21,7 +22,7 @@ struct MusicRules: Equatable, Sendable {
     var breakAction: BreakAction = .lowerVolume
     var breakStationID: String?
 
-    static let breakVolume: Float = 0.3
+    static let breakVolume: Float = CoreBindings.breakVolume()
 
     enum Key {
         static let breakAction = "music.breakAction"
@@ -70,31 +71,14 @@ extension MusicRules {
     ///   Rules never start music the user didn't have on.
     ///   - focusStationID: the station picked in the radio panel.
     func command(for moment: MusicMoment, playing: Bool, suspended: Bool, focusStationID: String) -> MusicCommand {
-        let musicActive = playing || suspended
-        let focusPlay = MusicCommand.play(stationID: focusStationID, volume: 1)
-        switch moment {
-        case .focus:
-            return musicActive ? focusPlay : .leaveAlone
-        case .focusReady:
-            // A paused break was skipped: the timer is idle, so the music stays off.
-            if playing { return focusPlay }
-            return suspended ? .stop : .leaveAlone
-        case .breakTime:
-            guard musicActive else { return .leaveAlone }
-            switch breakAction {
-            case .keepPlaying:
-                return focusPlay
-            case .lowerVolume:
-                return .play(stationID: focusStationID, volume: Self.breakVolume)
-            case .stop:
-                return .stop
-            case .switchStation:
-                return .play(stationID: breakStationID ?? focusStationID, volume: 1)
-            }
-        case .paused:
-            return playing ? .suspend : .leaveAlone
-        case .stopped:
-            return musicActive ? .stop : .leaveAlone
+        let command = radioCommand(
+            moment: moment.core, playing: playing, suspended: suspended, breakAction: breakAction.core,
+            breakStationId: breakStationID, focusStationId: focusStationID)
+        return switch command {
+        case .leaveAlone: .leaveAlone
+        case .play(let stationID, let volume): .play(stationID: stationID, volume: volume)
+        case .suspend: .suspend
+        case .stop: .stop
         }
     }
 }
@@ -120,31 +104,37 @@ enum YouTubeMusicRules {
     static func command(
         for moment: MusicMoment, playing: Bool, suspended: Bool, breakAction: MusicRules.BreakAction
     ) -> YouTubeMusicCommand {
-        switch moment {
-        case .focus:
-            if suspended { return .resume(volume: 1) }
-            // Back from a quieter break.
-            return playing ? .setVolume(1) : .leaveAlone
-        case .breakTime:
-            let volume: Float
-            switch breakAction {
-            case .keepPlaying: volume = 1
-            case .lowerVolume: volume = MusicRules.breakVolume
-            case .stop, .switchStation:
-                // A break resumed from a pause arrives suspended; a break that starts arrives playing.
-                if suspended { return .resume(volume: 1) }
-                return playing ? .pause : .leaveAlone
-            }
-            if suspended { return .resume(volume: volume) }
-            return playing ? .setVolume(volume) : .leaveAlone
-        case .focusReady:
-            // A paused break was skipped: the timer is idle, so the music stays off.
-            if suspended { return .pause }
-            return playing ? .setVolume(1) : .leaveAlone
-        case .paused:
-            return playing ? .suspend : .leaveAlone
-        case .stopped:
-            return playing || suspended ? .pause : .leaveAlone
+        let command = youtubeCommand(
+            moment: moment.core, playing: playing, suspended: suspended, breakAction: breakAction.core)
+        return switch command {
+        case .leaveAlone: .leaveAlone
+        case .pause: .pause
+        case .suspend: .suspend
+        case .resume(let volume): .resume(volume: volume)
+        case .setVolume(let volume): .setVolume(volume)
+        }
+    }
+}
+
+private extension MusicMoment {
+    var core: CoreBindings.MusicMoment {
+        switch self {
+        case .focus: .focus
+        case .breakTime: .breakTime
+        case .focusReady: .focusReady
+        case .paused: .paused
+        case .stopped: .stopped
+        }
+    }
+}
+
+private extension MusicRules.BreakAction {
+    var core: CoreBindings.BreakAction {
+        switch self {
+        case .keepPlaying: .keepPlaying
+        case .lowerVolume: .lowerVolume
+        case .stop: .stop
+        case .switchStation: .switchStation
         }
     }
 }
