@@ -100,7 +100,7 @@ struct StationIcon: View {
     private var color: Color {
         // Not hashValue, which changes on every launch.
         let sum = station.id.unicodeScalars.reduce(0) { $0 &* 31 &+ Int($1.value) }
-        return Color(hex: Topic.palette[abs(sum % Topic.palette.count)])
+        return Color(hex: TopicPalette.colors[abs(sum % TopicPalette.colors.count)])
     }
 }
 
