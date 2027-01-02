@@ -334,14 +334,14 @@ fn are_as_last_file<R: Record>(rows: &[R], journal: &Published<R>, published: &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{Core, Goal, GoalKind};
+    use crate::core::{Core, Goal, GoalKind, SessionFilter, SessionRow};
     use crate::store::testing::{Place, add_task, assert_resolved, listen};
     use crate::sync::testing::{
         DAY, T0, dump, goal, gone, input, meta, run, session, setting, snapshot, sync, task, topic,
         uuid,
     };
-    use crate::sync::{SyncEffect, SyncGoal, SyncTask, SyncTopic};
-    use crate::timer::TimerStatus;
+    use crate::sync::{SyncEffect, SyncGoal, SyncSession, SyncTask, SyncTopic};
+    use crate::timer::{SessionKind, TimerStatus};
     use SyncValue::{Int, Null, Text};
 
     /// The other Mac's file `ms` after `T0`.
@@ -405,14 +405,43 @@ mod tests {
                 deadline_ms: Some(T0 + DAY),
                 ..task(&task_id, Some(&topic_id), meta(0, "B"))
             }],
-            sessions: vec![session(&uuid("c"), Some(&task_id), meta(0, "B"))],
+            sessions: vec![SyncSession {
+                kind: "shortBreak".to_owned(),
+                started_at_ms: T0,
+                ended_at_ms: T0 + 300_000,
+                active_seconds: 290.5,
+                ..session(&uuid("c"), Some(&task_id), meta(0, "B"))
+            }],
             ..other(0)
         };
         let heard = listen(&core);
         sync(&core, &[&file], T0);
         assert_eq!(heard.take(), [[Area::Topics, Area::Tasks, Area::Sessions]]);
+        let all = SessionFilter {
+            from_ms: i64::MIN,
+            to_ms: i64::MAX,
+            kind: None,
+            task_id: None,
+            topic_id: None,
+            completed: None,
+        };
+        let page = core.sessions_page(all, 0, 10).unwrap();
+        let expected = SessionRow {
+            id: uuid("c"),
+            kind: SessionKind::ShortBreak,
+            started_at_ms: T0,
+            ended_at_ms: T0 + 300_000,
+            active_seconds: 290.5,
+            completed: true,
+            task_id: Some(task_id.clone()),
+            task_title: Some(file.tasks[0].title.clone()),
+            topic_id: Some(topic_id.clone()),
+            topic_name: Some("T".to_owned()),
+        };
+        assert_eq!(page.rows, [expected]);
         let task = core.task(&task_id, T0).unwrap().unwrap();
-        assert_eq!((&task.topic_id, task.actual_sessions), (&topic_id, 1));
+        // A break is none of the task's sessions.
+        assert_eq!((&task.topic_id, task.actual_sessions), (&topic_id, 0));
         assert!(task.is_done && task.estimated_sessions == 3);
         assert_eq!(task.completed_at_ms, Some(T0 + 60_000));
         assert_eq!(task.deadline_ms, Some(T0 + DAY));
