@@ -4,7 +4,7 @@ import Foundation
 /// Hands everything the earlier version keeps to the core: its store, its defaults and the file of its
 /// last sync pass. None of them is changed.
 ///
-/// Each value is read as that version's `SnapshotCapture` reads it; what becomes of it is up to the core.
+/// Each value is read as that version read it for a sync pass; what becomes of it is up to the core.
 enum LegacyImporter {
     /// The topic of tasks that have none, named as the task list shows them.
     static let noTopicName = "No topic"
