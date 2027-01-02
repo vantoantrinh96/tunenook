@@ -80,7 +80,7 @@ impl Locale {
     }
 
     /// How many dates lie between two instants, negative if `end_ms` is the earlier one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the stats to come"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "the app labels days in Swift"))]
     pub(crate) fn dates_between(&self, start_ms: i64, end_ms: i64) -> i64 {
         let days = self.zoned(start_ms).date().until(self.zoned(end_ms).date());
         // A span of two dates is in days.

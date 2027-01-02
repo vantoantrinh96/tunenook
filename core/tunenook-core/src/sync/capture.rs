@@ -346,7 +346,9 @@ mod tests {
     use super::*;
     use crate::core::{Core, NewTask, TaskPatch};
     use crate::store::testing::{DEVICE, Place, add_task, visible};
-    use crate::sync::testing::{DAY, T0, gone, meta, session, snapshot, sync, task, topic, uuid};
+    use crate::sync::testing::{
+        DAY, T0, goal, gone, meta, session, setting, snapshot, sync, task, topic, uuid,
+    };
 
     const T1: i64 = T0 + 60_000;
     const T2: i64 = T0 + 120_000;
@@ -527,8 +529,8 @@ mod tests {
         assert_eq!(file.goals[1], tombstone);
     }
 
-    /// held_back_task_is_carried, tombstones_in_baseline_are_carried and
-    /// capture_after_apply_is_unchanged.
+    /// held_back_task_is_carried, tombstones_in_baseline_are_carried and, for topics, tasks and
+    /// sessions, capture_after_apply_is_unchanged.
     #[test]
     fn what_the_views_do_not_show_is_carried() {
         let place = Place::new();
@@ -576,6 +578,63 @@ mod tests {
         rename("u");
         rename("t");
         assert_eq!(sync(&core, &[], T2), first);
+    }
+
+    /// The case of that name in `SnapshotCaptureTests.swift`, for what the test above leaves out:
+    /// settings, goals, icons, a finished task with a deadline, and a task that never had a topic
+    /// (`topicless_task_session_is_not_restamped`).
+    #[test]
+    fn capture_after_apply_is_unchanged() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let [topic_id, done, loose] = ["a1", "b1", "b2"].map(uuid);
+        let text = |value: &str| SettingValue::Text(value.to_owned());
+        let chosen = [
+            (SettingKey::FocusMinutes, SettingValue::Int(50)),
+            (SettingKey::DayStartHour, SettingValue::Int(4)),
+            (SettingKey::MenuBarIcon, text("timer")),
+            (SettingKey::BreakStationId, text("jazz")),
+        ];
+        let other = DeviceSnapshot {
+            topics: vec![topic(&topic_id, "Y", meta(0, "B"))],
+            tasks: vec![
+                SyncTask {
+                    is_done: true,
+                    completed_at_ms: Some(T1),
+                    deadline_ms: Some(T2),
+                    ..task(&done, Some(&topic_id), meta(0, "B"))
+                },
+                task(&loose, None, meta(0, "B")),
+            ],
+            sessions: vec![
+                session(&uuid("c1"), Some(&done), meta(0, "B")),
+                SyncSession {
+                    active_seconds: 1_400.5,
+                    completed: false,
+                    ..session(&uuid("c2"), Some(&loose), meta(0, "B"))
+                },
+            ],
+            settings: chosen
+                .map(|(key, value)| (key.name().to_owned(), setting(value, meta(0, "B"))))
+                .into(),
+            goals: vec![goal(0, "sessions", 6, meta(0, "B"))],
+            unlocked_icons: vec!["note".to_owned(), "timer".to_owned()],
+            exported_at_ms: T0,
+            ..snapshot("B")
+        };
+        // The first pass has a question if settings differ, so that one is without the other Mac.
+        sync(&core, &[], T0);
+        sync(&core, &[&other], T1);
+        // Without the other Mac's file, all of it is as that Mac wrote it.
+        let file = sync(&core, &[], T2);
+        assert_eq!(file.topics, other.topics);
+        assert_eq!(file.tasks, other.tasks);
+        assert_eq!(file.sessions, other.sessions);
+        assert_eq!(file.goals, other.goals);
+        assert_eq!(file.unlocked_icons, other.unlocked_icons);
+        for (key, setting) in &other.settings {
+            assert_eq!(&file.settings[key], setting, "{key}");
+        }
     }
 
     #[test]

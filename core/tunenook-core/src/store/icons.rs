@@ -268,4 +268,30 @@ mod tests {
             ["flame", "leaf", "note", "timer"]
         );
     }
+
+    /// The case of that name in `RewardsTests.swift`.
+    #[test]
+    fn unlocks_survive_lower_progress() {
+        let place = Place::new();
+        let core = place.open_utc();
+        for n in 0..10 {
+            insert_session(&core, &n.to_string(), None, "focus", true);
+        }
+        core.unlock_earned(NOW).unwrap();
+        let earned = core.reward_state().unwrap();
+        assert!(earned.unlocked_ids.contains(&"leaf".to_owned()));
+        core.select_icon("leaf", NOW).unwrap();
+
+        // As a sync that deletes them all.
+        core.write(|tx| {
+            tx.execute("UPDATE sessions SET deleted = 1", [])?;
+            days::forget(tx)
+        })
+        .unwrap();
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        let after = core.reward_state().unwrap();
+        assert_eq!(after.achievements.total_sessions, 0);
+        assert_eq!(after.unlocked_ids, earned.unlocked_ids);
+        assert_eq!(after.selected_id, "leaf");
+    }
 }
