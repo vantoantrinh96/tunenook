@@ -53,7 +53,25 @@ For other clients, **Copy Config** gives a JSON entry with the same URL and an `
 
 Agents can create, change and delete topics and tasks, change settings and read your sessions and progress. They can't control the timer or the radio.
 
+Topics and tasks are addressed by a UUID such as `3F2504E0-4F89-41D3-9A0C-0305E82C3301`, which stays the same across restarts and on every synced Mac. IDs an agent kept from version 0.17 or earlier are no longer found; it has to list the topics or tasks again.
+
 TuneNook must be running. The server listens on 127.0.0.1 only, so nothing off this Mac can reach it, and every request needs the token. Claude Desktop only speaks stdio, so it needs an HTTP bridge such as `mcp-remote`.
+
+## Where your data lives
+
+Everything is on your Mac, in the app's container:
+
+```
+~/Library/Containers/io.github.vantoantrinh96.tunenook/Data/Library/Application Support/
+```
+
+Topics, tasks, sessions, goals, synced settings and unlocked icons are in `tunenook.sqlite`. While the app runs, `tunenook.sqlite-wal` and `tunenook.sqlite-shm` belong to it: to back up by hand, quit TuneNook first and copy every file whose name starts with `tunenook.sqlite`. Settings of this Mac only, such as the shortcut and the MCP port, are in the app's preferences.
+
+Versions up to 0.17 kept their data in `default.store`. The first launch of a newer version copies it over once and leaves the old files as they were, as a backup:
+
+- Once TuneNook opens and shows your data, you may delete `default.store`, `default.store-wal` and `default.store-shm`, always all three together. `TuneNook/sync-baseline.json` next to them is only for the old versions too. Leave everything else.
+- Going back to an old version shows the data as it was before the update. What you changed since is not in it.
+- Updating again after that does not import again: you are back to the data of the newer version, without what you did in the old one.
 
 ## Roadmap
 
@@ -70,7 +88,7 @@ TuneNook must be running. The server listens on 127.0.0.1 only, so nothing off t
 
 ## Development
 
-Requirements: a Mac with Apple silicon (Intel is not supported), macOS 14+, Xcode 16.3+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and Rust through [rustup](https://rustup.rs), which installs the toolchain pinned in `core/rust-toolchain.toml` by itself.
+Requirements: a Mac with Apple silicon (Intel is not supported), macOS 14+, Xcode 16.3+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and Rust through [rustup](https://rustup.rs), which installs the toolchain pinned in `core/rust-toolchain.toml` by itself. SQLite is compiled in, and the versions of all Rust libraries are pinned in `core/Cargo.lock`.
 
 ```sh
 scripts/build-core.sh       # builds the Rust core and its Swift bindings into core/generated
@@ -94,6 +112,18 @@ Check the Rust core with the same format, lint and test steps as CI:
 cd core && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test
 ```
 
+The core also has time budgets, measured on ten years of made-up data, and benchmarks:
+
+```sh
+cd core
+cargo test --release -p tunenook-core --features testkit --test budgets -- --ignored --nocapture
+cargo bench -p tunenook-core --features testkit
+```
+
+After changing `core/Cargo.lock` or the toolchain, run `scripts/make-acknowledgements.py`. It writes the licenses that Settings → General → Acknowledgements shows, and CI fails if they are out of date.
+
+To start with an empty store, quit the app and delete `tunenook.sqlite` with its `-wal` and `-shm` files. The next launch imports `default.store` and the old preferences again if they are there. A build signed by Xcode shares the container above with the installed app, so take a copy first. One built with `CODE_SIGNING_ALLOWED=NO` has no sandbox and uses `~/Library/Application Support` instead. Tests never open either.
+
 The Xcode project, `Info.plist`, entitlements and everything in `core/generated` are generated and not committed, so edit `project.yml` or the Rust code instead.
 
 The app icon comes from `design/app-icon.svg`. After editing it, run `swift scripts/render-app-icon.swift` to regenerate the PNGs in `AppIcon.appiconset`.
@@ -114,7 +144,7 @@ Work on a branch, push it and open a pull request into `main`. A ruleset enforce
    - [Gitleaks](https://github.com/gitleaks/gitleaks) checks the whole git history for secrets.
    - [Semgrep](https://semgrep.dev) checks the code with the Swift, Rust, secrets and GitHub Actions rule packs.
    - [cargo-audit](https://github.com/rustsec/rustsec) checks `core/Cargo.lock` for known vulnerabilities.
-2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy, runs its tests and reports benchmark timings for information.
+2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy, checks that the acknowledgements are up to date, runs its tests and time budgets and reports benchmark timings for information.
 3. **Test** (macOS): fails when Security scan or Core fails. Otherwise it builds the core, generates the project with XcodeGen and runs the test suite.
 
 ### Versioning
@@ -140,21 +170,27 @@ Changes that only touch Markdown skip CI. `main` is protected by a GitHub rulese
 
 ```
 TuneNook/
-  App/            App entry, scenes, SessionCoordinator (timer events → data, rewards, music)
-  Core/           Swift side of the Rust core
-  Models/         SwiftData models: Topic, TodoTask, FocusSession
-  Timer/          TimerEngine (the app's view of the core's timer state machine) and TimerSettings
-  Progress/       Daily goals, focus-day calendar, streak & heatmap stats, weekly totals & estimate accuracy
+  App/            App entry and launch, scenes, SessionCoordinator (timer events → rewards, music, notifications)
+  Core/           Swift side of the Rust core: CoreStore, and the TaskStore, ProgressStore and SettingsStore views observe
+  Migration/      One-time import of the SwiftData store of 0.17 and earlier; the only code that uses SwiftData
+  Models/         How the task list is filtered and grouped, deadline choices, topic colors
+  Timer/          TimerEngine (the app's view of the core's timer) and TimerSettings
+  Progress/       Values the progress views show, and the calendar behind their labels
   Rewards/        Menu bar icons, celebrations and the overlay (the rules are in the core)
   Audio/          RadioPlayer (AVPlayer), stations and carrying out the core's music rules
-  System/         Launch at login, global shortcut, away detection
+  YouTubeMusic/   YouTube Music player, search and sign-in
+  MCP/            MCP server and its tools
+  Sync/           The shared folder and when to sync (merging is in the core)
+  System/         Launch at login, global shortcut, away detection, updates, diagnostic log
   Notifications/  Phase-end, goal and away notifications
   Views/          Menu bar menu, main window (Focus, Tasks and Progress), settings
-  Resources/      stations.json, Assets.xcassets (app icon)
-core/             Shared Rust core: tunenook-core (timer, music and reward rules) and tunenook-ffi (UniFFI bridge to Swift)
-TuneNookTests/    Timer, streak, estimate, reward and music rule tests (Swift Testing)
+  Resources/      stations.json, Acknowledgements.txt, Assets.xcassets (app icon)
+core/             Shared Rust core, a Cargo workspace
+  tunenook-core/  Data in SQLite, timer, stats, rewards, music rules, sync merge and import; no UI, no clock of its own
+  tunenook-ffi/   UniFFI bridge: what Swift can call
+TuneNookTests/    Tests of the app on the real core (Swift Testing); the rules are tested in core/
 design/           App icon source (SVG)
-scripts/          Rust core build, release versioning, disk image packaging, app icon rendering
+scripts/          Rust core build, acknowledgements, release versioning, disk image packaging, app icon rendering
 ```
 
-Streaks and the heatmap are derived from `FocusSession` rows, so there is a single source of truth. Goal changes are stored as a history, so raising the goal today never rewrites past days.
+Streaks and the heatmap are derived from the saved sessions, so there is a single source of truth. Goal changes are stored as a history, so raising the goal today never rewrites past days.
