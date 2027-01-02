@@ -134,13 +134,28 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
     }
 
     private func finish(_ store: CoreStore) {
+        let now = place.now()
         do {
-            // Catch up on rewards earned before this version, without celebrating them.
-            _ = try store.unlockEarned(now: place.now())
+            // Catch up on rewards earned before this version, without celebrating them. Here and not off the
+            // main actor, as it has to come before the first command of the timer, and the app can't wait.
+            _ = try store.unlockEarned(now: now)
+        } catch .busy {
+            // The app starts all the same. A session takes minutes, so this is still done before one ends.
+            Task.detached(priority: .userInitiated) {
+                do {
+                    _ = try store.waiting { store throws(CoreStoreError) in try store.unlockEarned(now: now) }
+                } catch {
+                    Self.logNotUnlocked(error)
+                }
+            }
         } catch {
-            DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
+            Self.logNotUnlocked(error)
         }
         state = .ready(build(store, startedUpdater()))
+    }
+
+    private nonisolated static func logNotUnlocked(_ error: any Error) {
+        DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
     }
 
     private func fail(_ failure: ImportFailure) {

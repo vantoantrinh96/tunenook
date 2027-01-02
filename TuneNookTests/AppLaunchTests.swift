@@ -33,12 +33,12 @@ struct AppLaunchTests {
 
     let world = World()
 
-    private func makeLaunch(_ mac: OldMac) -> Launch {
+    private func makeLaunch(_ mac: OldMac, now: @escaping () -> Date = { importTime }) -> Launch {
         let (world, another) = (world, world.another)
         return AppLaunch(
             place: AppPlace(
                 storeURL: mac.newStoreURL, oldStoreURL: mac.storeURL, baselineURL: mac.baselineURL,
-                defaults: mac.defaults, locale: { .utc }, now: { importTime },
+                defaults: mac.defaults, locale: { .utc }, now: now,
                 isAnotherRunning: { another.withLock { $0 } },
                 temporaryURL: mac.temporaryURL),
             makeUpdater: {
@@ -162,6 +162,29 @@ struct AppLaunchTests {
         #expect(try store.rewardState().unlockedIDs.contains("timer"))
         // Nothing is left that the first session could celebrate.
         #expect(try store.unlockEarned(now: importTime).isEmpty)
+    }
+
+    @Test func earnedIconsAreUnlockedOnceTheStoreIsFree() async throws {
+        let mac = try OldMac("legacy")
+        mac.defaults.removeObject(forKey: LegacyDefaults.unlockedIconsKey)
+        // It has them too.
+        try FileManager.default.removeItem(at: mac.baselineURL)
+        #expect(try !mac.imported().rewardState().unlockedIDs.contains("timer"))
+        let other = try OtherConnection(to: mac.newStoreURL)
+        // Asked when the store opens, and again right before the icons are unlocked.
+        var asked = 0
+        let launch = makeLaunch(mac, now: {
+            asked += 1
+            if asked == 2 { try? other.lock() }
+            return importTime
+        })
+        launch.start()
+        // The app does not wait for them.
+        let store = try #require(launch.app?.store)
+        #expect(asked == 2)
+        #expect(throws: CoreStoreError.busy) { try store.unlockEarned(now: importTime) }
+        try other.unlock()
+        #expect(await eventually { (try? store.rewardState().unlockedIDs.contains("timer")) == true })
     }
 
     @Test func aFailedLaunchCanStillBeUpdated() async throws {
