@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>away.idleMinutes</key>
+	<integer>5</integer>
+	<key>celebrations.level</key>
+	<string>everySession</string>
+	<key>goals.dayStartHour</key>
+	<integer>4</integer>
+	<key>goals.history</key>
+	<data>
+	eyJlbnRyaWVzIjpbeyJlZmZlY3RpdmVGcm9tIjo4MTQyOTQ4MDAsImdvYWwiOnsia2lu
+	ZCI6Im1pbnV0ZXMiLCJ0YXJnZXQiOjkwfX0seyJlZmZlY3RpdmVGcm9tIjo4MTYwMjI4
+	MDAsImdvYWwiOnsia2luZCI6InNlc3Npb25zIiwidGFyZ2V0Ijo2fX0seyJlZmZlY3Rp
+	dmVGcm9tIjo4MTczMTg4MDAsImdvYWwiOnsia2luZCI6Im1pbnV0ZXMiLCJ0YXJnZXQi
+	OjE1MH19XX0=
+	</data>
+	<key>music.breakAction</key>
+	<string>switchStation</string>
+	<key>music.breakStationID</key>
+	<string>dronezone</string>
+	<key>radio.selectedStationID</key>
+	<string>fluid</string>
+	<key>rewards.menuBarIcon</key>
+	<string>flame</string>
+	<key>rewards.unlockedIcons</key>
+	<array>
+		<string>flame</string>
+		<string>leaf</string>
+		<string>note</string>
+		<string>timer</string>
+	</array>
+	<key>sync.deviceID</key>
+	<string>B953B596-55BF-4A45-A81B-E0A4B2595B7E</string>
+	<key>sync.enabled</key>
+	<true/>
+	<key>sync.mergedTopics</key>
+	<dict>
+		<key>B22CD542-6370-410F-B34A-A66222F1929A</key>
+		<string>0163EFF4-0986-45E5-B7CA-DE5F3066C0CE</string>
+	</dict>
+	<key>timer.autoStartBreaks</key>
+	<false/>
+	<key>timer.focusMinutes</key>
+	<integer>50</integer>
+	<key>timer.longBreakInterval</key>
+	<integer>3</integer>
+</dict>
+</plist>

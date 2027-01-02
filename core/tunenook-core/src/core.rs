@@ -96,7 +96,8 @@ pub trait ChangeListener: Send + Sync {
 pub struct Core {
     /// Before the connection, as fields are dropped in order.
     checkpoints: Checkpoints,
-    device_id: String,
+    /// Only ever replaced before the store is used; see `adopt_device_id`.
+    device_id: Mutex<String>,
     connection: Mutex<Connection>,
     locale: Mutex<Locale>,
     timer: Mutex<Timer>,
@@ -114,7 +115,7 @@ impl Core {
         let timer = Timer::in_zone(locale.time_zone().clone(), config.now_ms);
         Ok(Core {
             checkpoints: Checkpoints::new(config.db_path.into(), opened.log),
-            device_id: opened.device_id,
+            device_id: Mutex::new(opened.device_id),
             connection: Mutex::new(opened.connection),
             locale: Mutex::new(locale),
             timer: Mutex::new(timer),
@@ -147,7 +148,28 @@ impl Core {
 
     /// The ID this store stamps its changes with.
     pub fn device_id(&self) -> String {
-        self.device_id.clone()
+        lock(&self.device_id).clone()
+    }
+
+    /// Replaces the ID of the store if `allow`, which gets the one it has, does not fail.
+    pub(crate) fn replace_device_id(
+        &self,
+        id: &str,
+        allow: impl FnOnce(&mut Write<'_>, &str) -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        // A command takes the ID before this lock, so one that runs meanwhile could still stamp its
+        // change with the old one. None does: this is part of the import, before the store is used.
+        let mut connection = lock(&self.connection);
+        let old = self.device_id();
+        if old == id {
+            return Ok(());
+        }
+        self.transact(&mut connection, |tx| {
+            allow(tx, &old)?;
+            meta::set(tx, meta::DEVICE_ID, id)
+        })?;
+        id.clone_into(&mut lock(&self.device_id));
+        Ok(())
     }
 
     /// Moves what was saved from SQLite's log into the store's file, for after a large write. It
@@ -253,7 +275,7 @@ impl Core {
             let (events, areas) = if is_saved {
                 self.transact(&mut connection, |tx| {
                     tx.timer = timer;
-                    store::timer::save_ended(tx, events, now_ms, &self.device_id, self.locale())
+                    store::timer::save_ended(tx, events, now_ms, &self.device_id(), self.locale())
                 })?
             } else {
                 let events = events.into_iter().map(Into::into).collect();

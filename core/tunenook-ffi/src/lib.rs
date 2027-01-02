@@ -10,8 +10,13 @@
     )
 )]
 
+mod core;
+mod import;
 mod music;
 mod rewards;
+mod stats;
+mod store;
+mod sync;
 mod timer;
 
 uniffi::setup_scaffolding!();

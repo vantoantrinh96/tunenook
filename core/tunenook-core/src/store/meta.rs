@@ -12,6 +12,10 @@ pub(crate) const REVISION: &str = "revision";
 /// The rules `focus_days` and `streak_days` were made by; see `stats::days`.
 pub(crate) const STATS: &str = "stats";
 
+/// How the store began: `done:<ms>` once the data of the version before the core is in it, and
+/// `fresh:<ms>` if there was none. Without it the store must not be used yet; see `import`.
+pub(crate) const IMPORT: &str = "import";
+
 /// Set once a pass has made this Mac's snapshot file from the rows. The rows are then the merge of
 /// every Mac so far, as `sync-baseline.json` was. The triggers of the schema look for it by name.
 pub(crate) const HAS_BASELINE: &str = "sync.has_baseline";

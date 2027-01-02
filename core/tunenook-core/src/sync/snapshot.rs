@@ -170,7 +170,7 @@ pub(super) fn same(a: &str, b: &str) -> bool {
     a == b || compare(a, b).is_eq()
 }
 
-pub(super) fn same_value(a: &SyncValue, b: &SyncValue) -> bool {
+pub(crate) fn same_value(a: &SyncValue, b: &SyncValue) -> bool {
     match (a, b) {
         (SyncValue::Text(a), SyncValue::Text(b)) => same(a, b),
         (a, b) => a == b,

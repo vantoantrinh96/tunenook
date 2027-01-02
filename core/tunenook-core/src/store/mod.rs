@@ -194,7 +194,7 @@ fn seed(connection: &mut Connection, device_id: &str) -> Result<String, CoreErro
 }
 
 /// A new random ID, as the store writes it.
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     Uuid::new_v4()
         .hyphenated()
         .encode_upper(&mut Uuid::encode_buffer())
@@ -202,7 +202,7 @@ fn new_id() -> String {
 }
 
 /// `id` as the store writes it. Only the hyphenated form counts, as in Swift; its case does not.
-fn parse_id(id: &str) -> Result<String, CoreError> {
+pub(crate) fn parse_id(id: &str) -> Result<String, CoreError> {
     // The parser takes other forms too; they all have another length.
     if id.len() != uuid::fmt::Hyphenated::LENGTH || Uuid::try_parse(id).is_err() {
         return Err(CoreError::Invalid {

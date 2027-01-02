@@ -2,16 +2,16 @@
 //! Macs on the version before the core read and write the same files.
 
 mod apply;
-mod capture;
+pub(crate) mod capture;
 mod date;
 pub mod first_sync;
 mod json;
 mod merge;
-mod pass;
-mod rows;
-mod snapshot;
+pub(crate) mod pass;
+pub(crate) mod rows;
+pub(crate) mod snapshot;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 pub use merge::{ResolvedState, merge, resolve};
 pub use pass::{NewerFile, RemoteDevice, SyncEffect, SyncPassInput, SyncPassOutcome};

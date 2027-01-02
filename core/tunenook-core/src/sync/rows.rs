@@ -13,7 +13,7 @@ use crate::error::CoreError;
 use crate::store::settings::{VALUE, json, value};
 
 /// A record that is a row of its own table. Settings are not among them: their values are JSON.
-pub(super) trait Record: Clone + PartialEq {
+pub(crate) trait Record: Clone + PartialEq {
     type Key: Clone + Eq + Hash + ToSql + FromSql;
     const TABLE: &'static str;
     /// The key first and the stamp last.
@@ -298,7 +298,7 @@ pub(super) fn read_all<R: Record>(c: &Connection) -> Result<Vec<R>, CoreError> {
 }
 
 /// Writes whole rows, over those with the same key. The derived columns stay as they are, or empty.
-pub(super) fn put<R: Record>(c: &Connection, records: &[&R]) -> Result<(), CoreError> {
+pub(crate) fn put<R: Record>(c: &Connection, records: &[&R]) -> Result<(), CoreError> {
     if records.is_empty() {
         return Ok(());
     }
@@ -380,7 +380,7 @@ fn setting(row: &Row<'_>) -> rusqlite::Result<SyncSetting> {
     })
 }
 
-pub(super) fn put_setting(
+pub(crate) fn put_setting(
     c: &Connection,
     key: &str,
     setting: &SyncSetting,

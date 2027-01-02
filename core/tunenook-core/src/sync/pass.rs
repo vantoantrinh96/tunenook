@@ -393,7 +393,8 @@ fn kept_time(
     Ok(is_same.then_some(last))
 }
 
-fn save_published(c: &Connection, published: &DeviceSnapshot) -> Result<(), CoreError> {
+/// Notes what the next pass compares its file with, to keep that file's time if nothing differs.
+pub(crate) fn save_published(c: &Connection, published: &DeviceSnapshot) -> Result<(), CoreError> {
     let at = published.exported_at_ms.to_string();
     meta::set(c, meta::PUBLISHED_AT, &at)?;
     meta::set(c, meta::PUBLISHED_IDENTITY, &identity_text(c, published)?)?;
