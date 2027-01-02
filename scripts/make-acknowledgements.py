@@ -3,8 +3,13 @@
 
 Usage: scripts/make-acknowledgements.py [--check]
 Run it after core/Cargo.lock, the toolchain or a Swift package changes, and after a build with
-`-derivedDataPath build`, whose checkouts of the Swift packages it reads. --check writes nothing and fails if
-the file is not what it would write. Needs the pinned toolchain of a Mac.
+`-derivedDataPath build`, whose checkouts of the Swift packages it reads. Needs the pinned toolchain of a Mac.
+
+--check writes nothing and fails if the file is not what it would write, with one exception: of the Swift packages
+project.yml does not pin, it only asks that each has a section. Package.resolved is not committed, so their next
+release would otherwise fail a check of something else. Packages that are resolved but not linked do not matter:
+which those are depends on the version of Xcode. A package that is new in the app is found in the linker's file list
+of the last build; without that list --check says so and goes on.
 """
 import html
 import json
@@ -25,12 +30,18 @@ WITHOUT_TEXT = {"MPL-2.0": TEXTS / "MPL-2.0.txt"}
 
 PINS = ROOT / "TuneNook.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 CHECKOUTS = ROOT / "build/SourcePackages/checkouts"
-# Swift packages in the app, as the linker's file list has them. Only the first two are pinned by project.yml;
-# the versions of the others may change from one build to the next, so none is named.
+# Swift packages in the app. Only the first two are pinned by project.yml; the versions of the others may change
+# from one build to the next, so none is named.
 PINNED = {"sparkle": "Sparkle", "swift-sdk": "MCP Swift SDK"}
 UNPINNED = {"eventsource": "EventSource", "swift-log": "SwiftLog", "swift-system": "Swift System"}
-# Needed only by the test programs of the MCP SDK.
-NOT_LINKED = {"swift-nio", "swift-atomics", "swift-collections"}
+# What those come as: the modules in the linker's file list, and the frameworks in the app.
+KNOWN_PRODUCTS = {"MCP", "EventSource", "Logging", "SystemPackage", "CSystem", "Sparkle"}
+BUILD = ROOT / "build/Build"
+LINK_LISTS = "Intermediates.noindex/TuneNook.build/*/TuneNook.build/Objects-normal/arm64/TuneNook.LinkFileList"
+
+# The license of https://github.com/sozercan/kaset, as its LICENSE file was on 2027-01-02.
+KASET_LICENSE = TEXTS / "kaset-LICENSE.txt"
+KASET = "Kaset (https://github.com/sozercan/kaset), from which the YouTube Music player and search are adapted"
 
 # Crates inside the Rust standard library that are in the core's archive.
 STANDARD_CRATES = ["addr2line", "adler2", "cfg-if", "gimli", "hashbrown", "libc", "memchr", "miniz_oxide",
@@ -39,9 +50,6 @@ STANDARD_CRATES = ["addr2line", "adler2", "cfg-if", "gimli", "hashbrown", "libc"
 INTRO = """\
 TuneNook is built with the open-source software listed here. Each part is followed by its license. The source
 code of each package is at the address next to it.
-
-The YouTube Music player and search are adapted from
-{kaset}.
 
 SQLite {sqlite} (https://sqlite.org) is in the public domain.
 
@@ -106,18 +114,42 @@ def toolchain_licenses():
     return entries
 
 
-def swift_packages():
-    """The Swift packages in the app, as (name, text)."""
+def require_known_products():
+    """Fails if the last build linked a Swift package that is not listed here."""
+    lists = sorted(BUILD.glob(LINK_LISTS), key=lambda path: path.stat().st_mtime)
+    if not lists:
+        print("warning: no linker file list in build/; not looking for new Swift packages", file=sys.stderr)
+        return
+    configuration = lists[-1].relative_to(BUILD / "Intermediates.noindex/TuneNook.build").parts[0]
+    products = BUILD / "Products" / configuration
+    # The app's own files are in a folder of their own; those of a package are next to the app.
+    linked = {Path(line).stem for line in lists[-1].read_text(encoding="utf-8").splitlines()
+              if Path(line).parent == products and line.endswith(".o")}
+    linked |= {path.stem for path in products.glob("TuneNook.app/Contents/Frameworks/*.framework")}
+    if unknown := sorted(linked - KNOWN_PRODUCTS):
+        sys.exit(f"error: new in the app: {', '.join(unknown)}; teach {Path(__file__).name} about the package")
+
+
+def swift_packages(committed):
+    """The Swift packages in the app, as (name, text). Those not pinned are taken from `committed`, the sections of
+    the file as it is, if given."""
     if not PINS.exists() or not CHECKOUTS.exists():
         sys.exit("error: no Swift packages; build the app with -derivedDataPath build first")
     pins = {pin["identity"]: pin for pin in json.loads(PINS.read_text(encoding="utf-8"))["pins"]}
     known = PINNED.keys() | UNPINNED.keys()
-    if pins.keys() != known | NOT_LINKED:
-        names = ", ".join(sorted(pins.keys() ^ (known | NOT_LINKED)))
-        sys.exit(f"error: Swift packages added or removed: {names}; teach {Path(__file__).name} about them")
+    if missing := sorted(known - pins.keys()):
+        sys.exit(f"error: Swift packages removed: {', '.join(missing)}; teach {Path(__file__).name} about them")
+    require_known_products()
     folders = {folder.name.lower(): folder for folder in CHECKOUTS.iterdir()}
     entries = []
     for identity in sorted(known):
+        if committed is not None and identity in UNPINNED:
+            sections = [(name, text) for name, text in committed if name.startswith(f"{UNPINNED[identity]} (") and text]
+            if not sections:
+                sys.exit(f"error: {OUTPUT.relative_to(ROOT)} has no license of {UNPINNED[identity]}; "
+                         f"run scripts/{Path(__file__).name}")
+            entries += sections
+            continue
         pin, folder = pins[identity], folders.get(identity)
         revision = folder and subprocess.run(
             ["git", "-C", str(folder), "rev-parse", "HEAD"], check=True, stdout=subprocess.PIPE, text=True)
@@ -129,6 +161,12 @@ def swift_packages():
             sys.exit(f"error: no license text in {folder}")
         entries += [(f"{name} ({pin['location'].removesuffix('.git')})", normalized(p)) for p in files]
     return entries
+
+
+def sections(text):
+    """What `acknowledgements` made `text` of, as (name, license text)."""
+    parts = re.split(rf"^{RULE}\n((?:.+\n)+?){RULE}\n", text, flags=re.MULTILINE)
+    return [(name, body.strip("\n")) for names, body in zip(parts[1::2], parts[2::2]) for name in names.splitlines()]
 
 
 def find(pattern, path):
@@ -147,11 +185,11 @@ def cleaned(text):
     return "\n".join(line.rstrip() for line in lines).strip("\n")
 
 
-def acknowledgements():
+def acknowledgements(committed=None):
     packages = linked_packages()
     folders = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
     users = {}  # license text: the packages under it
-    entries = swift_packages() + toolchain_licenses()
+    entries = [(KASET, normalized(KASET_LICENSE))] + swift_packages(committed) + toolchain_licenses()
     for package in packages:
         address = package["repository"] or f"https://crates.io/crates/{package['name']}"
         name = f"{package['name']} {package['version']} ({address})"
@@ -159,7 +197,6 @@ def acknowledgements():
     for name, text in entries:
         users.setdefault(text, []).append(name)
     intro = INTRO.format(
-        kaset=find(r"Adapted from (Kaset .*)\.\n", ROOT / "TuneNook/YouTubeMusic/YouTubeMusicPlayer.swift"),
         sqlite=find(r"\*\* version ([\d.]+\d)", folders["libsqlite3-sys"] / "sqlite3/sqlite3.c"),
         tzdb=find(r'VERSION: &str = "([^"]+)"', folders["jiff-tzdb"] / "tzname.rs"))
     parts = [intro]
@@ -171,10 +208,11 @@ def acknowledgements():
 def main():
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit("error: usage: scripts/make-acknowledgements.py [--check]")
-    text = acknowledgements()
     if not sys.argv[1:]:
-        OUTPUT.write_text(text, encoding="utf-8")
-    elif not OUTPUT.exists() or OUTPUT.read_text(encoding="utf-8") != text:
+        OUTPUT.write_text(acknowledgements(), encoding="utf-8")
+        return
+    committed = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else ""
+    if committed != acknowledgements(sections(committed)):
         sys.exit(f"error: {OUTPUT.relative_to(ROOT)} is out of date; run scripts/make-acknowledgements.py")
 
 
