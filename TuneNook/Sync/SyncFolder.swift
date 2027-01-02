@@ -7,16 +7,28 @@ struct RemoteDevice: Equatable, Sendable {
     var isStale: Bool
 }
 
+/// The other Macs' files as they are on disk. What is in them is for the core to read.
 struct FolderRead: Sendable {
-    /// Active (not stale) snapshots from other devices.
-    var snapshots: [DeviceSnapshot]
-    /// Every other device seen, stale included.
-    var devices: [RemoteDevice]
-    /// User-facing notes about files that could not be used.
-    var notes: [String]
+    struct File: Equatable, Sendable {
+        var name: String
+        var data: Data
+    }
+
+    /// In the order of their names.
+    var files: [File] = []
+    /// User-facing notes about files that could not be used, by the file's name.
+    var notes: [String: String] = [:]
     /// Another device's file is still downloading or could not be read yet, so
-    /// `snapshots` may be missing a Mac.
+    /// `files` may be missing a Mac.
     var isIncomplete = false
+
+    /// What the user is told of a file that can't be read, or not as a whole.
+    static func unreadableNote(_ name: String) -> String { "Couldn't read \(name). It will be tried again." }
+
+    /// What the user is told of a file that only a newer version reads.
+    static func newerNote(_ name: String, deviceName: String?) -> String {
+        "\(deviceName ?? name) uses a newer TuneNook. Update TuneNook on this Mac to sync with it."
+    }
 }
 
 enum SyncFolderError: Error, Equatable { case needsFolder }
@@ -26,18 +38,20 @@ struct SyncFolder: Sendable {
     let url: URL
     var startDownload: @Sendable (URL) -> Void = { try? FileManager.default.startDownloadingUbiquitousItem(at: $0) }
 
-    static let staleWindow: TimeInterval = 90 * 86_400
+    /// The newest format this version reads.
+    private static let currentFormat = 1
 
     private var devicesURL: URL { url.appendingPathComponent("devices", isDirectory: true) }
 
-    /// Just enough of a file to decide whether we can read the rest.
+    /// Just enough of a file to decide whether the rest can be read.
     private struct Header: Decodable {
         var formatVersion: Int
         var deviceName: String?
     }
 
-    func read(excluding deviceID: String, now: Date) throws -> FolderRead {
-        var result = FolderRead(snapshots: [], devices: [], notes: [])
+    /// Leaves out this Mac's own file.
+    func read(excluding deviceID: String) throws -> FolderRead {
+        var result = FolderRead()
 
         let fm = FileManager.default
         guard fm.fileExists(atPath: devicesURL.path) else { return result }
@@ -51,39 +65,32 @@ struct SyncFolder: Sendable {
                 if real != "\(deviceID).json" { result.isIncomplete = true }
                 continue
             }
-            guard name.hasSuffix(".json"), !name.hasPrefix(".") else { continue }
-            let stem = String(name.dropLast(".json".count))
-            if stem == deviceID { continue }
+            guard name.hasSuffix(".json"), !name.hasPrefix("."), name != "\(deviceID).json" else { continue }
 
             let file = devicesURL.appendingPathComponent(name)
             guard let data = coordinatedRead(file), let header = try? Self.plainDecoder.decode(Header.self, from: data) else {
-                result.notes.append("Couldn't read \(name). It will be tried again.")
+                result.notes[name] = FolderRead.unreadableNote(name)
                 result.isIncomplete = true
                 continue
             }
-            if header.formatVersion > DeviceSnapshot.currentFormat {
-                result.notes.append("\(header.deviceName ?? name) uses a newer TuneNook. Update TuneNook on this Mac to sync with it.")
+            if header.formatVersion > Self.currentFormat {
+                result.notes[name] = FolderRead.newerNote(name, deviceName: header.deviceName)
                 continue
             }
-            guard let snapshot = try? DeviceSnapshot.decode(data) else {
-                result.notes.append("Couldn't read \(name). It will be tried again.")
-                result.isIncomplete = true
-                continue
-            }
-            if snapshot.deviceID == deviceID { continue }
-            let stale = now.timeIntervalSince(snapshot.exportedAt) > Self.staleWindow
-            result.devices.append(RemoteDevice(deviceID: snapshot.deviceID, deviceName: snapshot.deviceName,
-                                               exportedAt: snapshot.exportedAt, isStale: stale))
-            if !stale { result.snapshots.append(snapshot) }
+            result.files.append(FolderRead.File(name: name, data: data))
         }
         return result
     }
 
-    func write(_ snapshot: DeviceSnapshot) throws {
-        try write(snapshot.encoded(), deviceID: snapshot.deviceID)
+    /// Writes this Mac's file, unless it holds exactly these bytes already, and never recreates a folder
+    /// removed since the pass began.
+    func writeIfChanged(_ data: Data, deviceID: String) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { throw SyncFolderError.needsFolder }
+        let file = devicesURL.appendingPathComponent("\(deviceID).json")
+        if let existing = try? Data(contentsOf: file), existing == data { return }
+        try write(data, deviceID: deviceID)
     }
 
-    /// Writes bytes already encoded from this device's snapshot.
     func write(_ data: Data, deviceID: String) throws {
         try FileManager.default.createDirectory(at: devicesURL, withIntermediateDirectories: true)
         let file = devicesURL.appendingPathComponent("\(deviceID).json")

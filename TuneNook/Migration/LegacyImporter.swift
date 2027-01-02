@@ -1,55 +1,6 @@
 import CoreBindings
 import Foundation
 
-/// What the earlier version keeps in the defaults, as it reads them itself. Read at once on the main actor,
-/// so that the import can run off it.
-struct LegacyDefaults: Sendable {
-    /// The ID the other Macs know this one by. Nil if it has none yet.
-    let deviceID: String?
-    /// Whether the defaults hold anything that is imported. The app writes each of these only once it is
-    /// changed.
-    let hasData: Bool
-    fileprivate let goals: [LegacyGoal]
-    fileprivate let settings: [LegacySetting]
-    fileprivate let unlockedIcons: [String]
-    fileprivate let selectedIcon: String
-    fileprivate let mergedTopics: [LegacyMerge]
-
-    @MainActor
-    init(_ defaults: UserDefaults) {
-        deviceID = defaults.string(forKey: SyncController.deviceIDKey).flatMap { $0.isEmpty ? nil : $0 }
-        let keys = SyncedSetting.all.map(\.key) + [GoalStore.historyKey, RewardStore.unlockedKey]
-        hasData = keys.contains { defaults.object(forKey: $0) != nil }
-
-        let goalStore = GoalStore(defaults: defaults)
-        let rewards = RewardStore(defaults: defaults)
-        goals = Self.goals(goalStore.history)
-        settings = SyncedSetting.all.compactMap { setting in
-            switch setting.key {
-            case "rewards.menuBarIcon": nil
-            case "goals.dayStartHour":
-                LegacySetting(key: setting.key, value: SyncValue.int(goalStore.dayStartHour).core)
-            default: LegacySetting(key: setting.key, value: setting.read(from: defaults).core)
-            }
-        }
-        unlockedIcons = rewards.unlockedIDs.sorted()
-        selectedIcon = rewards.selectedIconID
-        mergedTopics = TopicMerger.pending(in: defaults).map {
-            LegacyMerge(sourceId: $0.key.uuidString, targetId: $0.value.uuidString)
-        }
-    }
-
-    /// The first of those that start at the same millisecond, as in a snapshot.
-    private static func goals(_ history: GoalHistory) -> [LegacyGoal] {
-        var days = Set<Int64>()
-        return history.entries.compactMap { entry in
-            let day = entry.effectiveFrom.snapshotMilliseconds
-            guard days.insert(day).inserted else { return nil }
-            return LegacyGoal(dayMs: day, kind: entry.goal.kind.rawValue, target: Int64(entry.goal.target))
-        }
-    }
-}
-
 /// Hands everything the earlier version keeps to the core: its store, its defaults and the file of its
 /// last sync pass. None of them is changed.
 ///
@@ -99,7 +50,7 @@ enum LegacyImporter {
             mergedTopics: defaults.mergedTopics,
             baseline: baseline,
             noTopicName: noTopicName,
-            noTopicColorHex: Topic.palette.last ?? "#8A8F98",
+            noTopicColorHex: TopicPalette.colors.last ?? "#8A8F98",
             nowMs: now.snapshotMilliseconds)
     }
 }
@@ -132,7 +83,7 @@ private extension LegacySession {
     }
 }
 
-private extension Date {
+extension Date {
     /// Cut down to a whole millisecond as in a snapshot, where `milliseconds` rounds to the nearest.
     /// Otherwise most records would differ from the baseline and count as changed.
     var snapshotMilliseconds: Int64 { syncMillis.milliseconds }

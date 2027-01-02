@@ -1,10 +1,10 @@
 import Foundation
+@testable import TuneNook
 
-/// A settings value as it travels in a snapshot: a bare JSON primitive.
-enum SyncValue: Codable, Equatable, Sendable {
-    case int(Int), bool(Bool), string(String), null
+// A Mac's file as the versions before the core read and wrote it, for tests that look into one.
 
-    init(from decoder: Decoder) throws {
+extension SyncValue: @retroactive Codable {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
         if c.decodeNil() { self = .null }
         else if let b = try? c.decode(Bool.self) { self = .bool(b) }
@@ -13,7 +13,7 @@ enum SyncValue: Codable, Equatable, Sendable {
         else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unsupported sync value") }
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         switch self {
         case .int(let v): try c.encode(v)
@@ -30,14 +30,6 @@ struct SyncMeta: Codable, Equatable, Sendable {
     var deleted: Bool
 }
 
-extension SyncMeta {
-    /// Newer `modifiedAt` wins; a tie goes to the larger `modifiedBy`.
-    func wins(over other: SyncMeta) -> Bool {
-        if modifiedAt != other.modifiedAt { return modifiedAt > other.modifiedAt }
-        return modifiedBy > other.modifiedBy
-    }
-}
-
 struct SyncTopic: Codable, Equatable, Sendable {
     var id: UUID
     var meta: SyncMeta
@@ -45,11 +37,6 @@ struct SyncTopic: Codable, Equatable, Sendable {
     var colorHex: String
     var createdAt: Date
     var mergedInto: UUID?
-
-    func sameContent(as other: SyncTopic) -> Bool {
-        id == other.id && name == other.name && colorHex == other.colorHex
-            && createdAt == other.createdAt
-    }
 }
 
 struct SyncTask: Codable, Equatable, Sendable {
@@ -62,12 +49,6 @@ struct SyncTask: Codable, Equatable, Sendable {
     var completedAt: Date?
     var deadline: Date?
     var topicID: UUID?
-
-    func sameContent(as other: SyncTask) -> Bool {
-        id == other.id && title == other.title && estimatedSessions == other.estimatedSessions
-            && isDone == other.isDone && createdAt == other.createdAt
-            && completedAt == other.completedAt && deadline == other.deadline && topicID == other.topicID
-    }
 }
 
 struct SyncSession: Codable, Equatable, Sendable {
@@ -79,19 +60,11 @@ struct SyncSession: Codable, Equatable, Sendable {
     var activeSeconds: Double
     var completed: Bool
     var taskID: UUID?
-
-    func sameContent(as other: SyncSession) -> Bool {
-        id == other.id && kind == other.kind && startedAt == other.startedAt
-            && endedAt == other.endedAt && activeSeconds == other.activeSeconds
-            && completed == other.completed && taskID == other.taskID
-    }
 }
 
 struct SyncSetting: Codable, Equatable, Sendable {
     var value: SyncValue
     var meta: SyncMeta
-
-    func sameContent(as other: SyncSetting) -> Bool { value == other.value }
 }
 
 struct SyncGoal: Codable, Equatable, Sendable {
@@ -99,10 +72,6 @@ struct SyncGoal: Codable, Equatable, Sendable {
     var meta: SyncMeta
     var kind: String
     var target: Int
-
-    func sameContent(as other: SyncGoal) -> Bool {
-        day == other.day && kind == other.kind && target == other.target
-    }
 }
 
 struct DeviceSnapshot: Codable, Equatable, Sendable {
@@ -205,57 +174,5 @@ struct DeviceSnapshot: Codable, Equatable, Sendable {
             return d
         }
         return try decoder.decode(DeviceSnapshot.self, from: data)
-    }
-}
-
-/// One UserDefaults-backed setting that is synced between Macs.
-struct SyncedSetting: Sendable {
-    let key: String
-    let defaultValue: SyncValue
-
-    static let all: [SyncedSetting] = [
-        .init(key: "timer.focusMinutes", defaultValue: .int(25)),
-        .init(key: "timer.shortBreakMinutes", defaultValue: .int(5)),
-        .init(key: "timer.longBreakMinutes", defaultValue: .int(15)),
-        .init(key: "timer.longBreakInterval", defaultValue: .int(4)),
-        .init(key: "timer.autoStartBreaks", defaultValue: .bool(true)),
-        .init(key: "timer.autoStartFocus", defaultValue: .bool(false)),
-        .init(key: "away.pauseOnLock", defaultValue: .bool(true)),
-        .init(key: "away.idleMinutes", defaultValue: .int(0)),
-        .init(key: "music.breakAction", defaultValue: .string("lowerVolume")),
-        .init(key: "music.breakStationID", defaultValue: .null),
-        .init(key: "radio.selectedStationID", defaultValue: .null),
-        .init(key: "celebrations.level", defaultValue: .string("milestones")),
-        .init(key: "goals.dayStartHour", defaultValue: .int(0)),
-        .init(key: "rewards.menuBarIcon", defaultValue: .string("note")),
-    ]
-
-    func read(from defaults: UserDefaults) -> SyncValue {
-        guard let object = defaults.object(forKey: key) else { return defaultValue }
-        switch defaultValue {
-        case .int: return (object as? NSNumber).map { .int($0.intValue) } ?? defaultValue
-        case .bool: return (object as? NSNumber).map { .bool($0.boolValue) } ?? defaultValue
-        case .string, .null: return (object as? String).map { .string($0) } ?? defaultValue
-        }
-    }
-
-    func write(_ value: SyncValue, to defaults: UserDefaults) {
-        switch value {
-        case .int(let v): defaults.set(v, forKey: key)
-        case .bool(let v): defaults.set(v, forKey: key)
-        case .string(let v): defaults.set(v, forKey: key)
-        case .null: defaults.removeObject(forKey: key)
-        }
-    }
-}
-
-extension Date {
-    /// This date floored to whole milliseconds since 1970: the precision a
-    /// snapshot keeps. Idempotent, and survives an encode/decode round trip
-    /// exactly, so records built from the store compare equal to decoded ones.
-    var syncMillis: Date {
-        // The small nudge keeps dates already on a millisecond from dropping
-        // one when `* 1000` lands a hair below the integer.
-        Date(timeIntervalSince1970: (timeIntervalSince1970 * 1000 + 0.001).rounded(.down) / 1000)
     }
 }

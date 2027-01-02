@@ -34,9 +34,4 @@ final class TestEngines {
         let task = try store.addTask(title: title, estimatedSessions: 1, topicID: topic.id, deadline: nil, now: now)
         return TimerTask(id: task.id, title: title)
     }
-
-    /// Makes the store of the last timer know a SwiftData task, as an import would.
-    func add(_ task: TodoTask) throws {
-        task.syncID = try self.task(task.title).id
-    }
 }

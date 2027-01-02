@@ -1,6 +1,5 @@
 import Foundation
 import os
-import SwiftData
 import Testing
 @testable import TuneNook
 
@@ -9,7 +8,6 @@ struct AppLaunchTests {
     /// What the launch hands over, in the place of the app.
     struct App {
         let store: CoreStore
-        let container: ModelContainer
         let updater: Updater
     }
 
@@ -31,8 +29,6 @@ struct AppLaunchTests {
         }
         var updaters = 0
         var built = 0
-        /// Thrown by the SwiftData store, once.
-        var containerError: (any Error)?
     }
 
     let world = World()
@@ -45,22 +41,13 @@ struct AppLaunchTests {
                 defaults: mac.defaults, locale: { .utc }, now: { importTime },
                 isAnotherRunning: { another.withLock { $0 } },
                 temporaryURL: mac.temporaryURL),
-            openOldStore: {
-                if let error = world.containerError {
-                    world.containerError = nil
-                    throw error
-                }
-                return try ModelContainer(
-                    for: Topic.self, TodoTask.self, FocusSession.self,
-                    configurations: .init(isStoredInMemoryOnly: true))
-            },
             makeUpdater: {
                 world.updaters += 1
                 return Updater()
             },
-            build: { store, container, updater in
+            build: { store, updater in
                 world.built += 1
-                return App(store: store, container: container, updater: updater)
+                return App(store: store, updater: updater)
             })
     }
 
@@ -166,19 +153,10 @@ struct AppLaunchTests {
         #expect(await eventually { launch.app != nil })
     }
 
-    @Test func aSwiftDataStoreThatCannotOpenShowsTheErrorScreen() async throws {
-        world.containerError = CocoaError(.fileReadNoPermission)
-        let launch = await started(try OldMac("legacy"))
-        #expect(launch.failure?.cause == .cannotOpen)
-        #expect(world.built == 0)
-        launch.retry()
-        #expect(launch.app != nil)
-    }
-
     @Test func earnedIconsAreUnlockedSilentlyAtLaunch() async throws {
         // Sessions, but no icon yet, as if the app had been updated from before the rewards.
         let mac = try OldMac("legacy")
-        mac.defaults.removeObject(forKey: RewardStore.unlockedKey)
+        mac.defaults.removeObject(forKey: LegacyDefaults.unlockedIconsKey)
         let launch = await started(mac)
         let store = try #require(launch.app?.store)
         #expect(try store.rewardState().unlockedIDs.contains("timer"))

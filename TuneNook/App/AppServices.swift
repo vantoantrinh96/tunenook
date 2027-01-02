@@ -1,11 +1,8 @@
 import Foundation
-import SwiftData
 
 /// Everything that runs once the app has its data, wired together.
 @MainActor
 final class AppServices {
-    /// Still behind sync, until Task 16.
-    let container: ModelContainer
     let settings: SettingsStore
     let tasks: TaskStore
     let progress: ProgressStore
@@ -30,12 +27,9 @@ final class AppServices {
     private let wakeGuard: WakeGuard
 
     init(
-        store: CoreStore, container: ModelContainer, defaults: UserDefaults, baselineURL: URL,
-        notifications: NotificationService, updater: UpdaterController
+        store: CoreStore, defaults: UserDefaults, notifications: NotificationService, updater: UpdaterController
     ) {
         let localeObserver = CoreLocaleObserver(store: store)
-        // For rows from before 0.9, which sync still reads.
-        _ = try? SyncIDBackfill.run(in: container.mainContext)
         let wakeGuard = WakeGuard()
         wakeGuard.start()
         let settings = SettingsStore(store: store)
@@ -45,9 +39,6 @@ final class AppServices {
         let radio = RadioPlayer(selectedID: settings.selectedStationID, onSelect: { [weak settings] in
             settings?.saveStation($0) ?? false
         })
-        // Only for sync, until Task 15: it still reads and writes the old defaults.
-        let goalStore = GoalStore(defaults: defaults)
-        let rewards = RewardStore(defaults: defaults)
         let youTubePlayer = YouTubeMusicPlayer()
         youTubePlayer.systemPlayBlockReason = { [weak wakeGuard] in wakeGuard?.playBlockReason }
         // The director doesn't exist yet, so the closure reaches it through a box.
@@ -91,11 +82,8 @@ final class AppServices {
         let mcpServer = MCPServerController(tools: mcpTools)
         Task { await mcpServer.startIfEnabled() }
 
-        // Without the radio: sync still reads the picked station from the old defaults, where the radio no
-        // longer saves it. Given the radio, it would take the old station for a change made here. Task 15.
         let syncController = SyncController(
-            context: container.mainContext, defaults: defaults, goalStore: goalStore, rewards: rewards,
-            engine: engine, radio: nil, notifications: notifications, baselineURL: baselineURL)
+            store: store, defaults: defaults, radio: radio, notifications: notifications)
         syncController.start()
 
         let youTubeAccount = YouTubeAccount(
@@ -123,7 +111,6 @@ final class AppServices {
         notifications.requestAuthorization()
         engine.startTicking()
 
-        self.container = container
         self.settings = settings
         self.tasks = tasks
         self.progress = progress

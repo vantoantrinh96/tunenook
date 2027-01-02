@@ -50,43 +50,23 @@ import Testing
         #expect(back == ["x": .bool(true), "y": .string("s"), "z": .int(7)])
     }
 
-    @Test func winsUsesTimeThenDevice() {
-        #expect(meta(2).wins(over: meta(1)))
-        #expect(!meta(1).wins(over: meta(2)))
-        #expect(meta(1, by: "B").wins(over: meta(1, by: "A")))
-        #expect(!meta(1, by: "A").wins(over: meta(1, by: "B")))
-        #expect(!meta(1).wins(over: meta(1)))
-    }
-
     @Test func missingSettingReadsDefault() {
         let d = TestDefaults.make()
-        let byKey = Dictionary(uniqueKeysWithValues: SyncedSetting.all.map { ($0.key, $0) })
+        let byKey = Dictionary(uniqueKeysWithValues: LegacySettingKey.all.map { ($0.key, $0) })
         #expect(byKey["timer.focusMinutes"]!.read(from: d) == .int(25))
         #expect(byKey["music.breakStationID"]!.read(from: d) == .null)
-        #expect(SyncedSetting.all.count == 14)
+        #expect(LegacySettingKey.all.count == 14)
     }
 
     @Test func readWriteRoundTripsEachType() {
         let d = TestDefaults.make()
-        let byKey = Dictionary(uniqueKeysWithValues: SyncedSetting.all.map { ($0.key, $0) })
-        byKey["timer.focusMinutes"]!.write(.int(40), to: d)
-        byKey["timer.autoStartFocus"]!.write(.bool(true), to: d)
-        byKey["music.breakStationID"]!.write(.string("st"), to: d)
+        let byKey = Dictionary(uniqueKeysWithValues: LegacySettingKey.all.map { ($0.key, $0) })
+        d.set(40, forKey: "timer.focusMinutes")
+        d.set(true, forKey: "timer.autoStartFocus")
+        d.set("st", forKey: "music.breakStationID")
         #expect(byKey["timer.focusMinutes"]!.read(from: d) == .int(40))
         #expect(byKey["timer.autoStartFocus"]!.read(from: d) == .bool(true))
         #expect(byKey["music.breakStationID"]!.read(from: d) == .string("st"))
-        byKey["music.breakStationID"]!.write(.null, to: d)
-        #expect(d.object(forKey: "music.breakStationID") == nil)
-    }
-
-    @Test func sameContentIgnoresMeta() {
-        let s = sample()
-        var t = s.topics[0]
-        t.meta = meta(999, by: "Z")
-        t.mergedInto = UUID()
-        #expect(t.sameContent(as: s.topics[0]))
-        t.name = "other"
-        #expect(!t.sameContent(as: s.topics[0]))
     }
 
     @Test func largeSnapshotEncodesAndDecodesQuickly() throws {
@@ -134,5 +114,12 @@ import Testing
         }
         #expect(DeviceSnapshot.fastParse("2023-02-30T00:00:00.000Z") == nil)
         #expect(DeviceSnapshot.fastParse("2023-11-14T22:13:20Z") == nil)
+    }
+
+    @Test func syncMillisIsIdempotent() throws {
+        for _ in 0..<1_000 {
+            let date = Date(timeIntervalSinceReferenceDate: .random(in: 0...1e9)).syncMillis
+            #expect(date.syncMillis == date)
+        }
     }
 }

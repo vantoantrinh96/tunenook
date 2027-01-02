@@ -256,18 +256,18 @@ struct LegacyImportTests {
         // A new one is not written to the old defaults.
         let new = try OldMac()
         #expect(UUID(uuidString: try new.open().deviceID) != nil)
-        #expect(new.defaults.string(forKey: SyncController.deviceIDKey) == nil)
+        #expect(new.defaults.string(forKey: LegacyDefaults.deviceIDKey) == nil)
     }
 
     /// It was opened before the earlier version had an ID, and its import failed.
     @Test func aWaitingStoreTakesTheIDOfThisMac() throws {
         for fixture in ["legacy", nil] {
             let mac = try OldMac(fixture)
-            let id = mac.defaults.string(forKey: SyncController.deviceIDKey) ?? "this-mac"
-            mac.defaults.removeObject(forKey: SyncController.deviceIDKey)
+            let id = mac.defaults.string(forKey: LegacyDefaults.deviceIDKey) ?? "this-mac"
+            mac.defaults.removeObject(forKey: LegacyDefaults.deviceIDKey)
             let store = try mac.open()
             #expect(store.deviceID != id)
-            mac.defaults.set(id, forKey: SyncController.deviceIDKey)
+            mac.defaults.set(id, forKey: LegacyDefaults.deviceIDKey)
             #expect(mac.run(store) == .ready)
             #expect(store.deviceID == id)
             #expect(try mac.open().deviceID == id)
@@ -276,10 +276,10 @@ struct LegacyImportTests {
 
     @Test func aStoreInUseKeepsItsID() throws {
         let mac = try OldMac("legacy")
-        mac.defaults.set("another", forKey: SyncController.deviceIDKey)
+        mac.defaults.set("another", forKey: LegacyDefaults.deviceIDKey)
         let store = try mac.open()
         _ = try store.addTopic(name: "Mine", colorHex: "#123456", now: importTime)
-        mac.defaults.set("this-mac", forKey: SyncController.deviceIDKey)
+        mac.defaults.set("this-mac", forKey: LegacyDefaults.deviceIDKey)
         guard case .failed(let failure) = mac.run(store) else {
             Issue.record("it was imported")
             return
@@ -505,7 +505,7 @@ struct LegacyImportTests {
         }
         // The ID alone is made by the first start.
         let mac = try OldMac()
-        mac.defaults.set("this-mac", forKey: SyncController.deviceIDKey)
+        mac.defaults.set("this-mac", forKey: LegacyDefaults.deviceIDKey)
         let store = try mac.open()
         #expect(mac.run(store) == .ready)
         #expect(try store.importState() == .fresh)

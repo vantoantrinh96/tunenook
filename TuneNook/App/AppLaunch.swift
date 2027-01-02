@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import Observation
-import SwiftData
 
 /// Where the app finds its data, and what else its launch depends on.
 @MainActor
@@ -66,22 +65,17 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
     private(set) var updater: Updater?
 
     @ObservationIgnored private let place: AppPlace
-    @ObservationIgnored private let openOldStore: () throws -> ModelContainer
     @ObservationIgnored private let makeUpdater: () -> Updater
-    @ObservationIgnored private let build: (CoreStore, ModelContainer, Updater) -> App
+    @ObservationIgnored private let build: (CoreStore, Updater) -> App
     /// Kept between tries.
     @ObservationIgnored private var store: CoreStore?
 
-    /// - Parameter openOldStore: opens the SwiftData store that sync still uses,
-    ///   until Task 16. Called once the import is done.
     init(
         place: AppPlace,
-        openOldStore: @escaping () throws -> ModelContainer,
         makeUpdater: @escaping () -> Updater,
-        build: @escaping (CoreStore, ModelContainer, Updater) -> App
+        build: @escaping (CoreStore, Updater) -> App
     ) {
         self.place = place
-        self.openOldStore = openOldStore
         self.makeUpdater = makeUpdater
         self.build = build
     }
@@ -140,19 +134,13 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
     }
 
     private func finish(_ store: CoreStore) {
-        let container: ModelContainer
-        do {
-            container = try openOldStore()
-        } catch {
-            return fail(.opening(error, storeURL: place.oldStoreURL))
-        }
         do {
             // Catch up on rewards earned before this version, without celebrating them.
             _ = try store.unlockEarned(now: place.now())
         } catch {
             DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
         }
-        state = .ready(build(store, container, startedUpdater()))
+        state = .ready(build(store, startedUpdater()))
     }
 
     private func fail(_ failure: ImportFailure) {

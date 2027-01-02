@@ -1,11 +1,22 @@
 import AppKit
 import Foundation
 import Observation
-import SwiftData
 import SystemConfiguration
 
+/// What the other Macs are told of this one.
+struct SyncIdentity: Equatable, Sendable {
+    var deviceName: String
+    var appVersion: String
+
+    static var current: SyncIdentity {
+        SyncIdentity(
+            deviceName: SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac",
+            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+    }
+}
+
 /// Runs sync passes between this Mac and the shared folder: read the other
-/// Macs' files, capture local changes, merge, apply, then publish this Mac's file.
+/// Macs' files, have the core merge them with the store, then publish this Mac's file.
 @MainActor
 @Observable
 final class SyncController {
@@ -25,7 +36,7 @@ final class SyncController {
 
     private(set) var status: Status = .off {
         didSet {
-            if let notice = attention.update(for: status) { notifyAttention(notice) }
+            if let notice = attention.update(for: status) { app.notifyAttention(notice) }
         }
     }
     private(set) var folderDisplayPath: String?
@@ -38,95 +49,80 @@ final class SyncController {
     /// Stored so views observe it; persisted under `enabledKey`.
     private(set) var isEnabled: Bool
 
-    static let deviceIDKey = "sync.deviceID"
     static let enabledKey = "sync.enabled"
-    /// How long an unchanged device file keeps its `exportedAt` before it is refreshed.
-    private static let refreshInterval: TimeInterval = 86_400
-    private static let debounceDelay: Duration = .seconds(3)
+    /// What is in this Mac's file, so not the timer.
+    private static let syncedAreas: Set<Area> = [.topics, .tasks, .sessions, .goals, .settings, .rewards]
     private static let timerInterval: TimeInterval = 120
 
-    @ObservationIgnored private let context: ModelContext
+    /// What a pass needs of the rest of the app.
+    struct Host {
+        var radioIsStopped: () -> Bool
+        /// Called with a station chosen on another Mac, only while the radio is stopped.
+        var setRadioStation: (String) -> Void
+        /// Called with the title of the timer's task when it was deleted on another Mac.
+        var notifyTaskDeleted: (String) -> Void = { _ in }
+        /// Called when sync stops until the user acts.
+        var notifyAttention: (SyncAttentionNotice) -> Void = { _ in }
+    }
+
+    @ObservationIgnored private let store: CoreStore
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let goalStore: GoalStore
-    @ObservationIgnored private let rewards: RewardStore
-    @ObservationIgnored private let engine: TimerEngine
-    @ObservationIgnored private let baselineURL: URL
+    @ObservationIgnored private let app: Host
+    @ObservationIgnored private let identity: SyncIdentity
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private let radioIsStopped: () -> Bool
-    @ObservationIgnored private let setRadioStation: (String) -> Void
-    @ObservationIgnored private let notifyTaskDeleted: (String) -> Void
-    @ObservationIgnored private let notifyAttention: (SyncAttentionNotice) -> Void
     @ObservationIgnored private var attention = SyncAttentionTracker()
     @ObservationIgnored private let schedules: Bool
-    @ObservationIgnored private let identity: DeviceSnapshot
+    @ObservationIgnored private let debounceDelay: Duration
 
     @ObservationIgnored private var folderURL: URL?
-    @ObservationIgnored private var isApplying = false
     @ObservationIgnored private var passTask: Task<Void, Never>?
     @ObservationIgnored private var rerunRequested = false
     /// Set while the user chooses whose settings to keep. Nothing is kept from
-    /// that pass: the choice is applied to a fresh capture, so records made
-    /// while the dialog is open survive.
+    /// that pass: the choice is applied to what the store then has, so records
+    /// made while the dialog is open survive.
     @ObservationIgnored private var awaitingFirstSyncChoice = false
+    @ObservationIgnored private var changes: CoreStore.Observation?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
 
-    convenience init(context: ModelContext, defaults: UserDefaults, goalStore: GoalStore, rewards: RewardStore,
-                     engine: TimerEngine, radio: RadioPlayer?, notifications: NotificationService?,
-                     baselineURL: URL, now: @escaping () -> Date = Date.init) {
-        self.init(context: context, defaults: defaults, goalStore: goalStore, rewards: rewards, engine: engine,
-                  radio: radio, notifications: notifications, baselineURL: baselineURL, now: now,
-                  radioIsStopped: nil, schedules: true, notifyAttention: nil)
+    convenience init(
+        store: CoreStore, defaults: UserDefaults, radio: RadioPlayer, notifications: NotificationService
+    ) {
+        self.init(
+            store: store, defaults: defaults,
+            app: Host(
+                radioIsStopped: { radio.state == .stopped },
+                setRadioStation: { radio.selectedStationID = $0 },
+                notifyTaskDeleted: { [weak notifications] in
+                    notifications?.notifyTaskDeletedElsewhere(taskTitle: $0)
+                },
+                notifyAttention: { [weak notifications] in
+                    notifications?.notifySyncAttention(title: $0.title, body: $0.body)
+                }))
     }
 
-    /// `radioIsStopped` overrides the radio's state (tests); `schedules: false` keeps
-    /// passes to explicit `syncNow()` calls; `notifyAttention` overrides the
-    /// user notification posted when sync stops until the user acts (tests).
-    init(context: ModelContext, defaults: UserDefaults, goalStore: GoalStore, rewards: RewardStore,
-         engine: TimerEngine, radio: RadioPlayer?, notifications: NotificationService?,
-         baselineURL: URL, now: @escaping () -> Date, radioIsStopped: (() -> Bool)?, schedules: Bool,
-         notifyAttention: ((SyncAttentionNotice) -> Void)? = nil) {
-        self.context = context
+    /// - Parameter schedules: false keeps passes to explicit `syncNow()` calls (tests).
+    /// - Parameter debounce: how long after a change a pass follows.
+    init(
+        store: CoreStore, defaults: UserDefaults, app: Host, identity: SyncIdentity = .current,
+        now: @escaping () -> Date = Date.init, schedules: Bool = true, debounce: Duration = .seconds(3)
+    ) {
+        self.store = store
         self.defaults = defaults
-        self.goalStore = goalStore
-        self.rewards = rewards
-        self.engine = engine
-        self.baselineURL = baselineURL
+        self.app = app
+        self.identity = identity
         self.now = now
         self.schedules = schedules
-        if let radio {
-            self.radioIsStopped = radioIsStopped ?? { radio.state == .stopped }
-            self.setRadioStation = { radio.selectedStationID = $0 }
-        } else {
-            let setting = SyncedSetting.all.first { $0.key == "radio.selectedStationID" }
-            self.radioIsStopped = radioIsStopped ?? { true }
-            self.setRadioStation = { setting?.write(.string($0), to: defaults) }
-        }
-        self.notifyTaskDeleted = { [weak notifications] in notifications?.notifyTaskDeletedElsewhere(taskTitle: $0) }
-        self.notifyAttention = notifyAttention ?? { [weak notifications] notice in
-            notifications?.notifySyncAttention(title: notice.title, body: notice.body)
-        }
-        self.isEnabled = defaults.bool(forKey: Self.enabledKey)
-
-        let deviceID: String
-        if let saved = defaults.string(forKey: Self.deviceIDKey), !saved.isEmpty {
-            deviceID = saved
-        } else {
-            deviceID = UUID().uuidString
-            defaults.set(deviceID, forKey: Self.deviceIDKey)
-        }
-        var identity = DeviceSnapshot.empty(
-            deviceID: deviceID,
-            deviceName: SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac")
-        identity.appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        self.identity = identity
+        debounceDelay = debounce
+        isEnabled = defaults.bool(forKey: Self.enabledKey)
     }
 
     // MARK: - Turning sync on and off
 
     func start() {
-        guard isEnabled else {
+        // If the state can't be read now, each pass asks again.
+        guard isEnabled, (try? store.importState()) != .pending else {
             status = .off
             return
         }
@@ -224,125 +220,89 @@ final class SyncController {
         guard isEnabled else { return }
         status = .syncing
         do {
-            guard let folder = try existingFolder() else { throw SyncFolderError.needsFolder }
-            let deviceID = identity.deviceID
-            let readAt = now()
-            let read = try await Task.detached { try folder.read(excluding: deviceID, now: readAt) }.value
+            // While the data of the earlier version is still to be taken over, the store does not know what the
+            // other Macs have of this one. The launch sees to it that nobody gets here before.
+            let importState = try await Task.detached { [store] in
+                try store.waiting { store throws(CoreStoreError) in try store.importState() }
+            }.value
             guard isEnabled else { return }
-            devices = read.devices
-            notes = read.notes
-
-            // From here to the saved baseline nothing suspends, so no edit slips in between.
-            // Millisecond time, as every record keeps, for the merges and the first-sync choice alike.
-            let passNow = now().syncMillis
-            let (baseline, baselineData) = loadBaseline()
-            if baseline == nil, read.isIncomplete {
-                // Deciding the first sync without the other Mac's file would quietly pick
-                // a side later; wait for iCloud and try again on the next pass.
-                status = .waitingForDownload
+            guard importState != .pending else {
+                status = .off
                 return
             }
-            var local = try capturer.capture(baseline: baseline, now: passNow)
-            if baseline == nil, !read.snapshots.isEmpty {
-                let remote = SyncMerge.merge(read.snapshots, into: identity, now: passNow)
-                if let firstSyncChoice {
-                    // Applied to what differs now, which may not be what the dialog showed.
-                    local = FirstSync.choose(useThisMac: firstSyncChoice, local: local, remote: remote, now: passNow)
-                } else {
-                    let diffs = FirstSync.differences(local: local, remote: remote)
-                    if !diffs.isEmpty {
-                        awaitingFirstSyncChoice = true
-                        status = .awaitingChoice(diffs)
-                        return
-                    }
-                }
-            }
 
-            let merged = SyncMerge.merge([local] + read.snapshots, into: local, now: passNow)
-            isApplying = true
-            do {
-                try applier.apply(SyncMerge.resolve(merged))
-            } catch {
-                isApplying = false
-                context.rollback()
-                throw error
-            }
-            isApplying = false
-            var published = deferringUnappliedSettings(merged: merged, local: local)
-            // Encoded once, then used to compare, to save the baseline and to write the file.
-            var data: Data?
-            if let baseline, let baselineData,
-               passNow.timeIntervalSince(baseline.exportedAt) < Self.refreshInterval {
-                // Unchanged apart from `exportedAt` keeps the old one, so the file stays byte-identical.
-                var kept = published
-                kept.exportedAt = baseline.exportedAt
-                let keptData = try kept.encoded()
-                if keptData == baselineData {
-                    published = kept
-                    data = keptData
-                }
-            }
-            let fileData = try data ?? published.encoded()
-            if fileData != baselineData { try saveBaseline(fileData) }
-            clearSettledMerges(in: published, now: passNow)
-
-            try await Task.detached { try folder.writeIfChanged(deviceID: deviceID, data: fileData) }.value
+            guard let folder = try existingFolder() else { throw SyncFolderError.needsFolder }
+            let deviceID = store.deviceID
+            let read = try await Task.detached { try folder.read(excluding: deviceID) }.value
             guard isEnabled else { return }
-            status = .synced(passNow)
-        } catch SyncFolderError.needsFolder {
-            status = .needsFolder
+
+            // Whole milliseconds, as every record keeps.
+            let passNow = now().syncMillis
+            let input = SyncInput(
+                remoteFiles: read.files.map(\.data), isIncomplete: read.isIncomplete, keepsThisMac: firstSyncChoice,
+                radioIsStopped: app.radioIsStopped(), deviceName: identity.deviceName,
+                appVersion: identity.appVersion)
+            switch try await store.syncPass(input, now: passNow) {
+            case .waitingForDownload(let report):
+                // Deciding the first sync without the other Mac's file would quietly pick
+                // a side later; wait for iCloud and try again on the next pass.
+                guard isEnabled else { return }
+                show(report, of: read)
+                status = .waitingForDownload
+            case .awaitingChoice(let differences, let report):
+                guard isEnabled else { return }
+                show(report, of: read)
+                awaitingFirstSyncChoice = true
+                status = .awaitingChoice(differences.map(SettingDifference.init))
+            case .done(let file, let effects, let report):
+                // The store has taken all of it, so this goes on even if sync was turned off meanwhile. If
+                // the file can't be written the next pass has it again.
+                show(report, of: read)
+                effects.forEach(follow)
+                try await Task.detached { try folder.writeIfChanged(file, deviceID: deviceID) }.value
+                guard isEnabled else { return }
+                status = .synced(passNow)
+            }
         } catch {
-            status = .failed(error.localizedDescription)
+            // An error of a pass that was given up is nobody's concern.
+            guard isEnabled else { return }
+            if case SyncFolderError.needsFolder = error {
+                status = .needsFolder
+            } else {
+                status = .failed(error.localizedDescription)
+            }
         }
     }
 
-    /// Forgets merges whose source tombstone is older than 90 days, was pruned from
-    /// the baseline, or is live again (another Mac's newer edit brought it back).
-    private func clearSettledMerges(in baseline: DeviceSnapshot, now: Date) {
-        let pending = TopicMerger.pending(in: defaults)
-        guard !pending.isEmpty else { return }
-        let cutoff = now.addingTimeInterval(-90 * 86_400)
-        let topics = Dictionary(baseline.topics.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let settled = pending.keys.filter { id in
-            guard let topic = topics[id], topic.meta.deleted else { return true }
-            return topic.meta.modifiedAt < cutoff
+    /// Takes over what a pass found in the folder. The core may not be able to read a file that looked well.
+    private func show(_ report: SyncReport, of read: FolderRead) {
+        var notes = read.notes
+        for index in report.unreadable {
+            let name = read.files[index].name
+            notes[name] = FolderRead.unreadableNote(name)
         }
-        TopicMerger.clear(Array(settled), in: defaults)
+        for file in report.newer {
+            let name = read.files[file.index].name
+            notes[name] = FolderRead.newerNote(name, deviceName: file.deviceName)
+        }
+        self.notes = notes.sorted { $0.key < $1.key }.map(\.value)
+        devices = report.devices
     }
 
-    /// Settings the applier left alone (the station while the radio plays, an icon
-    /// not unlocked yet) keep this Mac's record, so the next capture sees no edit,
-    /// the other Mac's value still wins the next merge, and the applier retries.
-    private func deferringUnappliedSettings(merged: DeviceSnapshot, local: DeviceSnapshot) -> DeviceSnapshot {
-        var result = merged
-        for key in ["radio.selectedStationID", "rewards.menuBarIcon"] {
-            guard let mergedSetting = merged.settings[key], !mergedSetting.meta.deleted,
-                  let localSetting = local.settings[key], currentValue(of: key) != mergedSetting.value
-            else { continue }
-            result.settings[key] = localSetting
-        }
-        return result
-    }
-
-    private func currentValue(of key: String) -> SyncValue? {
-        switch key {
-        case "rewards.menuBarIcon": return .string(rewards.selectedIconID)
-        default: return SyncedSetting.all.first { $0.key == key }?.read(from: defaults)
+    private func follow(_ effect: SyncEffect) {
+        switch effect {
+        case .setRadioStation(let id):
+            // It may have come on during the pass. The store has the station, so it is there from the next
+            // start on.
+            guard app.radioIsStopped() else { return }
+            // Or another station was picked since, and this one would undo that.
+            if let settings = try? store.settings(), settings.selectedStationID != id { return }
+            app.setRadioStation(id)
+        case .runningTaskDeleted(let title): app.notifyTaskDeleted(title)
         }
     }
 
-    private var capturer: SnapshotCapture {
-        SnapshotCapture(context: context, defaults: defaults, goalStore: goalStore, rewards: rewards,
-                        identity: identity, mergedTopics: TopicMerger.pending(in: defaults))
-    }
-
-    private var applier: SnapshotApplier {
-        SnapshotApplier(context: context, defaults: defaults, goalStore: goalStore, rewards: rewards, engine: engine,
-                        radioIsStopped: radioIsStopped, setRadioStation: setRadioStation,
-                        notifyTaskDeleted: notifyTaskDeleted)
-    }
-
-    // MARK: - Folder and baseline
+    // MARK: - Folder
 
     private func setFolder(_ url: URL) {
         folderURL = url
@@ -359,19 +319,6 @@ final class SyncController {
         return SyncFolder(url: folderURL)
     }
 
-    /// The saved baseline and its bytes; both nil when missing or unreadable.
-    private func loadBaseline() -> (DeviceSnapshot?, Data?) {
-        guard let data = try? Data(contentsOf: baselineURL),
-              let snapshot = try? DeviceSnapshot.decode(data) else { return (nil, nil) }
-        return (snapshot, data)
-    }
-
-    private func saveBaseline(_ data: Data) throws {
-        try FileManager.default.createDirectory(at: baselineURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try data.write(to: baselineURL, options: .atomic)
-    }
-
     static func displayPath(for url: URL) -> String {
         let path = url.standardizedFileURL.path
         let cloudDocs = "/Library/Mobile Documents/com~apple~CloudDocs"
@@ -385,14 +332,11 @@ final class SyncController {
     // MARK: - Scheduling
 
     private func startScheduling() {
-        guard schedules, observers.isEmpty else { return }
+        guard schedules, changes == nil else { return }
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: ModelContext.didSave, object: context, queue: nil) { [weak self] _ in
-            Self.onMain { self?.scheduleDebouncedPass() }
-        })
-        observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { [weak self] _ in
-            Self.onMain { self?.scheduleDebouncedPass() }
-        })
+        changes = store.observe(Self.syncedAreas, ignoresPasses: true) { [weak self] in
+            self?.scheduleDebouncedPass()
+        }
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
             Self.onMain { self?.requestPass() }
         })
@@ -405,8 +349,7 @@ final class SyncController {
         }
     }
 
-    /// Runs `body` right away when already on the main thread (so a save made
-    /// while applying is seen with `isApplying` still set), otherwise hops there.
+    /// Runs `body` right away when already on the main thread, otherwise hops there.
     private nonisolated static func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
         if Thread.isMainThread {
             MainActor.assumeIsolated(body)
@@ -418,6 +361,8 @@ final class SyncController {
     @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
 
     private func stopScheduling() {
+        changes?.cancel()
+        changes = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
@@ -429,10 +374,10 @@ final class SyncController {
     }
 
     private func scheduleDebouncedPass() {
-        guard !isApplying, canRun else { return }
+        guard canRun else { return }
         debounceTask?.cancel()
-        debounceTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.debounceDelay)
+        debounceTask = Task { [weak self, debounceDelay] in
+            try? await Task.sleep(for: debounceDelay)
             guard !Task.isCancelled else { return }
             await self?.syncNow()
         }
@@ -441,17 +386,6 @@ final class SyncController {
     private func requestPass() {
         guard canRun else { return }
         Task { await syncNow() }
-    }
-}
-
-private extension SyncFolder {
-    /// Skips the write when the file already holds exactly these bytes, and
-    /// never recreates a folder removed since the pass began.
-    func writeIfChanged(deviceID: String, data: Data) throws {
-        guard FileManager.default.fileExists(atPath: url.path) else { throw SyncFolderError.needsFolder }
-        let file = url.appendingPathComponent("devices/\(deviceID).json")
-        if let existing = try? Data(contentsOf: file), existing == data { return }
-        try write(data, deviceID: deviceID)
     }
 }
 

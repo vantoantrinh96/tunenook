@@ -47,7 +47,7 @@ struct SyncIDBackfillTests {
         }
         try context.save()
 
-        let changed = try SyncIDBackfill.run(in: context)
+        let changed = try LegacyStore.separateTwins(in: context)
         #expect(changed == 3)
         let topics = try context.fetch(FetchDescriptor<Topic>())
         let sessions = try context.fetch(FetchDescriptor<FocusSession>())
@@ -62,6 +62,6 @@ struct SyncIDBackfillTests {
         context.insert(TodoTask(title: "B"))
         context.insert(session(at: 0))
         try context.save()
-        #expect(try SyncIDBackfill.run(in: context) == 0)
+        #expect(try LegacyStore.separateTwins(in: context) == 0)
     }
 }

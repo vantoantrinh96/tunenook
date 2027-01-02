@@ -2,69 +2,93 @@ import Foundation
 import Testing
 @testable import TuneNook
 
+/// What the first sync asks and what its answer does, for two stores that were never in one folder.
+@MainActor
 struct FirstSyncTests {
-    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-    var now: Date { t0.addingTimeInterval(3_600) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let here: TemporaryStore
+    let there: TemporaryStore
 
-    private func snapshot(_ id: String, settings: [String: SyncValue] = [:], goals: [(Int, String, Int)] = []) -> DeviceSnapshot {
-        var snap = DeviceSnapshot.empty(deviceID: id, deviceName: id)
-        let meta = SyncMeta(modifiedAt: .distantPast, modifiedBy: id, deleted: false)
-        for setting in SyncedSetting.all { snap.settings[setting.key] = SyncSetting(value: setting.defaultValue, meta: meta) }
-        for (key, value) in settings { snap.settings[key] = SyncSetting(value: value, meta: meta) }
-        snap.goals = goals.map { SyncGoal(day: day($0.0), meta: meta, kind: $0.1, target: $0.2) }
-        return snap
+    init() throws {
+        here = try TemporaryStore(now: now, deviceID: "mac-A")
+        there = try TemporaryStore(now: now, deviceID: "mac-B")
     }
 
-    private func day(_ n: Int) -> Date { t0.addingTimeInterval(Double(n) * 86_400) }
-
-    @Test func noDifferencesWhenEqual() {
-        let local = snapshot("mac-A", settings: ["timer.focusMinutes": .int(50)], goals: [(0, "minutes", 90)])
-        let remote = snapshot("mac-B", settings: ["timer.focusMinutes": .int(50)], goals: [(0, "minutes", 90)])
-        #expect(FirstSync.differences(local: local, remote: remote).isEmpty)
+    private func pass(_ store: CoreStore, _ files: [Data] = [], keepsThisMac: Bool? = nil) async throws -> SyncOutcome {
+        try await store.syncPass(
+            SyncInput(
+                remoteFiles: files, keepsThisMac: keepsThisMac, radioIsStopped: true, deviceName: "Mac", appVersion: "1"),
+            now: now)
     }
 
-    @Test func differencesListSettingsAndSameDayGoals() {
-        let local = snapshot("mac-A", settings: ["timer.focusMinutes": .int(50), "timer.autoStartFocus": .bool(true)],
-                             goals: [(0, "minutes", 90), (1, "sessions", 4)])
-        let remote = snapshot("mac-B", settings: ["timer.focusMinutes": .int(25)],
-                              goals: [(0, "sessions", 6), (2, "minutes", 60)])
-        let diffs = FirstSync.differences(local: local, remote: remote)
-
-        #expect(diffs.count == 3)
-        #expect(diffs.contains(SettingDifference(label: "Focus length", here: "50 min", there: "25 min")))
-        #expect(diffs.contains(SettingDifference(label: "Start focus automatically", here: "On", there: "Off")))
-        let goal = diffs.first { $0.label.hasPrefix("Daily goal from ") }
-        #expect(goal?.here == "90 min")
-        #expect(goal?.there == "6 sessions")
+    private func file(_ outcome: SyncOutcome) throws -> Data {
+        guard case .done(let file, _, _) = outcome else { throw SyncFolderError.needsFolder }
+        return file
     }
 
-    @Test func chooseThisMacStampsLocalValues() {
-        let local = snapshot("mac-A", settings: ["timer.focusMinutes": .int(50)], goals: [(0, "minutes", 90)])
-        let remote = snapshot("mac-B", settings: ["timer.focusMinutes": .int(25)], goals: [(0, "sessions", 6)])
-        let chosen = FirstSync.choose(useThisMac: true, local: local, remote: remote, now: now)
+    private func set(_ store: CoreStore, focus: Int, goal: DailyGoal) throws {
+        try store.setSetting(.focusMinutes, to: .int(focus), now: now)
+        try store.setGoal(goal, now: now)
+    }
 
+    @Test func noDifferencesWhenEqual() async throws {
+        for mac in [here, there] { try set(mac.store, focus: 50, goal: DailyGoal(kind: .minutes, target: 90)) }
+        let sent = try await file(pass(there.store))
+        _ = try await file(pass(here.store, [sent]))
+    }
+
+    @Test func differencesListSettingsAndSameDayGoals() async throws {
+        try set(here.store, focus: 50, goal: DailyGoal(kind: .minutes, target: 90))
+        try here.store.setSetting(.autoStartFocus, to: .bool(true), now: now)
+        try set(there.store, focus: 25, goal: DailyGoal(kind: .sessions, target: 6))
+        let sent = try await file(pass(there.store))
+        guard case .awaitingChoice(let differences, _) = try await pass(here.store, [sent]) else {
+            Issue.record("the pass did not ask")
+            return
+        }
+        let day = CoreLocale.utc.calendar.startOfDay(for: now).formatted(date: .abbreviated, time: .omitted)
+        #expect(differences.map(SettingDifference.init) == [
+            SettingDifference(label: "Focus length", here: "50 min", there: "25 min"),
+            SettingDifference(label: "Start focus automatically", here: "On", there: "Off"),
+            SettingDifference(label: "Daily goal from \(day)", here: "90 min", there: "6 sessions"),
+        ])
+    }
+
+    /// From a newer version, perhaps.
+    @Test func whatThisVersionDoesNotKnowIsShownAsItIs() {
+        #expect(SettingDifference(.setting(key: "future.key", here: .null, there: .string("x")))
+            == SettingDifference(label: "future.key", here: "None", there: "x"))
+        let goal = SettingDifference(.goal(
+            day: now, here: .init(kind: "pages", target: 10), there: .init(kind: "minutes", target: 60)))
+        #expect(goal.here == "10")
+        #expect(goal.there == "60 min")
+    }
+
+    private func chosen(keepsThisMac: Bool) async throws -> DeviceSnapshot {
+        try set(here.store, focus: 50, goal: DailyGoal(kind: .minutes, target: 90))
+        try set(there.store, focus: 25, goal: DailyGoal(kind: .sessions, target: 6))
+        let sent = try await file(pass(there.store))
+        return try await DeviceSnapshot.decode(file(pass(here.store, [sent], keepsThisMac: keepsThisMac)))
+    }
+
+    @Test func chooseThisMacStampsLocalValues() async throws {
+        let chosen = try await chosen(keepsThisMac: true)
         #expect(chosen.settings["timer.focusMinutes"]?.value == .int(50))
         #expect(chosen.settings["timer.focusMinutes"]?.meta == SyncMeta(modifiedAt: now, modifiedBy: "mac-A", deleted: false))
         #expect(chosen.goals.first?.target == 90)
         #expect(chosen.goals.first?.meta.modifiedAt == now)
         // Settings that did not differ keep their meta.
         #expect(chosen.settings["timer.shortBreakMinutes"]?.meta.modifiedAt == .distantPast)
-        // The chosen values win a merge against the remote.
-        let merged = SyncMerge.merge([chosen, remote], into: chosen, now: now)
-        #expect(merged.settings["timer.focusMinutes"]?.value == .int(50))
+        #expect(try here.store.settings().focusMinutes == 50)
     }
 
-    @Test func chooseOtherMacTakesRemoteValues() {
-        let local = snapshot("mac-A", settings: ["timer.focusMinutes": .int(50)], goals: [(0, "minutes", 90)])
-        let remote = snapshot("mac-B", settings: ["timer.focusMinutes": .int(25)], goals: [(0, "sessions", 6)])
-        let chosen = FirstSync.choose(useThisMac: false, local: local, remote: remote, now: now)
-
+    @Test func chooseOtherMacTakesRemoteValues() async throws {
+        let chosen = try await chosen(keepsThisMac: false)
         #expect(chosen.deviceID == "mac-A")
         #expect(chosen.settings["timer.focusMinutes"]?.value == .int(25))
         #expect(chosen.settings["timer.focusMinutes"]?.meta.modifiedBy == "mac-A")
         #expect(chosen.goals.first?.kind == "sessions")
         #expect(chosen.goals.first?.target == 6)
-        let merged = SyncMerge.merge([chosen, remote], into: chosen, now: now)
-        #expect(merged.settings["timer.focusMinutes"]?.value == .int(25))
+        #expect(try here.store.settings().focusMinutes == 25)
     }
 }

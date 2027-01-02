@@ -144,13 +144,20 @@ final class CoreStore: Sendable {
     ///
     /// The store keeps `body` as long as the observation lasts, so `body` should hold neither the store
     /// nor the observation's owner strongly.
-    func observe(_ areas: Set<Area>, _ body: @escaping @MainActor () -> Void) -> Observation {
-        Observation(notices: notices, id: notices.add(areas: areas, followsLocale: false, body: body))
+    ///
+    /// - Parameter ignoresPasses: leaves out what a sync pass changed, for who starts passes. Any other change
+    ///   made while one runs still counts.
+    func observe(
+        _ areas: Set<Area>, ignoresPasses: Bool = false, _ body: @escaping @MainActor () -> Void
+    ) -> Observation {
+        Observation(
+            notices: notices,
+            id: notices.add(areas: areas, followsLocale: false, ignoresPasses: ignoresPasses, body: body))
     }
 
     /// Like `observe`, after the time zone or the first weekday changed.
     func observeLocale(_ body: @escaping @MainActor () -> Void) -> Observation {
-        Observation(notices: notices, id: notices.add(areas: [], followsLocale: true, body: body))
+        Observation(notices: notices, id: notices.add(areas: [], followsLocale: true, ignoresPasses: false, body: body))
     }
 
     // MARK: Topics
@@ -411,13 +418,18 @@ final class CoreStore: Sendable {
 
     /// Merges the other Macs' files and returns this Mac's, as a whole or not at all. Runs off the
     /// main actor, and waits there while another process writes. Never start a pass because of a change
-    /// it reported itself.
+    /// it reported itself: `observe` can leave those out.
     nonisolated func syncPass(_ input: SyncInput, now: Date) async throws(CoreStoreError) -> SyncOutcome {
         // Detached, so it leaves the caller's actor whatever `nonisolated` comes to mean.
         let result = await Task.detached(priority: Task.currentPriority) {
             Result { () throws(CoreStoreError) in
                 try self.waiting { store throws(CoreStoreError) in
-                    try store.call { SyncOutcome(try $0.syncPass(input: input.core(now: now))) }
+                    // The core tells of its changes on this thread, before it returns.
+                    try store.call { core in
+                        try Notices.$isOfPass.withValue(true) {
+                            SyncOutcome(try core.syncPass(input: input.core(now: now)))
+                        }
+                    }
                 }
             }
         }.value
@@ -503,9 +515,13 @@ extension CoreStore {
 
 /// Passes the core's notices on to the observers, on the main actor.
 private final class Notices: ChangeListener {
+    /// Whether the command that runs in this task is a sync pass.
+    @TaskLocal static var isOfPass = false
+
     private struct Observer: Sendable {
         let areas: Set<Area>
         let followsLocale: Bool
+        let ignoresPasses: Bool
         let body: @MainActor () -> Void
         /// Whether a call is on its way, which covers any change until it starts.
         var isDue = false
@@ -527,10 +543,13 @@ private final class Notices: ChangeListener {
         state.withLock { state in areas.reduce(0) { $0 + state.changeCounts[$1, default: 0] } }
     }
 
-    func add(areas: Set<Area>, followsLocale: Bool, body: @escaping @MainActor () -> Void) -> Int {
+    func add(
+        areas: Set<Area>, followsLocale: Bool, ignoresPasses: Bool, body: @escaping @MainActor () -> Void
+    ) -> Int {
         state.withLock { state in
             state.lastID += 1
-            state.observers[state.lastID] = Observer(areas: areas, followsLocale: followsLocale, body: body)
+            state.observers[state.lastID] = Observer(
+                areas: areas, followsLocale: followsLocale, ignoresPasses: ignoresPasses, body: body)
             return state.lastID
         }
     }
@@ -546,7 +565,8 @@ private final class Notices: ChangeListener {
             for area in areas { state.changeCounts[area, default: 0] += 1 }
         }
         didChange?()
-        notify { !$0.areas.isDisjoint(with: areas) }
+        let isOfPass = Self.isOfPass
+        notify { !$0.areas.isDisjoint(with: areas) && !(isOfPass && $0.ignoresPasses) }
     }
 
     func localeChanged() {
