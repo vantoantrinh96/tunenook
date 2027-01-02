@@ -13,7 +13,7 @@ pub enum CoreError {
     NotFound,
     /// An argument is not acceptable.
     Invalid { reason: String },
-    /// Another process is writing to the store.
+    /// The store is in use: by another process that writes, or by the checkpoint of this one.
     Busy,
     /// A focus session on the task, or on a task of the topic, is in progress. Stop it first.
     TaskInUse,

@@ -76,7 +76,12 @@ final class CoreStore: Sendable {
     /// A command that was `busy` has done nothing, so all of it can be run again. The core itself waits only
     /// briefly, as nobody else can use the store meanwhile. A tick of the timer gets in during the pauses,
     /// and there is one after every failed try, as the callers of this take turns.
+    ///
+    /// The turns come in no particular order, and the five seconds include the wait for the first. So with
+    /// several callers one may have a single try, and wait somewhat longer than that for it.
     func waiting<T>(_ command: (CoreStore) throws(CoreStoreError) -> T) throws(CoreStoreError) -> T {
+        // Tests call the tools on the main actor, where nobody notices the wait.
+        assert(!Thread.isMainThread || TestHosting.isActive, "this blocks the thread for up to five seconds")
         let start = ContinuousClock.now
         while true {
             turn.lock()
