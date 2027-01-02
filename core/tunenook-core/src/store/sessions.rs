@@ -119,15 +119,20 @@ impl Core {
     }
 }
 
-/// Saves a session the timer ended.
+/// As the store has it.
+pub(crate) fn active_seconds(session: &SessionRecord) -> f64 {
+    // Whole milliseconds well below 2^53, so nothing is lost.
+    session.active_ms as f64 / 1000.0
+}
+
+/// Saves a session the timer ended. For a completed focus session, go through
+/// `stats::progress::follow_up`, which keeps the stats in step.
 pub(super) fn save(
     tx: &mut Write<'_>,
     session: &SessionRecord,
     now_ms: i64,
     device_id: &str,
 ) -> Result<(), CoreError> {
-    // Whole milliseconds well below 2^53, so nothing is lost.
-    let active_seconds = session.active_ms as f64 / 1000.0;
     tx.prepare_cached(
         "INSERT INTO sessions (id, kind, started_at, ended_at, active_seconds, completed, task_id,
                                visible_task_id, modified_at, modified_by, deleted)
@@ -139,7 +144,7 @@ pub(super) fn save(
         kind_name(session.kind),
         session.started_at_ms,
         session.ended_at_ms,
-        active_seconds,
+        active_seconds(session),
         session.completed,
         session.task_id,
         now_ms,

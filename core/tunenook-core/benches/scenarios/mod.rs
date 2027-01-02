@@ -1,12 +1,13 @@
 //! What `benches/store.rs` measures and `tests/budgets.rs` holds to its budget: the store's calls on
 //! ten years of data.
 //!
-//! The store keeps its size and shape however often a scenario runs. One that only rewrites a row
-//! goes back and forth between two values; the others have what they added or deleted undone in
-//! their untimed setup, by `Original::restore`: before every run if a run deletes something, and
-//! before every 50th if it adds one row.
+//! Each scenario starts from the original store, whichever ran before it: `Original::restore` is
+//! part of the untimed setup of its first run. The store then keeps its size and shape however often
+//! the scenario runs. One that only rewrites a row goes back and forth between two values; the
+//! others are restored again, before every run if a run deletes something, and before every 50th if
+//! it adds one row.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,6 +20,8 @@ use tunenook_core::core::{
 use tunenook_core::testkit::{self, Original};
 
 const MINUTE_MS: i64 = 60_000;
+const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
+const ZONE: &str = "Asia/Ho_Chi_Minh";
 /// What one screen shows of a long list.
 const PAGE: u32 = 50;
 
@@ -26,14 +29,24 @@ const COMMAND: Option<Duration> = Some(Duration::from_millis(1));
 /// Deletes and merges rewrite every row that pointed to what is gone.
 const CASCADE: Option<Duration> = Some(Duration::from_millis(100));
 const QUERY: Option<Duration> = Some(Duration::from_millis(5));
-const OPEN: Option<Duration> = Some(Duration::from_millis(50));
+const OPEN: Option<Duration> = Some(Duration::from_millis(20));
 const IDLE_TICK: Option<Duration> = Some(Duration::from_micros(50));
+
+/// Before which runs the store is put back as it was.
+#[derive(Clone, Copy)]
+pub enum Restored {
+    /// The first one only.
+    Once,
+    /// The first one and every so many after it.
+    Every(u32),
+}
 
 pub struct Scenario<'a> {
     pub name: &'static str,
     /// For the median, on an Apple silicon Mac in release. `None` for what no budget covers.
     #[allow(dead_code, reason = "only the test of the budgets reads it")]
     pub budget: Option<Duration>,
+    restored: Restored,
     /// Run before each `run`, and not timed.
     pub setup: Box<dyn FnMut() + 'a>,
     pub run: Box<dyn FnMut() + 'a>,
@@ -49,8 +62,8 @@ pub struct Store {
     typical: [TopicRow; 2],
     /// A task with 10 completed sessions.
     task: TaskRow,
-    /// How often a setup that adds rows has run.
-    runs: Cell<u32>,
+    /// The topic with the most tasks.
+    largest: TopicRow,
     copy: PathBuf,
     opened: RefCell<Option<Core>>,
     _dir: TempDir,
@@ -60,7 +73,7 @@ fn config(path: &Path, now_ms: i64) -> OpenConfig {
     OpenConfig {
         db_path: path.to_str().expect("a UTF-8 path").to_owned(),
         device_id: "6B0C2B54-3B0E-4C53-9C0A-2E6C5B8A0F11".to_owned(),
-        time_zone: "Asia/Ho_Chi_Minh".to_owned(),
+        time_zone: ZONE.to_owned(),
         utc_offset_seconds: 7 * 3600,
         first_weekday: 2,
         now_ms,
@@ -86,11 +99,13 @@ impl Store {
         core.set_setting(
             SettingKey::AutoStartBreaks,
             SettingValue::Bool(false),
-            now_ms,
+            data.now_ms,
         )
         .expect("a setting");
         let mut topics = core.topics().expect("topics");
-        topics.sort_by_key(|topic| (topic.open_tasks + topic.done_tasks).abs_diff(25));
+        let size = |topic: &TopicRow| topic.open_tasks + topic.done_tasks;
+        let largest = topics.iter().max_by_key(|topic| size(topic)).cloned();
+        topics.sort_by_key(|topic| size(topic).abs_diff(25));
         let task = core
             .done_tasks(None, 0, u32::MAX, now_ms)
             .expect("tasks")
@@ -104,7 +119,7 @@ impl Store {
             now_ms,
             typical: [next(), next()],
             task,
-            runs: Cell::new(0),
+            largest: largest.expect("a topic"),
             copy,
             opened: RefCell::new(None),
             core,
@@ -134,14 +149,20 @@ impl Store {
             topic_id: Some(topic.id.clone()),
             ..all.clone()
         };
+        let of_largest_topic = SessionFilter {
+            topic_id: Some(self.largest.id.clone()),
+            ..all.clone()
+        };
         let sessions = move |name, filter: SessionFilter| {
             query(name, move || core.sessions_page(filter.clone(), 0, PAGE))
         };
         let (mut title, mut done, mut minutes, mut target) = (false, true, 25, 90);
-        vec![
+        let mut west = false;
+        let scenarios = vec![
             Scenario {
                 name: "open",
                 budget: OPEN,
+                restored: Restored::Once,
                 // Closes the one before.
                 setup: Box::new(|| drop(self.opened.take())),
                 run: Box::new(move || {
@@ -155,11 +176,31 @@ impl Store {
             sessions("sessions_page", all),
             sessions("sessions_page_of_a_task", of_task),
             sessions("sessions_page_of_a_topic", of_topic),
+            sessions("sessions_page_of_the_largest_topic", of_largest_topic),
             query("reward_state", || core.reward_state()),
+            query("progress", move || core.progress(now)),
+            // A year, as 53 weeks.
+            query("heatmap", move || {
+                core.heatmap(now - 370 * DAY_MS, now, now)
+            }),
+            // For all time, with as many misses and weeks as the views show.
+            query("estimate_report", || core.estimate_report(None, 5)),
+            query("weekly_totals", move || core.weekly_totals(12, now)),
+            Scenario {
+                name: "progress_after_a_change_of_zone",
+                budget: None,
+                ..query("progress", move || {
+                    west = !west;
+                    let zone = if west { "America/New_York" } else { ZONE };
+                    core.set_locale(zone, 0, 2);
+                    core.progress(now)
+                })
+            },
             Scenario {
                 name: "add_task",
                 budget: COMMAND,
-                setup: Box::new(|| self.restore_at_times()),
+                restored: Restored::Every(50),
+                setup: Box::new(|| {}),
                 run: Box::new(move || {
                     let task = NewTask {
                         title: "Write the quarterly report".to_owned(),
@@ -191,14 +232,15 @@ impl Store {
                 target = 165 - target;
                 core.set_goal(GoalKind::Minutes, target, now)
             }),
-            self.cascade("delete_task", move || core.delete_task(&task.id, now)),
-            self.cascade("delete_topic", move || core.delete_topic(&topic.id, now)),
-            self.cascade("merge_topic", move || {
+            cascade("delete_task", move || core.delete_task(&task.id, now)),
+            cascade("delete_topic", move || core.delete_topic(&topic.id, now)),
+            cascade("merge_topic", move || {
                 core.merge_topic(&topic.id, &other.id, now)
             }),
             Scenario {
                 name: "timer_tick",
                 budget: IDLE_TICK,
+                restored: Restored::Once,
                 setup: Box::new(move || {
                     if core.timer_state().current_task_id.is_none() {
                         core.timer_start_focus(&task.id, now).expect("a session");
@@ -211,8 +253,8 @@ impl Store {
             Scenario {
                 name: "a_completed_focus_session",
                 budget: COMMAND,
+                restored: Restored::Every(50),
                 setup: Box::new(move || {
-                    self.restore_at_times();
                     core.timer_start_focus(&task.id, now).expect("a session");
                 }),
                 run: Box::new(move || {
@@ -223,31 +265,47 @@ impl Store {
             Scenario {
                 name: "resolve_nothing_to_change",
                 budget: None,
-                setup: Box::new(|| self.original.restore(core)),
+                restored: Restored::Once,
+                setup: Box::new(|| {}),
                 run: Box::new(|| assert_eq!(testkit::resolve(core), 0)),
             },
-        ]
+        ];
+        scenarios.into_iter().map(|s| self.restoring(s)).collect()
     }
 
-    fn restore_at_times(&self) {
-        let runs = self.runs.get();
-        if runs.is_multiple_of(50) {
-            self.original.restore(&self.core);
-        }
-        self.runs.set(runs + 1);
-    }
-
-    /// A command that deletes something, which is put back before each run.
-    fn cascade<'a, T, E: std::fmt::Debug>(
-        &'a self,
-        name: &'static str,
-        run: impl FnMut() -> Result<T, E> + 'a,
-    ) -> Scenario<'a> {
+    /// Puts restoring the store into the scenario's setup, by a count of the scenario's own runs.
+    fn restoring<'a>(&'a self, scenario: Scenario<'a>) -> Scenario<'a> {
+        let (restored, mut setup) = (scenario.restored, scenario.setup);
+        let mut runs: u32 = 0;
         Scenario {
-            budget: CASCADE,
-            setup: Box::new(|| self.original.restore(&self.core)),
-            ..query(name, run)
+            setup: Box::new(move || {
+                let is_due = match restored {
+                    Restored::Once => runs == 0,
+                    Restored::Every(n) => runs.is_multiple_of(n),
+                };
+                if is_due {
+                    self.core.set_locale(ZONE, 7 * 3600, 2);
+                    self.original.restore(&self.core);
+                    // Restoring has the stats rebuilt by the next call that needs them.
+                    self.core.progress(self.now_ms).expect("progress");
+                }
+                runs += 1;
+                setup();
+            }),
+            ..scenario
         }
+    }
+}
+
+/// A command that deletes something, which is put back before each run.
+fn cascade<'a, T, E: std::fmt::Debug>(
+    name: &'static str,
+    run: impl FnMut() -> Result<T, E> + 'a,
+) -> Scenario<'a> {
+    Scenario {
+        budget: CASCADE,
+        restored: Restored::Every(1),
+        ..query(name, run)
     }
 }
 
@@ -268,6 +326,7 @@ fn query<'a, T, E: std::fmt::Debug>(
     Scenario {
         name,
         budget: QUERY,
+        restored: Restored::Once,
         setup: Box::new(|| {}),
         run: Box::new(move || {
             black_box(run().expect(name));

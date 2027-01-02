@@ -59,7 +59,8 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_ended_at ON sessions (ended_at);
 -- The session list: its order, then what it filters by, so skipped sessions are not read.
 CREATE INDEX sessions_started_at ON sessions (started_at, id, kind, completed) WHERE deleted = 0;
-CREATE INDEX sessions_visible_task_id ON sessions (visible_task_id);
+-- With what makes a session count for its task, so counting them reads no session.
+CREATE INDEX sessions_visible_task_id ON sessions (visible_task_id, kind, completed);
 
 CREATE TABLE goals (
     day INTEGER NOT NULL PRIMARY KEY,
@@ -77,6 +78,21 @@ CREATE TABLE settings (
     modified_at INTEGER NOT NULL,
     modified_by TEXT NOT NULL,
     deleted INTEGER NOT NULL
+);
+
+-- Worked out from the sessions and goals, and never in a snapshot; see `stats::days`.
+CREATE TABLE focus_days (
+    day INTEGER NOT NULL PRIMARY KEY,
+    seconds REAL NOT NULL,
+    sessions INTEGER NOT NULL
+);
+CREATE TABLE streak_days (
+    day INTEGER NOT NULL PRIMARY KEY,
+    frozen INTEGER NOT NULL,
+    current INTEGER NOT NULL,
+    longest INTEGER NOT NULL,
+    freezes INTEGER NOT NULL,
+    met_days INTEGER NOT NULL
 );
 
 CREATE TABLE unlocked_icons (id TEXT NOT NULL PRIMARY KEY);

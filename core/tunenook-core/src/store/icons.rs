@@ -7,7 +7,9 @@ use super::FREE_ICON;
 use super::settings::{SettingKey, SettingValue, SyncedSettings};
 use crate::core::{Area, Core, Write};
 use crate::error::CoreError;
-use crate::rewards::AchievementProgress;
+use crate::rewards::{self, AchievementProgress};
+use crate::stats::days::{self, Rules};
+use crate::stats::progress;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RewardState {
@@ -17,25 +19,18 @@ pub struct RewardState {
     /// ones it may be an icon only a newer version knows, with no image here: what to show then is
     /// the caller's decision.
     pub selected_id: String,
-    /// `longest_streak` and `goal_days` are 0 until the core computes streaks.
+    /// As of the last time the timer was given: these do not change by themselves.
     pub achievements: AchievementProgress,
 }
 
 impl Core {
-    /// Changes with `Area::Rewards`, and `achievements` with `Area::Sessions` too.
+    /// Changes with `Area::Rewards`, and `achievements` with `Area::Sessions`, `Area::Goals` and
+    /// `Area::Settings` too, as the hour days start at decides which goals were met.
     pub fn reward_state(&self) -> Result<RewardState, CoreError> {
-        self.read(|c| {
-            let unlocked_ids = c
-                .prepare_cached("SELECT id FROM unlocked_icons ORDER BY id")?
-                .query_map([], |row| row.get(0))?
-                .collect::<Result<Vec<String>, _>>()?;
+        let now_ms = self.timer_state().now_ms;
+        self.read_stats(now_ms, |c, rules| {
+            let unlocked_ids = unlocked(c)?;
             let chosen = SyncedSettings::read(c)?.menu_bar_icon;
-            let total_sessions = c
-                .prepare_cached(
-                    "SELECT count(*) FROM sessions
-                     WHERE deleted = 0 AND kind = 'focus' AND completed = 1",
-                )?
-                .query_row([], |row| row.get(0))?;
             Ok(RewardState {
                 selected_id: if unlocked_ids.contains(&chosen) {
                     chosen
@@ -43,10 +38,7 @@ impl Core {
                     FREE_ICON.to_owned()
                 },
                 unlocked_ids,
-                achievements: AchievementProgress {
-                    total_sessions,
-                    ..AchievementProgress::default()
-                },
+                achievements: progress::achievements(c, rules, now_ms)?,
             })
         })
     }
@@ -56,6 +48,31 @@ impl Core {
         let value = SettingValue::Text(id.to_owned());
         self.set_setting(SettingKey::MenuBarIcon, value, now_ms)
     }
+
+    /// Unlocks what the sessions and goals so far have earned, as of `now_ms`, and returns what was
+    /// not unlocked before, in the order of `rewards::icon_rules`. To be called at launch, for
+    /// icons earned before this version or on another Mac, which are no reason to celebrate.
+    pub fn unlock_earned(&self, now_ms: i64) -> Result<Vec<String>, CoreError> {
+        self.write(|tx| {
+            let rules = Rules::read(tx, self.locale())?;
+            if !days::are_current(tx, &rules)? {
+                days::rebuild(tx, &rules, now_ms)?;
+            }
+            let achievements = progress::achievements(tx, &rules, now_ms)?;
+            let earned = rewards::newly_unlocked(&achievements, &unlocked(tx)?);
+            unlock(tx, &earned)?;
+            Ok(earned)
+        })
+    }
+}
+
+/// In alphabetical order.
+pub(crate) fn unlocked(c: &Connection) -> Result<Vec<String>, CoreError> {
+    let ids = c
+        .prepare_cached("SELECT id FROM unlocked_icons ORDER BY id")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(ids)
 }
 
 pub(super) fn require_unlocked(c: &Connection, id: &str) -> Result<(), CoreError> {
@@ -73,10 +90,6 @@ pub(super) fn require_unlocked(c: &Connection, id: &str) -> Result<(), CoreError
 
 /// Records icons as unlocked, for good. IDs this version does not know are kept, so a newer one's
 /// icons survive here.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the follow-up of a session to come")
-)]
 pub(crate) fn unlock(tx: &mut Write<'_>, ids: &[String]) -> Result<(), CoreError> {
     let mut added = 0;
     for id in ids {
@@ -94,6 +107,8 @@ pub(crate) fn unlock(tx: &mut Write<'_>, ids: &[String]) -> Result<(), CoreError
 mod tests {
     use super::*;
     use crate::store::testing::{Place, insert_session, listen};
+
+    const NOW: i64 = 1_800_000_000_000;
 
     fn unlock(core: &Core, ids: &[&str]) {
         let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
@@ -181,14 +196,16 @@ mod tests {
         insert_session(&core, "s3", None, "focus", false);
         insert_session(&core, "s4", None, "shortBreak", true);
         insert_session(&core, "s5", None, "focus", true);
-        core.write(|tx| Ok(tx.execute("UPDATE sessions SET deleted = 1 WHERE id = 's5'", [])?))
-            .unwrap();
+        core.write(|tx| {
+            tx.execute("UPDATE sessions SET deleted = 1 WHERE id = 's5'", [])?;
+            days::forget(tx)
+        })
+        .unwrap();
         let achievements = core.reward_state().unwrap().achievements;
         assert_eq!(achievements.total_sessions, 2);
     }
 
     #[test]
-    #[ignore = "Task 5"]
     fn achievements_know_the_longest_streak_and_the_days_met() {
         let place = Place::new();
         let core = place.open_utc();
@@ -202,6 +219,53 @@ mod tests {
                 longest_streak: 1,
                 goal_days: 1,
             }
+        );
+    }
+
+    #[test]
+    fn nothing_earned_unlocks_nothing() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let heard = listen(&core);
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        insert_session(&core, "s1", None, "focus", false);
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        assert!(heard.take().is_empty());
+        assert_eq!(core.revision(), Ok(0));
+    }
+
+    #[test]
+    fn earned_icons_are_unlocked_once() {
+        let place = Place::new();
+        let core = place.open_utc();
+        core.set_goal(crate::core::GoalKind::Sessions, 1, 0)
+            .unwrap();
+        for n in 0..10 {
+            insert_session(&core, &n.to_string(), None, "focus", true);
+        }
+        // The longest streak counts, however long ago, not the current one.
+        core.write(|tx| {
+            tx.execute(
+                "UPDATE sessions SET ended_at = ended_at + id % 3 * 86400000",
+                [],
+            )?;
+            days::forget(tx)
+        })
+        .unwrap();
+        let before = core.revision().unwrap();
+        let heard = listen(&core);
+        // In the order of the catalogue.
+        assert_eq!(
+            core.unlock_earned(NOW).unwrap(),
+            ["timer", "flame", "leaf"].map(str::to_owned)
+        );
+        assert_eq!(heard.take(), [[Area::Rewards]]);
+        assert_eq!(core.revision(), Ok(before + 1));
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        assert!(heard.take().is_empty());
+        assert_eq!(
+            core.reward_state().unwrap().unlocked_ids,
+            ["flame", "leaf", "note", "timer"]
         );
     }
 }

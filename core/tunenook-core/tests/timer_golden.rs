@@ -277,7 +277,7 @@ fn the_core_replays_the_swift_trace() {
                     event => event.into(),
                 });
             }
-            assert_eq!(outcome.events, expected, "events, {at}");
+            assert_eq!(without_follow_ups(outcome.events), expected, "events, {at}");
             let mut expected = state(step.state);
             expected.current_task_id = expected.current_task_id.map(id_of);
             assert_eq!(outcome.state, expected, "state, {at}");
@@ -290,6 +290,23 @@ fn the_core_replays_the_swift_trace() {
             &ended,
         );
     }
+}
+
+/// The trace has no follow-ups, so they are taken out, once it is sure that each completed focus
+/// session has one and nothing else does.
+fn without_follow_ups(events: Vec<core::TimerEvent>) -> Vec<core::TimerEvent> {
+    let without = |event| match event {
+        core::TimerEvent::SessionEnded { record, follow_up } => {
+            let is_due = record.completed && record.kind == SessionKind::Focus;
+            assert_eq!(follow_up.is_some(), is_due, "{record:?}");
+            core::TimerEvent::SessionEnded {
+                record,
+                follow_up: None,
+            }
+        }
+        event => event,
+    };
+    events.into_iter().map(without).collect()
 }
 
 /// Checks that the store holds exactly the sessions in `ended`.

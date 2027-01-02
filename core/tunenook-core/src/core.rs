@@ -20,10 +20,15 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::error::CoreError;
 use crate::locale::Locale;
+use crate::stats::days::{self, Rules};
 use crate::store::{self, meta};
 use crate::timer::{self, Timer, TimerSettings, TimerState};
 
 pub use crate::rewards::Celebration as CelebrationEvent;
+pub use crate::stats::estimates::{
+    EstimateMiss, EstimateReport, EstimateSummary, TopicEstimate, WeekTotal,
+};
+pub use crate::stats::progress::{DayCell, FREEZE_EVERY, MAX_FREEZES, Progress};
 pub use crate::store::goals::{Goal, GoalKind};
 pub use crate::store::icons::RewardState;
 pub use crate::store::sessions::{SessionFilter, SessionPage, SessionRow};
@@ -161,6 +166,27 @@ impl Core {
         body(&lock(&self.connection))
     }
 
+    /// Runs `body` like `read`, with the day tables up to date. If they are not, they are rebuilt
+    /// first, in a transaction of their own that nobody is told of.
+    pub(crate) fn read_stats<T>(
+        &self,
+        now_ms: i64,
+        body: impl FnOnce(&Connection, &Rules) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let mut connection = lock(&self.connection);
+        let locale = self.locale();
+        let mut rules = Rules::read(&connection, locale.clone())?;
+        if !days::are_current(&connection, &rules)? {
+            (rules, _) = self.transact(&mut connection, |tx| {
+                // Read again: another connection may have changed the goal or the hour since.
+                let rules = Rules::read(tx, locale)?;
+                days::rebuild(tx, &rules, now_ms)?;
+                Ok(rules)
+            })?;
+        }
+        body(&connection, &rules)
+    }
+
     /// A copy of the timer as the last command left it.
     pub(crate) fn timer(&self) -> Timer {
         lock(&self.timer).clone()
@@ -204,7 +230,7 @@ impl Core {
             let (events, areas) = if events.iter().any(ended) {
                 self.transact(&mut connection, |tx| {
                     tx.timer = timer;
-                    store::timer::save_ended(tx, events, now_ms, &self.device_id)
+                    store::timer::save_ended(tx, events, now_ms, &self.device_id, self.locale())
                 })?
             } else {
                 let events = events.into_iter().map(Into::into).collect();
@@ -299,4 +325,56 @@ impl Deref for Write<'_> {
 /// unfinished transaction rolls back as the panic passes, and the rest is replaced whole.
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::store::testing::{Place, at};
+
+    const DAY: i64 = 24 * 3_600_000;
+
+    thread_local! {
+        /// The connection that holds the write lock until the core waits for it.
+        static OTHER: RefCell<Option<Connection>> = const { RefCell::new(None) };
+    }
+
+    /// The goal changes while the rebuild waits for the store's write lock: SQLite calls the busy
+    /// handler, on this very thread, when it finds the lock taken.
+    #[test]
+    fn a_rebuild_goes_by_the_goal_of_its_own_transaction() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let now = at("2026-11-25T12:00");
+        core.set_goal(GoalKind::Sessions, 5, now - 9 * DAY).unwrap();
+        core.write(|tx| {
+            for n in 0..3 {
+                tx.execute(
+                    "INSERT INTO sessions VALUES (?1, 'focus', ?2, ?2, 600, 1, NULL, NULL, 1,
+                                                  'other', 0)",
+                    (n.to_string(), now - n * DAY),
+                )?;
+            }
+            days::forget(tx)
+        })
+        .unwrap();
+        let other = place.raw();
+        other
+            .execute_batch("BEGIN IMMEDIATE; UPDATE goals SET target = 1;")
+            .unwrap();
+        OTHER.set(Some(other));
+        lock(&core.connection)
+            .busy_handler(Some(|_| {
+                let other = OTHER.take();
+                other.is_some_and(|other| other.execute_batch("COMMIT").is_ok())
+            }))
+            .unwrap();
+
+        assert_eq!(core.progress(now).unwrap().streak_current, 3);
+        assert!(OTHER.take().is_none(), "the rebuild did not wait");
+        // And what it saved is right for the next one.
+        assert_eq!(core.progress(now).unwrap().streak_current, 3);
+    }
 }

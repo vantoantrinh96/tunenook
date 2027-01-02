@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 use crate::core::{Area, ChangeListener, Core, OpenConfig};
 use crate::error::CoreError;
+use crate::stats::days;
 use crate::store::resolve::resolve;
 use crate::store::tasks::{NewTask, TaskRow};
 
@@ -60,6 +61,30 @@ pub(crate) fn strings(connection: &Connection, sql: &str) -> Vec<String> {
     let mut statement = connection.prepare(sql).unwrap();
     let rows = statement.query_map([], |row| row.get(0)).unwrap();
     rows.map(Result::unwrap).collect()
+}
+
+/// Checks that `sql`, which counts the sessions `s` of tasks, looks at no session for it, only at an
+/// index.
+pub(crate) fn assert_counts_by_index(core: &Core, sql: &str) {
+    core.read(|c| {
+        let mut statement = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        // Unbound parameters are NULL.
+        let mut rows = statement.raw_query();
+        let mut steps = Vec::new();
+        while let Some(row) = rows.next()? {
+            steps.push(row.get::<_, String>(3)?);
+        }
+        let of_sessions: Vec<_> = (steps.iter())
+            .filter(|step| step.starts_with("SEARCH s ") || step.starts_with("SCAN s "))
+            .collect();
+        assert!(!of_sessions.is_empty(), "{steps:?}");
+        for step in of_sessions {
+            let expected = "SEARCH s USING COVERING INDEX sessions_visible_task_id ";
+            assert!(step.starts_with(expected), "{steps:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[derive(Default)]
@@ -123,6 +148,7 @@ pub(crate) fn insert_session(
              VALUES (?1, ?2, 0, 1500000, 1500, ?3, ?4, 1, 'other', 0)",
             rusqlite::params![id, kind, completed, task_id],
         )?;
+        days::forget(tx)?;
         resolve(tx)
     })
     .unwrap();

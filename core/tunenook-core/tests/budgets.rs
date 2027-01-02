@@ -14,7 +14,8 @@ const RUNS: usize = 101;
 const ENOUGH: Duration = Duration::from_secs(2);
 /// The budgets are for an Apple silicon Mac; the shared machines of CI are slower and noisy.
 const MARGIN: u32 = 5;
-/// For `testkit::fill`, so the tests and benchmarks on this data stay quick to start.
+/// For `testkit::fill`, without the margin, so the tests and benchmarks on this data stay quick to
+/// start on any machine.
 const FILL: Duration = Duration::from_secs(2);
 
 #[test]
@@ -23,11 +24,11 @@ fn budgets_hold_on_ten_years() {
     let (store, filled_in) = scenarios::Store::new();
     println!("filling the store: {filled_in:.1?}");
     println!(
-        "{:28} {:>10} {:>10} {:>10}",
+        "{:36} {:>10} {:>10} {:>10}",
         "", "median", "slowest", "budget"
     );
     let mut missed = Vec::new();
-    if filled_in > FILL * MARGIN {
+    if filled_in > FILL {
         missed.push("fill");
     }
     for mut scenario in store.scenarios() {
@@ -42,7 +43,7 @@ fn budgets_hold_on_ten_years() {
         let (median, slowest) = (times[times.len() / 2], times[times.len() - 1]);
         let budget = scenario.budget.map_or("-".to_owned(), |b| format!("{b:?}"));
         println!(
-            "{:28} {:>10} {:>10} {budget:>10}",
+            "{:36} {:>10} {:>10} {budget:>10}",
             scenario.name,
             format!("{median:.1?}"),
             format!("{slowest:.1?}")
@@ -53,6 +54,6 @@ fn budgets_hold_on_ten_years() {
     }
     assert!(
         missed.is_empty(),
-        "over {MARGIN} times the budget: {missed:?}"
+        "over the limit ({MARGIN} times the budget; 2 s for fill): {missed:?}"
     );
 }
