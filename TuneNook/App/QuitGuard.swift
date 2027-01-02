@@ -10,9 +10,9 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
         case stay
     }
 
-    /// How long a logout, restart or shutdown waits for an answer. Then TuneNook stays open, which calls it
-    /// off: the session is only ever lost if the user says so.
-    static let systemQuitLimit: TimeInterval = 30
+    /// How long a logout, restart or shutdown is held up for a session that can't be saved. Then it goes on,
+    /// and the session is lost: there may be nobody at the Mac to ask.
+    static let systemQuitLimit: Duration = .seconds(5)
 
     /// Nil as long as there is no timer.
     var engine: () -> TimerEngine? = { nil }
@@ -20,11 +20,30 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
 
     /// Every way to quit ends up here: the menu, ⌘Q, the Dock, a logout and Sparkle's relaunch.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Also while the question is open: nothing here calls a logout off.
+        if Self.isSystemQuit {
+            Self.saveBeforeSystemQuit(engine())
+            return .terminateNow
+        }
         // A second quit while the question is open.
         guard !isAsking else { return .terminateCancel }
         isAsking = true
         defer { isAsking = false }
         return Self.mayQuit(engine(), ask: ask) ? .terminateNow : .terminateCancel
+    }
+
+    /// Tries to save the session held until `limit` has passed. Blocks the main actor meanwhile.
+    static func saveBeforeSystemQuit(_ engine: TimerEngine?, limit: Duration = systemQuitLimit) {
+        guard let engine else { return }
+        let start = ContinuousClock.now
+        while !engine.retrySaving() {
+            guard ContinuousClock.now - start < limit else {
+                DiagnosticLog.write(.system, "timer: the Mac logged out with a session that could not be saved")
+                DiagnosticLog.shared.flush()
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
     }
 
     /// Tries once more to save the session held, and asks only if that fails.
@@ -38,16 +57,14 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
         return answer == .quit
     }
 
-    /// What ends the question without the user, looked at every second.
-    static func answer(for engine: TimerEngine, waited: TimeInterval, isSystemQuit: Bool) -> Answer? {
+    /// Whether the question has settled itself, looked at every second.
+    static func isSaved(_ engine: TimerEngine) -> Bool {
         // The engine's own ticks may not come through while the question is open.
         engine.tick()
-        if !engine.isHoldingSession { return .quit }
-        return isSystemQuit && waited >= systemQuitLimit ? .stay : nil
+        return !engine.isHoldingSession
     }
 
     private func ask(_ engine: TimerEngine) -> Answer {
-        let isSystemQuit = Self.isSystemQuit
         let alert = NSAlert()
         alert.messageText = "Your last session hasn't been saved yet. Quit anyway and lose it?"
         alert.informativeText = """
@@ -58,21 +75,19 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
         quit.hasDestructiveAction = true
         activateApp()
 
-        var answer: Answer?
-        let start = ContinuousClock.now
+        var isSaved = false
         let timer = Timer(timeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
-                guard answer == nil else { return }
-                let waited = (ContinuousClock.now - start) / .seconds(1)
-                answer = Self.answer(for: engine, waited: waited, isSystemQuit: isSystemQuit)
-                if answer != nil { NSApp.abortModal() }
+                guard !isSaved else { return }
+                isSaved = Self.isSaved(engine)
+                if isSaved { NSApp.abortModal() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         defer { timer.invalidate() }
         let response = alert.runModal()
         alert.window.orderOut(nil)
-        return answer ?? (response == .alertSecondButtonReturn ? .quit : .stay)
+        return isSaved || response == .alertSecondButtonReturn ? .quit : .stay
     }
 
     /// Whether macOS is logging out, restarting or shutting down: only then does the quit give a reason.

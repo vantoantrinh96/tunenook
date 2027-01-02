@@ -2,8 +2,10 @@ import SwiftUI
 
 struct MainView: View {
     @Bindable var navigation: WindowNavigation
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
+        @Bindable var settings = settings
         NavigationSplitView {
             // An optional binding: a List may clear its selection, which then keeps the screen.
             List(selection: Binding(get: { navigation.screen }, set: { if let new = $0 { navigation.screen = new } } as (MainScreen?) -> Void)) {
@@ -37,5 +39,7 @@ struct MainView: View {
         }
         .frame(minWidth: 860, minHeight: 600)
         .onAppear(perform: activateApp)
+        // The station is picked here.
+        .failureAlert($settings.failure)
     }
 }

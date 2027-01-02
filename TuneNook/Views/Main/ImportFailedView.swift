@@ -14,6 +14,12 @@ struct ImportFailedView: View {
                 .font(.headline)
             Text(failure.explanation)
             Text(failure.nextStep)
+            if let url = failure.reportURL {
+                Link(url.absoluteString, destination: url)
+            }
+            if let note = failure.reinstallNote {
+                Text(note)
+            }
             Text(failure.oldDataNote)
                 .foregroundStyle(.secondary)
             if let oldFiles = failure.oldFiles {

@@ -1,7 +1,8 @@
 //! The time budgets of the store's calls. Ignored by default, as they hold in release only:
 //! `cargo test --release --features testkit --test budgets -- --ignored --nocapture`.
+//! With `STRICT_BUDGETS=1` they are held to the budgets themselves, for a quiet Mac before a release.
 
-#![allow(clippy::expect_used, clippy::indexing_slicing)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 #[path = "../benches/scenarios/mod.rs"]
 mod scenarios;
@@ -17,7 +18,14 @@ use tunenook_core::testkit;
 const RUNS: usize = 101;
 const ENOUGH: Duration = Duration::from_secs(2);
 /// The budgets are for an Apple silicon Mac; the shared machines of CI are slower and noisy.
-const MARGIN: u32 = 5;
+fn margin() -> u32 {
+    match std::env::var("STRICT_BUDGETS").as_deref() {
+        Ok("1") => 1,
+        Ok(other) => panic!("STRICT_BUDGETS is 1 or not set, not {other:?}"),
+        Err(_) => 5,
+    }
+}
+
 /// For `testkit::fill`, without the margin, so the tests and benchmarks on this data stay quick to
 /// start on any machine.
 const FILL: Duration = Duration::from_secs(2);
@@ -33,6 +41,7 @@ static ALONE: Mutex<()> = Mutex::new(());
 #[ignore = "for a release build"]
 fn budgets_hold_on_ten_years() {
     let _alone = ALONE.lock();
+    let margin = margin();
     let (store, filled_in) = scenarios::Store::new();
     println!("filling the store: {filled_in:.1?}");
     println!(
@@ -65,13 +74,13 @@ fn budgets_hold_on_ten_years() {
             format!("{median:.1?}"),
             format!("{slowest:.1?}")
         );
-        if scenario.budget.is_some_and(|b| median > b * MARGIN) {
+        if scenario.budget.is_some_and(|b| median > b * margin) {
             missed.push(scenario.name);
         }
     }
     assert!(
         missed.is_empty(),
-        "over the limit ({MARGIN} times the budget; 2 s for fill): {missed:?}"
+        "over the limit ({margin} times the budget; 2 s for fill): {missed:?}"
     );
 }
 
@@ -100,6 +109,10 @@ fn the_import_holds_its_budget_on_ten_years() {
             "{name}: {topics} topics, {tasks} tasks, {sessions} sessions: median {:.1?}, slowest {:.1?}",
             times[2], times[4]
         );
-        assert!(times[2] <= IMPORT * MARGIN, "{name} took {:.1?}", times[2]);
+        assert!(
+            times[2] <= IMPORT * margin(),
+            "{name} took {:.1?}",
+            times[2]
+        );
     }
 }

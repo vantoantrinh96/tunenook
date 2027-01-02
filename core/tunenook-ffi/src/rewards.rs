@@ -149,12 +149,6 @@ pub fn completion(requirement: Requirement, progress: AchievementProgress) -> f6
     rewards::completion(&requirement.into(), &progress.into())
 }
 
-/// Icons earned by `progress` that are not unlocked yet, in catalogue order.
-#[uniffi::export]
-pub fn newly_unlocked(progress: AchievementProgress, unlocked_ids: Vec<String>) -> Vec<String> {
-    rewards::newly_unlocked(&progress.into(), &unlocked_ids)
-}
-
 /// Whether the user's chosen level shows `celebration`.
 #[uniffi::export]
 pub fn level_allows(level: CelebrationLevel, celebration: Celebration) -> bool {

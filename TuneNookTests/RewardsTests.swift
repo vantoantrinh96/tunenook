@@ -5,36 +5,34 @@ import Testing
 
 @MainActor
 struct RewardsTests {
-    func makeStore() -> RewardStore {
-        let defaults = TestDefaults.make()
-        return RewardStore(defaults: defaults)
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func focus(_ store: CoreStore, at start: Date) throws -> SessionFollowUp? {
+        _ = try store.timerStart(now: start)
+        let outcome = try store.timerTick(now: start.addingTimeInterval(1_500))
+        _ = try store.timerAbandon(now: start.addingTimeInterval(1_500))
+        for case .sessionEnded(_, let followUp) in outcome.events { return followUp }
+        return nil
     }
 
-    @Test func classicIconIsAlwaysUnlocked() {
-        let store = makeStore()
-        #expect(store.isUnlocked(.classic))
-        #expect(store.selectedIcon == .classic)
+    @Test func classicIconIsAlwaysUnlocked() throws {
+        let state = try TemporaryStore(now: now).store.rewardState()
+        #expect(state.isUnlocked(.classic))
+        #expect(state.selectedIcon == .classic)
     }
 
-    @Test func firstSessionUnlocksStopwatch() {
-        let store = makeStore()
-        let unlocked = store.update(with: AchievementProgress(totalSessions: 1))
-        #expect(unlocked.map(\.id) == ["timer"])
-        // Reporting the same progress again unlocks nothing new.
-        #expect(store.update(with: AchievementProgress(totalSessions: 1)).isEmpty)
+    @Test func firstSessionUnlocksStopwatch() throws {
+        let temporary = try TemporaryStore(now: now)
+        #expect(try focus(temporary.store, at: now)?.unlockedIDs == ["timer"])
+        // The next one unlocks nothing new.
+        #expect(try focus(temporary.store, at: now.addingTimeInterval(1_800))?.unlockedIDs == [])
+        #expect(try temporary.store.rewardState().unlockedIDs == ["note", "timer"])
     }
 
-    @Test func unlocksSurviveLowerProgress() {
-        let store = makeStore()
-        store.update(with: AchievementProgress(totalSessions: 12, longestStreak: 3))
-        store.update(with: .init())
-        #expect(store.unlockedIDs.isSuperset(of: ["timer", "leaf", "flame"]))
-    }
-
-    @Test func lockedIconCannotBeSelected() {
-        let store = makeStore()
-        store.select(MenuBarIcon.with(id: "crown")!)
-        #expect(store.selectedIcon == .classic)
+    @Test func lockedIconCannotBeSelected() throws {
+        let temporary = try TemporaryStore(now: now)
+        #expect(throws: CoreStoreError.self) { try temporary.store.selectIcon("crown", now: now) }
+        #expect(try temporary.store.rewardState().selectedIcon == .classic)
     }
 
     @Test func theLevelDecidesWhatIsShown() {

@@ -485,7 +485,8 @@ private extension EstimateSummary {
     init(_ summary: CoreBindings.EstimateSummary) {
         self.init(
             tasks: Int(summary.tasks), estimated: Int(summary.estimated), actual: Int(summary.actual),
-            under: Int(summary.under), onTarget: Int(summary.onTarget), over: Int(summary.over))
+            under: Int(summary.under), onTarget: Int(summary.onTarget), over: Int(summary.over),
+            ratio: summary.ratio)
     }
 }
 

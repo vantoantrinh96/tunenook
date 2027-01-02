@@ -321,6 +321,39 @@ struct CoreStoreTests {
         ]))
     }
 
+    /// Whoever starts passes must not hear of what one changed, though the others do. A change that somebody else
+    /// makes while it runs still counts.
+    @Test func aPassIsNotHeardByWhoIgnoresPasses() async throws {
+        let now = clock.now
+        let other = try TemporaryStore(now: now, deviceID: "mac-B")
+        _ = try other.store.addTopic(name: "Theirs", colorHex: "#E5533D", now: now)
+        let first = FirstCall(), edit = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let mac = try TemporaryStore(
+            now: now, deviceID: "mac-A",
+            hooks: .init(didChange: { if let edit = edit.withLock({ $0 }) { first { Thread { edit() }.start() } } }))
+        let store = mac.store
+        var (all, ignoring) = (0, 0)
+        let observations = [
+            store.observe([.topics]) { all += 1 },
+            store.observe([.topics], ignoresPasses: true) { ignoring += 1 },
+        ]
+        let sent = try await other.store.firstPass(now: now)
+        let input = SyncInput(remoteFiles: [sent], radioIsStopped: true, deviceName: "A", appVersion: "1")
+        _ = try await store.syncPass(input, now: now)
+        #expect(await eventually { all == 1 })
+        #expect(ignoring == 0)
+
+        _ = try other.store.addTopic(name: "Theirs too", colorHex: "#E5533D", now: now)
+        let next = try await other.store.firstPass(now: now.addingTimeInterval(1))
+        edit.withLock { $0 = { _ = try? store.addTopic(name: "Mine", colorHex: "#E5533D", now: now) } }
+        _ = try await store.syncPass(
+            SyncInput(remoteFiles: [next], radioIsStopped: true, deviceName: "A", appVersion: "1"),
+            now: now.addingTimeInterval(1))
+        #expect(await eventually { ignoring == 1 })
+        edit.withLock { $0 = nil }
+        withExtendedLifetime(observations) {}
+    }
+
     @Test func aPassReportsTheFilesItLeftOut() async throws {
         let other = try TemporaryStore(now: clock.now, deviceID: "other-mac")
         let sent = try await file(other.store, name: "Other Mac")

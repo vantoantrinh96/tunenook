@@ -30,7 +30,7 @@ pub(crate) fn next_day(day: i64, locale: &Locale) -> i64 {
 
 /// How many whole days lead from the focus day of `start_ms` to that of `end_ms`, like
 /// `Calendar.dateComponents([.day])`: from a day that starts at 01:00 to the next midnight is none.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the stats to come"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the app labels days in Swift"))]
 pub(crate) fn days_between(
     start_ms: i64,
     end_ms: i64,

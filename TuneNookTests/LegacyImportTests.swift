@@ -3,8 +3,13 @@ import SwiftData
 import Testing
 @testable import TuneNook
 
+private typealias Topic = LegacyStore.Topic
+private typealias TodoTask = LegacyStore.TodoTask
+private typealias FocusSession = LegacyStore.FocusSession
+
 private func container(at url: URL) throws -> ModelContainer {
-    try ModelContainer(for: Topic.self, TodoTask.self, FocusSession.self, configurations: ModelConfiguration(url: url))
+    try ModelContainer(
+        for: Topic.self, TodoTask.self, FocusSession.self, configurations: ModelConfiguration(url: url))
 }
 
 @MainActor
@@ -36,7 +41,7 @@ struct LegacyImportTests {
             let new = try #require(tasks[old.syncID])
             #expect(new.title == old.title)
             #expect(new.estimatedSessions == old.estimatedSessions)
-            #expect(new.actualSessions == old.sessions.filter { $0.completed && $0.kind == .focus }.count)
+            #expect(new.actualSessions == old.sessions.filter { $0.completed && $0.kindRaw == "focus" }.count)
             #expect(new.isDone == old.isDone)
             #expect(new.createdAt == old.createdAt.syncMillis)
             #expect(new.completedAt == old.completedAt?.syncMillis)
@@ -49,7 +54,7 @@ struct LegacyImportTests {
         #expect(sessions.count == oldSessions.count)
         for old in oldSessions {
             let new = try #require(sessions[old.syncID])
-            #expect(new.kind == old.kind)
+            #expect(new.kind.rawValue == old.kindRaw)
             #expect(new.startedAt == old.startedAt.syncMillis)
             #expect(new.endedAt == old.endedAt.syncMillis)
             #expect(new.activeDuration == old.activeSeconds)
@@ -95,7 +100,7 @@ struct LegacyImportTests {
             let task = TodoTask(title: "Task \(n)", estimatedSessions: n + 1, topic: topic, createdAt: importTime)
             context.insert(task)
             context.insert(FocusSession(
-                kind: .focus, startedAt: importTime, endedAt: importTime, activeSeconds: Double(n), completed: true,
+                kindRaw: "focus", startedAt: importTime, endedAt: importTime, activeSeconds: Double(n), completed: true,
                 task: task))
         }
         try context.save()
@@ -198,12 +203,12 @@ struct LegacyImportTests {
         let mac = try OldMac("legacy")
         do {
             let context = ModelContext(try container(at: mac.storeURL))
-            context.insert(TodoTask(title: "Loose", topic: nil, createdAt: importTime))
+            context.insert(TodoTask(title: "Loose", estimatedSessions: 1, topic: nil, createdAt: importTime))
             try context.save()
         }
         let store = try mac.imported()
         let topic = try #require(store.topics().first { $0.name == "No topic" })
-        #expect(topic.colorHex == Topic.palette.last)
+        #expect(topic.colorHex == TopicPalette.colors.last)
         #expect(try store.allTasks().filter { $0.topicID == topic.id }.map(\.title) == ["Loose"])
         #expect(try store.topics().count == 6)
     }
@@ -256,18 +261,18 @@ struct LegacyImportTests {
         // A new one is not written to the old defaults.
         let new = try OldMac()
         #expect(UUID(uuidString: try new.open().deviceID) != nil)
-        #expect(new.defaults.string(forKey: SyncController.deviceIDKey) == nil)
+        #expect(new.defaults.string(forKey: LegacyDefaults.deviceIDKey) == nil)
     }
 
     /// It was opened before the earlier version had an ID, and its import failed.
     @Test func aWaitingStoreTakesTheIDOfThisMac() throws {
         for fixture in ["legacy", nil] {
             let mac = try OldMac(fixture)
-            let id = mac.defaults.string(forKey: SyncController.deviceIDKey) ?? "this-mac"
-            mac.defaults.removeObject(forKey: SyncController.deviceIDKey)
+            let id = mac.defaults.string(forKey: LegacyDefaults.deviceIDKey) ?? "this-mac"
+            mac.defaults.removeObject(forKey: LegacyDefaults.deviceIDKey)
             let store = try mac.open()
             #expect(store.deviceID != id)
-            mac.defaults.set(id, forKey: SyncController.deviceIDKey)
+            mac.defaults.set(id, forKey: LegacyDefaults.deviceIDKey)
             #expect(mac.run(store) == .ready)
             #expect(store.deviceID == id)
             #expect(try mac.open().deviceID == id)
@@ -276,10 +281,10 @@ struct LegacyImportTests {
 
     @Test func aStoreInUseKeepsItsID() throws {
         let mac = try OldMac("legacy")
-        mac.defaults.set("another", forKey: SyncController.deviceIDKey)
+        mac.defaults.set("another", forKey: LegacyDefaults.deviceIDKey)
         let store = try mac.open()
         _ = try store.addTopic(name: "Mine", colorHex: "#123456", now: importTime)
-        mac.defaults.set("this-mac", forKey: SyncController.deviceIDKey)
+        mac.defaults.set("this-mac", forKey: LegacyDefaults.deviceIDKey)
         guard case .failed(let failure) = mac.run(store) else {
             Issue.record("it was imported")
             return
@@ -505,7 +510,7 @@ struct LegacyImportTests {
         }
         // The ID alone is made by the first start.
         let mac = try OldMac()
-        mac.defaults.set("this-mac", forKey: SyncController.deviceIDKey)
+        mac.defaults.set("this-mac", forKey: LegacyDefaults.deviceIDKey)
         let store = try mac.open()
         #expect(mac.run(store) == .ready)
         #expect(try store.importState() == .fresh)
@@ -573,10 +578,16 @@ struct LegacyImportTests {
             #expect(failure.oldFiles?.folder == "/old/")
             #expect(!failure.oldDataNote.contains("lost"))
             #expect(failure.oldDataNote.contains("folder"))
+            #expect((failure.reportURL != nil) == failure.nextStep.contains("report the problem"))
+            // Not where an earlier version could take what it can't read for deleted.
+            let canGoBack = failure.reinstallNote?.contains("safely reinstall the previous version") == true
+            #expect(canGoBack == [.temporary, .rejected, .cannotOpen].contains(cause))
+            #expect(failure.reinstallNote?.contains("untouched") != false)
         }
+        #expect(ImportFailure.issuesURL.absoluteString == "https://github.com/vantoantrinh96/tunenook/issues")
         let withoutFile = ImportFailure(cause: .temporary, detail: "", oldStoreURL: nil)
         #expect(!withoutFile.oldDataNote.contains("file"))
-        #expect(withoutFile.oldFiles == nil)
+        #expect(withoutFile.oldFiles == nil && withoutFile.reinstallNote == nil)
         #expect(!ImportFailure(cause: .rejected, detail: "", oldStoreURL: nil).nextStep.contains("file"))
     }
 

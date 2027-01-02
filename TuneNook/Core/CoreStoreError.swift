@@ -10,7 +10,7 @@ enum CoreStoreError: Error, Equatable {
     case notFound
     /// An argument is not acceptable.
     case invalid(reason: String)
-    /// Another process is writing to the store.
+    /// The store is in use: another process is writing, or the core is just moving its log into the file.
     case busy
     /// A focus session on the task, or on a task of the topic, is in progress. Stop it first.
     case taskInUse

@@ -1,0 +1,364 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import TuneNook
+
+/// One Mac on the version before the core, and the record of what was done on it.
+@MainActor final class RecordedMac {
+    let name: String, id: String, history: RecordedHistory
+    let container: ModelContainer, context: ModelContext, defaults = TestDefaults.make()
+    let goals: GoalStore, rewards: RewardStore, engines = TestEngines(), controller: SyncController
+    let radio = RadioFlag(), notices = NoticeLog()
+
+    init(_ name: String, _ history: RecordedHistory) throws {
+        self.name = name
+        self.history = history
+        id = String(repeating: name, count: 8) + "-0000-4000-8000-000000000000"
+        container = try ModelContainer(for: Topic.self, TodoTask.self, FocusSession.self,
+                                       configurations: .init(isStoredInMemoryOnly: true))
+        context = container.mainContext
+        defaults.set(id, forKey: SyncController.deviceIDKey)
+        goals = GoalStore(defaults: defaults)
+        rewards = RewardStore(defaults: defaults)
+        let clock = history.clock, radio = self.radio, notices = self.notices
+        controller = SyncController(
+            context: context, defaults: defaults, goalStore: goals, rewards: rewards,
+            engine: try engines.make { clock.now }, radio: nil, notifications: nil,
+            baselineURL: history.root.appendingPathComponent("\(name)/sync-baseline.json"), now: { clock.now },
+            radioIsStopped: { radio.stopped }, schedules: false, notifyAttention: { notices.items.append($0) })
+    }
+
+    private func log(_ op: String, _ fields: [String: Any] = [:]) {
+        history.steps.append(fields.merging(["op": op, "mac": name, "now": ms(history.clock.now)]) { a, _ in a })
+    }
+    private func topic(_ n: Int) -> Topic {
+        try! context.fetch(FetchDescriptor<Topic>()).first { $0.syncID == history.id(1, n) }!
+    }
+    private func task(_ n: Int) -> TodoTask {
+        try! context.fetch(FetchDescriptor<TodoTask>()).first { $0.syncID == history.id(2, n) }!
+    }
+    private func key(_ kind: Int, _ n: Int) -> String { history.id(kind, n).uuidString }
+
+    // MARK: What the user does
+
+    func addTopic(_ n: Int, _ title: String) {
+        let topic = Topic(name: title, createdAt: history.clock.now)
+        topic.syncID = history.id(1, n)
+        context.insert(topic)
+        try! context.save()
+        log("addTopic", ["id": key(1, n), "name": title, "color": topic.colorHex])
+    }
+    func rename(_ n: Int, _ title: String) {
+        topic(n).name = title
+        try! context.save()
+        log("renameTopic", ["id": key(1, n), "name": title])
+    }
+    func deleteTopic(_ n: Int) {
+        context.delete(topic(n))
+        try! context.save()
+        log("deleteTopic", ["id": key(1, n)])
+    }
+    func merge(_ source: Int, into target: Int) {
+        try! TopicMerger.merge(topic(source), into: topic(target), context: context, defaults: defaults)
+        log("mergeTopic", ["id": key(1, source), "into": key(1, target)])
+    }
+    func addTask(_ n: Int, _ title: String, in topicN: Int) {
+        let task = TodoTask(title: title, estimatedSessions: 2, topic: topic(topicN), createdAt: history.clock.now)
+        task.syncID = history.id(2, n)
+        context.insert(task)
+        try! context.save()
+        log("addTask", ["id": key(2, n), "title": title, "topic": key(1, topicN), "estimate": 2])
+    }
+    func edit(_ n: Int, title: String, estimate: Int, deadline: Date? = nil) {
+        let task = task(n)
+        (task.title, task.estimatedSessions, task.deadline) = (title, estimate, deadline)
+        try! context.save()
+        log("editTask", ["id": key(2, n), "title": title, "estimate": estimate, "deadline": optional(deadline)])
+    }
+    func done(_ n: Int) {
+        task(n).isDone = true
+        task(n).completedAt = history.clock.now
+        try! context.save()
+        log("finishTask", ["id": key(2, n)])
+    }
+    func deleteTask(_ n: Int) {
+        context.delete(task(n))
+        try! context.save()
+        log("deleteTask", ["id": key(2, n)])
+    }
+    func goal(_ kind: DailyGoal.Kind, _ target: Int) {
+        goals.setGoal(DailyGoal(kind: kind, target: target), now: history.clock.now)
+        log("setGoal", ["kind": kind.rawValue, "target": target])
+    }
+    func set(_ key: String, _ value: SyncValue) {
+        switch (key, value) {
+        case ("goals.dayStartHour", .int(let hour)): goals.dayStartHour = hour
+        case ("rewards.menuBarIcon", .string(let id)): rewards.select(MenuBarIcon.with(id: id)!)
+        default: SyncedSetting.all.first { $0.key == key }!.write(value, to: defaults)
+        }
+        log("setSetting", ["key": key, "value": plain(value)])
+    }
+    /// A whole focus session of 25 minutes.
+    func focus(_ session: Int, on n: Int) {
+        let start = history.clock.now
+        log("startFocus", ["id": key(2, n)])
+        history.clock.advance(25 * 60)
+        let row = FocusSession(kind: .focus, startedAt: start, endedAt: history.clock.now, activeSeconds: 1_500,
+                               completed: true, task: task(n))
+        row.syncID = history.id(3, session)
+        context.insert(row)
+        try! context.save()
+        rewards.update(with: AchievementProgress(totalSessions: try! context.fetchCount(FetchDescriptor<FocusSession>())))
+        log("endFocus", ["session": key(3, session)])
+    }
+
+    // MARK: Sync
+
+    func enable() async { await pass("enable") { await self.controller.enable(folder: self.history.folder) } }
+    func sync() async { await pass("sync") { await self.controller.syncNow() } }
+    func choose(thisMac: Bool) async {
+        await pass(thisMac ? "keepThisMac" : "keepOtherMac") {
+            await self.controller.resolveFirstSync(useThisMac: thisMac)
+        }
+    }
+    func disable() { controller.disable(); log("disable") }
+
+    private func pass(_ op: String, _ run: () async -> Void) async {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: history.devices.path).sorted()) ?? []
+        var given: [String: Any] = [:]
+        for name in names where name != "\(id).json" { given[name] = history.place(of: name) }
+        notices.items = []
+        await run()
+        var step: [String: Any] = ["given": given, "radioIsStopped": radio.stopped]
+        switch controller.status {
+        case .synced(let date): step["status"] = "synced"; step["syncedAt"] = ms(date)
+        case .waitingForDownload: step["status"] = "waitingForDownload"
+        case .awaitingChoice(let differences):
+            step["status"] = "awaitingChoice"
+            let today = goals.calendar.day(for: history.clock.now).formatted(date: .abbreviated, time: .omitted)
+            step["differences"] = differences.map {
+                [$0.label.replacingOccurrences(of: today, with: "<today>"), $0.here, $0.there]
+            }
+        default: fatalError("\(history.name): \(controller.status)")
+        }
+        step["notices"] = notices.items.map(\.title)
+        step["notes"] = controller.notes
+        step["devices"] = controller.devices.map {
+            ["id": $0.deviceID, "name": history.hide($0.deviceName, of: $0.deviceID), "exportedAt": ms($0.exportedAt),
+             "isStale": $0.isStale] as [String: Any]
+        }
+        let own = history.devices.appendingPathComponent("\(id).json")
+        step["file"] = FileManager.default.fileExists(atPath: own.path) ? history.place(of: "\(id).json") : NSNull()
+        step["state"] = state()
+        log(op, step)
+        history.clock.advance(60)
+    }
+
+    private func plain(_ value: SyncValue) -> Any {
+        switch value {
+        case .int(let n): n
+        case .bool(let on): on
+        case .string(let text): text
+        case .null: NSNull()
+        }
+    }
+    private func ms(_ date: Date) -> Int { Int((date.timeIntervalSince1970 * 1000).rounded()) }
+    private func optional(_ date: Date?) -> Any { date.map(ms) as Any? ?? NSNull() }
+
+    /// What the user sees.
+    private func state() -> [String: Any] {
+        func sorted(_ rows: [[String: Any]]) -> [[String: Any]] {
+            rows.sorted { ($0["id"] as! String) < ($1["id"] as! String) }
+        }
+        var settings: [String: Any] = [:]
+        for setting in SyncedSetting.all { settings[setting.key] = plain(setting.read(from: defaults)) }
+        settings["goals.dayStartHour"] = goals.dayStartHour
+        settings["rewards.menuBarIcon"] = rewards.selectedIconID
+        let goal = goals.history.entries.last?.goal ?? .default
+        return [
+            "topics": sorted(try! context.fetch(FetchDescriptor<Topic>()).map {
+                ["id": $0.syncID.uuidString, "name": $0.name, "color": $0.colorHex, "createdAt": ms($0.createdAt)]
+            }),
+            "tasks": sorted(try! context.fetch(FetchDescriptor<TodoTask>()).map {
+                ["id": $0.syncID.uuidString, "title": $0.title, "estimate": $0.estimatedSessions, "done": $0.isDone,
+                 "createdAt": ms($0.createdAt), "completedAt": optional($0.completedAt),
+                 "deadline": optional($0.deadline), "topic": $0.topic!.syncID.uuidString]
+            }),
+            "sessions": sorted(try! context.fetch(FetchDescriptor<FocusSession>()).map {
+                ["id": $0.syncID.uuidString, "kind": $0.kindRaw, "startedAt": ms($0.startedAt), "endedAt": ms($0.endedAt),
+                 "activeSeconds": $0.activeSeconds, "completed": $0.completed,
+                 "task": $0.task?.syncID.uuidString as Any? ?? NSNull()]
+            }),
+            "goal": ["kind": goal.kind.rawValue, "target": goal.target],
+            "settings": settings,
+            "icons": rewards.unlockedIDs.sorted(),
+        ]
+    }
+}
+
+/// Two Macs, their folder, and everything that happened.
+@MainActor final class RecordedHistory {
+    static var files: [Data] = []
+    let name: String, clock = SyncTestClock(), root: URL
+    var steps: [[String: Any]] = []
+    var folder: URL { root.appendingPathComponent("folder", isDirectory: true) }
+    var devices: URL { folder.appendingPathComponent("devices", isDirectory: true) }
+    private(set) var a: RecordedMac!, b: RecordedMac!
+
+    init(_ name: String) throws {
+        self.name = name
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("sync-golden-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        a = try RecordedMac("A", self)
+        b = try RecordedMac("B", self)
+    }
+    func id(_ kind: Int, _ n: Int) -> UUID { UUID(uuidString: String(format: "%08d-0000-4000-8000-%012d", kind, n))! }
+    func raw(_ name: String) -> URL { devices.appendingPathComponent(name) }
+
+    /// This computer's name, which both Macs have, becomes that of the Mac.
+    func hide(_ text: String, of id: String) -> String { text == a.controller.deviceName ? "Mac \(id.first!)" : text }
+
+    /// The number of the golden file with the bytes of this one.
+    func place(of file: String) -> Int {
+        var data = try! Data(contentsOf: raw(file))
+        let host = Data("\"deviceName\":".utf8) + (try! JSONEncoder().encode(a.controller.deviceName))
+        if let range = data.range(of: host) { data.replaceSubrange(range, with: Data("\"deviceName\":\"Mac \(file.first!)\"".utf8)) }
+        if let place = Self.files.firstIndex(of: data) { return place }
+        Self.files.append(data)
+        return Self.files.count - 1
+    }
+
+    /// Cuts a Mac's file off, and returns it whole.
+    func cut(_ mac: RecordedMac, to part: Double = 0.5) -> Data {
+        let file = raw("\(mac.id).json"), whole = try! Data(contentsOf: file)
+        try! whole.prefix(Int(Double(whole.count) * part)).write(to: file)
+        return whole
+    }
+}
+
+@MainActor struct TemporarySyncRecorder {
+    /// Both Macs have rows of their own, and no settings that differ.
+    static func together(_ h: RecordedHistory) async {
+        h.a.addTopic(1, "Work"); h.a.addTask(1, "Report", in: 1)
+        h.b.addTopic(2, "Nhà cửa 🏠"); h.b.addTask(2, "Dishes \"now\" / later", in: 2)
+        await h.a.enable(); await h.b.enable(); await h.a.sync(); await h.b.sync()
+    }
+    /// Both have rows, and every setting and the goal differ.
+    static func apart(_ h: RecordedHistory) async {
+        h.a.addTopic(1, "Work"); h.a.addTask(1, "Report", in: 1); h.a.focus(1, on: 1)
+        h.b.addTopic(2, "Home"); h.b.addTask(2, "Dishes", in: 2); h.b.focus(2, on: 2)
+        let values: [(String, SyncValue, SyncValue)] = [
+            ("timer.focusMinutes", .int(50), .int(30)), ("timer.shortBreakMinutes", .int(10), .int(3)),
+            ("timer.longBreakMinutes", .int(20), .int(30)), ("timer.longBreakInterval", .int(3), .int(5)),
+            ("timer.autoStartBreaks", .bool(false), .bool(true)), ("timer.autoStartFocus", .bool(true), .bool(false)),
+            ("away.pauseOnLock", .bool(false), .bool(true)), ("away.idleMinutes", .int(10), .int(0)),
+            ("music.breakAction", .string("stop"), .string("switchStation")),
+            ("music.breakStationID", .string("dronezone"), .string("fluid")),
+            ("radio.selectedStationID", .string("fluid"), .string("groovesalad")),
+            ("celebrations.level", .string("off"), .string("everySession")), ("rewards.menuBarIcon", .string("timer"), .string("note")),
+        ]
+        for (key, a, _) in values { h.a.set(key, a) }
+        h.a.goal(.sessions, 6)
+        for (key, _, b) in values { h.b.set(key, b) }
+        h.b.goal(.minutes, 90)
+        await h.a.enable(); await h.b.enable()
+        // Made while the dialog is open.
+        h.b.addTask(3, "While choosing", in: 2)
+    }
+
+    static let histories: [(String, @MainActor (RecordedHistory) async -> Void)] = [
+        ("every kind of change", { h in
+            await together(h)
+            h.a.focus(1, on: 1); await h.a.sync(); await h.b.sync()
+            h.a.edit(1, title: "Report 2", estimate: 5, deadline: h.clock.now.addingTimeInterval(86_400))
+            h.a.rename(1, "Office"); await h.a.sync(); await h.b.sync()
+            h.b.done(2); await h.b.sync(); await h.a.sync()
+            h.a.set("timer.focusMinutes", .int(50)); h.a.set("away.pauseOnLock", .bool(false)); h.a.goal(.minutes, 60)
+            h.a.set("radio.selectedStationID", .string("lofi")); await h.a.sync(); await h.b.sync()
+            h.b.set("rewards.menuBarIcon", .string("timer")); h.b.set("goals.dayStartHour", .int(4)); await h.b.sync(); await h.a.sync()
+            h.a.addTopic(3, "Third"); h.a.addTask(3, "In third", in: 3); await h.a.sync(); await h.b.sync()
+            h.a.merge(3, into: 1); await h.a.sync()
+            h.b.addTask(4, "Late", in: 3); await h.b.sync(); await h.a.sync(); await h.b.sync()
+            h.b.deleteTask(1); await h.b.sync(); await h.a.sync()
+            h.a.deleteTopic(2); await h.a.sync(); await h.b.sync()
+            await h.a.sync(); await h.b.sync()
+            h.clock.advance(86_400); await h.a.sync(); await h.b.sync()
+        }),
+        ("a first sync keeping this Mac's", { h in
+            await apart(h); await h.b.choose(thisMac: true); await h.a.sync(); await h.b.sync()
+        }),
+        ("a first sync keeping the other Mac's", { h in
+            await apart(h); await h.b.choose(thisMac: false); await h.a.sync(); await h.b.sync()
+        }),
+        ("both Macs change the same", { h in
+            await together(h)
+            h.a.edit(1, title: "Report A", estimate: 3); h.a.rename(2, "Home A"); h.a.goal(.sessions, 3); await h.a.sync()
+            h.b.edit(1, title: "Report B", estimate: 4); h.b.rename(2, "Home B"); h.b.goal(.minutes, 45); await h.b.sync()
+            await h.a.sync(); await h.b.sync()
+            h.a.deleteTask(1); await h.a.sync(); h.b.edit(1, title: "Still wanted", estimate: 1); await h.b.sync()
+            await h.a.sync(); await h.b.sync()
+            h.b.edit(2, title: "Edited", estimate: 1); await h.b.sync(); h.a.deleteTask(2); await h.a.sync(); await h.b.sync(); await h.a.sync()
+        }),
+        ("a station chosen while the radio plays", { h in
+            await together(h)
+            h.a.set("radio.selectedStationID", .string("lofi")); await h.a.sync()
+            h.b.radio.stopped = false; await h.b.sync(); await h.b.sync(); await h.a.sync()
+            h.b.radio.stopped = true; await h.b.sync(); await h.b.sync(); await h.a.sync()
+        }),
+        ("files that are not ready", { h in
+            h.a.set("timer.focusMinutes", .int(50)); h.a.addTopic(1, "Work"); await h.a.enable()
+            var whole = h.cut(h.a); await h.b.enable()
+            _ = h.cut(h.a, to: 0); await h.b.sync()
+            try! whole.write(to: h.raw("\(h.a.id).json"))
+            let placeholder = h.raw(".CCCCCCCC-0000-4000-8000-000000000000.json.icloud")
+            try! Data("stub".utf8).write(to: placeholder); await h.b.sync()
+            try! FileManager.default.removeItem(at: placeholder)
+            // Neither is a file of a Mac.
+            try! Data("x".utf8).write(to: h.raw("notes.txt")); try! Data("x".utf8).write(to: h.raw(".DS_Store"))
+            await h.b.sync(); await h.b.choose(thisMac: false); await h.a.sync()
+            // From here on nobody waits.
+            try! Data("stub".utf8).write(to: placeholder); h.a.rename(1, "Office"); await h.a.sync()
+            whole = h.cut(h.a); await h.b.sync()
+            try! Data(#"{"formatVersion":2,"deviceName":"Mac D"}"#.utf8).write(to: h.raw("DDDDDDDD-0000-4000-8000-000000000000.json"))
+            try! Data(#"{"formatVersion":1,"deviceName":"Mac E"}"#.utf8).write(to: h.raw("EEEEEEEE-0000-4000-8000-000000000000.json"))
+            try! Data(#"{"formatVersion":2}"#.utf8).write(to: h.raw("FFFFFFFF-0000-4000-8000-000000000000.json"))
+            try! whole.write(to: h.raw("\(h.a.id).json")); await h.b.sync()
+        }),
+        ("sync off, and edits some time before the pass", { h in
+            await together(h)
+            h.a.disable(); h.a.edit(1, title: "Offline", estimate: 2); h.a.addTask(3, "Offline too", in: 1); h.clock.advance(600)
+            h.b.deleteTopic(2); await h.b.sync()
+            h.a.set("timer.focusMinutes", .int(30)); h.a.goal(.sessions, 5); h.clock.advance(600)
+            await h.a.enable(); await h.b.sync(); await h.a.sync()
+        }),
+        ("a Mac that was off for 95 days", { h in
+            await together(h)
+            h.a.deleteTask(1); await h.a.sync()
+            h.clock.advance(60 * 86_400); await h.a.sync(); h.clock.advance(35 * 86_400); await h.a.sync()
+            await h.b.sync(); await h.a.sync(); await h.b.sync()
+        }),
+    ]
+
+    @Test func write() async throws {
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("sync-golden")
+        try? FileManager.default.removeItem(at: output)
+        try FileManager.default.createDirectory(at: output.appendingPathComponent("files"), withIntermediateDirectories: true)
+        var result: [[String: Any]] = [], version = ""
+        for (name, run) in Self.histories {
+            let history = try RecordedHistory(name)
+            await run(history)
+            result.append(["name": name, "steps": history.steps])
+            version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+            try? FileManager.default.removeItem(at: history.root)
+        }
+        for (n, file) in RecordedHistory.files.enumerated() {
+            try file.write(to: output.appendingPathComponent(String(format: "files/%03d", n)))
+        }
+        let json: [String: Any] = ["timeZone": "America/New_York", "appVersion": version, "histories": result]
+        var data = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted])
+        data.append(Data("\n".utf8))
+        try data.write(to: output.appendingPathComponent("histories.json"))
+        print("GOLDEN \(output.path) \(data.count) bytes, \(RecordedHistory.files.count) files")
+    }
+}

@@ -268,4 +268,42 @@ mod tests {
             ["flame", "leaf", "note", "timer"]
         );
     }
+
+    /// The case of that name in `RewardsTests.swift`.
+    #[test]
+    fn unlocks_survive_lower_progress() {
+        let place = Place::new();
+        let core = place.open_utc();
+        core.set_goal(crate::core::GoalKind::Sessions, 1, 0)
+            .unwrap();
+        for n in 0..12 {
+            insert_session(&core, &n.to_string(), None, "focus", true);
+        }
+        // On three days in a row.
+        core.write(|tx| {
+            tx.execute(
+                "UPDATE sessions SET ended_at = ended_at + id % 3 * 86400000",
+                [],
+            )?;
+            days::forget(tx)
+        })
+        .unwrap();
+        core.unlock_earned(NOW).unwrap();
+        let earned = core.reward_state().unwrap();
+        assert_eq!(earned.achievements.longest_streak, 3);
+        assert_eq!(earned.unlocked_ids, ["flame", "leaf", "note", "timer"]);
+        core.select_icon("leaf", NOW).unwrap();
+
+        // As a sync that deletes them all.
+        core.write(|tx| {
+            tx.execute("UPDATE sessions SET deleted = 1", [])?;
+            days::forget(tx)
+        })
+        .unwrap();
+        assert_eq!(core.unlock_earned(NOW), Ok(Vec::new()));
+        let after = core.reward_state().unwrap();
+        assert_eq!(after.achievements, AchievementProgress::default());
+        assert_eq!(after.unlocked_ids, earned.unlocked_ids);
+        assert_eq!(after.selected_id, "leaf");
+    }
 }

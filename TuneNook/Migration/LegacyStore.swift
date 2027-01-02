@@ -84,7 +84,7 @@ enum LegacyStore {
             let context = ModelContext(container)
             context.autosaveEnabled = false
             // As the earlier version does when it starts.
-            _ = try SyncIDBackfill.run(in: context)
+            _ = try separateTwins(in: context)
             var sessions = FetchDescriptor<FocusSession>(sortBy: [SortDescriptor(\.startedAt)])
             sessions.relationshipKeyPathsForPrefetching = [\.task]
             let rows = Rows(
@@ -99,6 +99,31 @@ enum LegacyStore {
             }
             return try body(rows)
         }
+    }
+
+    /// Rows saved before v0.9 get their `syncID` from the property default, which SwiftData may
+    /// apply identically to every migrated row. Gives every duplicate a fresh ID, keeping the oldest.
+    /// Returns how many rows received a new ID.
+    static func separateTwins(in context: ModelContext) throws -> Int {
+        var changed = 0
+        changed += dedupe(try context.fetch(FetchDescriptor<Topic>(sortBy: [SortDescriptor(\.createdAt)])),
+                          id: \.syncID) { $0.syncID = UUID() }
+        changed += dedupe(try context.fetch(FetchDescriptor<TodoTask>(sortBy: [SortDescriptor(\.createdAt)])),
+                          id: \.syncID) { $0.syncID = UUID() }
+        changed += dedupe(try context.fetch(FetchDescriptor<FocusSession>(sortBy: [SortDescriptor(\.startedAt)])),
+                          id: \.syncID) { $0.syncID = UUID() }
+        if changed > 0 { try context.save() }
+        return changed
+    }
+
+    private static func dedupe<T>(_ rows: [T], id: KeyPath<T, UUID>, reassign: (T) -> Void) -> Int {
+        var seen = Set<UUID>()
+        var changed = 0
+        for row in rows where !seen.insert(row[keyPath: id]).inserted {
+            reassign(row)
+            changed += 1
+        }
+        return changed
     }
 
     private static func copyStore(at url: URL, to folder: URL) throws -> URL {

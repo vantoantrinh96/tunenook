@@ -200,6 +200,27 @@ struct SettingsStoreTests {
         #expect(try store.settings().selectedStationID == "b")
     }
 
+    /// Picked in the main window, so the picker must not jump back without a word.
+    @Test func aStationThatCannotBeSavedIsShown() throws {
+        let radio = makeRadio()
+        let other = try OtherConnection(to: temporary.url)
+        try other.lock()
+        radio.selectStation(offset: 1)
+        #expect(radio.selectedStationID == "a")
+        #expect(settings.failure == CommandFailure(
+            "Couldn't save the station", message: "TuneNook's data is in use. Try again in a moment."))
+        try other.unlock()
+        settings.failure = nil
+        radio.selectStation(offset: 1)
+        #expect(radio.selectedStationID == "b" && settings.failure == nil)
+
+        // The store has this one, as after a sync pass, so there is nothing to save.
+        try other.lock()
+        #expect(settings.saveStation("b"))
+        #expect(settings.failure == nil)
+        try other.unlock()
+    }
+
     @Test func anEmptyStationIsRefused() throws {
         for setting in [SettingsStore.Setting<String?>.breakStationID, .selectedStationID] {
             #expect { try settings.set(setting, to: "") } throws: {

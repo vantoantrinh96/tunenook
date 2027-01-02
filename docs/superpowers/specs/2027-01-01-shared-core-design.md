@@ -243,3 +243,98 @@ Before stack B merges, the import is run against a copy of the owner's real stor
 - Stack A holds timer, rewards and music rules only; stats and sync merge wait for stack B, so that stack A cannot affect stored data.
 - The budgets (1 ms, 5 ms, 20 ms, 200 ms) and the size of the synthetic data set.
 - Benchmarks report but do not fail CI.
+
+## As built
+
+Stack B, January 2027. The plan is in `docs/superpowers/plans/2027-01-01-shared-core-stack-b.md`, and `2027-01-01-shared-core-stack-b-test-map.md` next to it names the test that replaced each deleted Swift test.
+
+### The plan's nine decisions
+
+1. **Rows are raw merged records.** Built so, with the two derived `visible_*` columns. Added: `published_*` tables, filled by triggers, that keep a record as the last file had it once it is changed. The rows alone could not reproduce files of the Swift version, which compared the store with its last file: an edit taken back, or a record made and deleted between two passes, must leave no trace.
+2. **A first pass stamps everything distant past.** Built so. The plan's number for that date was two days off. It is `-62_135_769_600_000`, Foundation's `Date.distantPast`, and has to tie with the stamps of old Macs.
+3. **The import is the old capture, run once.** Changed for a Mac that has synced: the baseline's records are written first, and then what differs from them, as edits. Otherwise deletes made just before the update and not yet sent would have expired after 90 days, and the data would have come back. Also:
+   - SwiftData only ever opens a copy of the old store. The models live in `TuneNook/Migration`, inside `LegacyStore`.
+   - The device ID is taken over.
+   - An empty old store, or none but old preferences, imports what there is without the baseline, so nothing counts as deleted.
+   - A missing or empty store next to a log with content, a log nothing can be read from while the baseline has records, unknown tables and a newer version all stop at the failure screen. Nothing is written then, and the updater still runs.
+   - The failure screen links to the project's issues. It says that the previous version can be reinstalled safely, but not for a store that is damaged or unknown: with sync on, the old version could take what it misses for deleted and tell the other Macs.
+   - Tasks without a topic get one named "No topic".
+   - If `default.store` is gone before the import, only the settings, goals and unlocked icons are taken over, for good.
+   - After the import the old files are a backup only. `sync-baseline.json` has to go before or with the three store files: an old version that finds it without them takes everything in it for deleted and tells the other Macs. The README says how.
+4. **Local deletes mirror the old capture.** Built so, except for the stamp: a delete or merge takes the time of the pass that first sends it, as before, while an edit keeps the time it was made.
+5. **The same bytes without comparing files.** Built differently. Whether `exportedAt` may stay is decided by the `published_*` tables, the number of records and the device's name and version, not by a stored revision. The write helper raises `meta.revision` itself, so no command can forget to. The app writes the file only if its bytes differ from those on disk.
+6. **The locale is an input.** Built so, with the fixed offset for names the time zone database does not know.
+7. **The timer is inside `Core`.** Built so. Added because a session is now saved in the same step that ends it:
+   - If that fails, the session is held and tried again after 2, 4, 8, 16 and then every 30 seconds, and the app says so. Once it is saved the timer waits; it does not go on by itself and count phases nobody saw.
+   - Quitting with a held session asks first. A logout, restart or shutdown is never called off: the save is tried for about 5 seconds, and then the quit goes on and the loss is logged.
+   - No command waits more than about 250 ms for another process's lock. Callers off the main thread try again for about 5 seconds.
+   - "The task is running" and "the store is in use" are separate errors.
+8. **MCP IDs are UUIDs.** Built so. Marking a done task done again keeps its completion time; before, this was a way around the rule that a task done on a past day stays done.
+9. **First-sync differences are raw values.** Built so.
+
+Beyond the plan: an `application_id`, so that another app's database is refused; `CoreError::Database` carries SQLite's reason; focus days and streak days are kept in derived tables with a version of the rules that made them; the log is written back by a second connection in the background; `set_settings` changes several settings and the goal as one; `sessions_page` filters by topic.
+
+### Measured against the budgets
+
+Apple M4, release build, 200 topics, 5,000 tasks and 50,000 sessions. Medians of `cargo test --release --features testkit --test budgets`. It allows five times each budget by default and none with `STRICT_BUDGETS=1`.
+
+| Budget | Measured |
+|---|---|
+| Any command under 1 ms | 0.012–0.10 ms: a setting 0.012, a task edited 0.018, a task added 0.03, a completed focus session 0.10 |
+| Any query for one screen under 5 ms | 0.02–0.9 ms; the estimate report 3.8 ms |
+| Opening under 20 ms | 0.3 ms |
+| One sync pass under 200 ms | 165 ms with the full files of two other Macs, 83 ms when nothing is new |
+
+- Deleting a task, and deleting or merging a topic, were exempted with a limit of 100 ms, as their sessions have to be rewritten: 0.1, 4.5–6.8 and 0.8 ms; about 54 ms for a topic of 500 tasks and 5,000 sessions when first measured.
+- The sync budget is for passes after the first. The first pass of an empty store takes 350 ms.
+- The sync pass has little room: in one run with other work on the Mac its median was 211 ms, and in the three that followed 165 to 166 ms.
+- The first read of the stats after a change of time zone or day start takes 22 ms.
+- Single writes can take longer: the slowest commands of these runs took up to 17 ms.
+- The import's core part takes 0.49 s with a baseline and 0.22 s without. The whole import, with SwiftData, took about 1.65 s, off the main thread and with "Updating your data…" on screen.
+
+### Known differences that were accepted
+
+- Dates no version writes (an exponent, digits other than ASCII, a month by name, a year out of range), a number written `0e5` and icon names other than ASCII are read or ordered differently. Such a file shows "Couldn't read" instead.
+- Rows with equal times are ordered by UUID, and estimates with equal misses by creation. Weekly seconds agree to the millisecond.
+- In 3 steps of the recorded histories `exportedAt` is later than the Swift version's. The contents are the same.
+- An edit carries the time it was made, not that of the next pass.
+- The done list loads 200 tasks at a time.
+- A failed save shows an alert where the app used to say nothing.
+- If the radio starts in the milliseconds while a pass is saved, a station from another Mac is set by the first later pass that finds the radio stopped.
+- A pass that fails in the store leaves the list of Macs as it was. If the store was only in use, the status says so and no notification is sent.
+- A pass that is in the store when sync is turned off, or another folder is chosen, finishes there but writes no file. The next pass writes it, to the folder chosen by then.
+- `get_settings` reads the settings and the goal one after the other, and `get_progress` reads the goal and the day start just before the rest, so a write of another process in between can show in one and not the other.
+- If the old store's log is damaged further in, the changes after that point are lost without a word, as in the old app. A log that cannot be read at all is not noticed on a Mac that never synced.
+
+### Swift's calendar
+
+`FocusCalendar` still works out a focus day. It labels the heatmap and the deadline rows, picks the start of the estimate range and notices when a new day begins, so that the numbers are read again. What counts for which day is decided in the core only.
+
+### Bugs carried over on purpose
+
+The stack changes no behavior, and the golden files pin these. They are for a `fix:` of their own.
+
+- With a day that starts at 1:00 or later, today joins the streak only tomorrow.
+- In zones whose clocks skip midnight (Beirut, Cairo, Havana, Santiago, the Azores) the streak stops at that day, and a weekly chart that starts with such a week has 11 empty bars. On that day itself "Last 7 days" counts only today.
+- With a day that starts at 1:00 or later, the weekly chart lacks the current week on its first day.
+- Deletes can come back once they are more than 90 days old and no longer kept. That takes a Mac that was away that long, or only the file of one that wrote it last after the delete but before hearing of it; that Mac need not return.
+- A task another Mac added to a topic before it heard of the topic's merge is hidden once the merge is 90 days old. It is not deleted.
+- Two changes with the same millisecond and device but different content stay different on two Macs until the next edit.
+- "Keep this Mac's" in the first sync can lose to a Mac whose clock is ahead.
+
+### Before this is merged
+
+- Stack A has to be released from `main` and seen to work on a real Mac first.
+- CI has never run on these commits. Run it by `workflow_dispatch` on all seven branch tips; the runner's Xcode is 16.4, and the code was only ever compiled with 27.3.
+- The stack has to be merged as a whole, with no other merge to `main` meanwhile. A release cut from the state of PR 5 or PR 6 would strand data: the import has taken over the old store by then, while sync and, in PR 5, the MCP server still use it.
+- `Package.resolved` is not committed, so the Swift packages that `project.yml` does not pin can be other versions in CI and in a release than here.
+
+### Not checked yet
+
+- The import of the owner's real data, compared with the shipping version.
+- Two real Macs in one iCloud Drive folder, one on the old version. What was checked is the old sync code of 0.17.3 running next to the new controller on one Mac: 150 random histories on two to three simulated Macs in every mix of old and new, 16,099 passes, all files the same to the byte, and 650 more runs to see that all Macs end up with the same data.
+- The update from the current release through Sparkle, and that the second launch does not import again.
+- macOS 14 and 15: that Foundation writes the same bytes there, and that the import runs. The golden files were made on macOS 27.3, and files 01 to 13 among them were re-encoded, not built from values, so a check has to build some.
+- iCloud Drive itself, sleep and wake, and quitting during a pass. The code for these was only read.
+- The radio and the notifications in the running app. Tests use stand-ins; the wiring in `AppServices` was only compiled.
+- The screens themselves. No one has looked at the app on the new core yet.

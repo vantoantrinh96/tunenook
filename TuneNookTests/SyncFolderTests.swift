@@ -23,39 +23,83 @@ import Foundation
         return s
     }
 
+    private func write(_ snapshot: DeviceSnapshot, to folder: SyncFolder) throws {
+        try folder.write(snapshot.encoded(), deviceID: snapshot.deviceID)
+    }
+
     private func devicesDir(_ root: URL) -> URL { root.appendingPathComponent("devices") }
 
     @Test func writesAndReadsBack() throws {
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let folder = SyncFolder(url: dir)
-        try folder.write(snap("A")); try folder.write(snap("B"))
-        let result = try folder.read(excluding: "A", now: Date())
-        #expect(result.snapshots.map(\.deviceID) == ["B"])
-        #expect(result.devices.map(\.deviceID) == ["B"])
+        try write(snap("A"), to: folder); try write(snap("B"), to: folder)
+        let result = try folder.read(excluding: "A")
+        #expect(result.files.map(\.name) == ["B.json"])
+        #expect(try result.files.map { try DeviceSnapshot.decode($0.data).deviceID } == ["B"])
         #expect(result.notes.isEmpty)
     }
 
-    @Test func staleDeviceIsListedButNotMerged() throws {
+    /// Whether a Mac is heard of no more is up to the core.
+    @Test func staleDeviceIsListedButNotMerged() async throws {
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
-        let now = Date()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
         let folder = SyncFolder(url: dir)
-        try folder.write(snap("B", exportedAt: now.addingTimeInterval(-91 * 86_400)))
-        let result = try folder.read(excluding: "A", now: now)
-        #expect(result.snapshots.isEmpty)
-        #expect(result.devices.count == 1)
-        #expect(result.devices.first?.isStale == true)
+        var old = snap("B", exportedAt: now.addingTimeInterval(-91 * 86_400))
+        old.unlockedIcons = ["crown"]
+        try write(old, to: folder)
+        let store = try TemporaryStore(now: now)
+        let input = SyncInput(
+            remoteFiles: try folder.read(excluding: "A").files.map(\.data), radioIsStopped: true, deviceName: "A",
+            appVersion: "1")
+        guard case .done(_, _, let report) = try await store.store.syncPass(input, now: now) else {
+            Issue.record("the pass did not finish")
+            return
+        }
+        #expect(report.devices.map(\.isStale) == [true])
+        #expect(try !store.store.rewardState().unlockedIDs.contains("crown"))
+    }
+
+    /// Names that are not those of a Mac's file, and files with nothing in them yet.
+    @Test func otherFilesAreLeftAlone() throws {
+        let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = SyncFolder(url: dir)
+        try write(snap("B"), to: folder)
+        for name in [".DS_Store", ".C.json", "notes.txt", "B.json.tmp", "B 2.JSON"] {
+            try Data("x".utf8).write(to: devicesDir(dir).appendingPathComponent(name))
+        }
+        var result = try folder.read(excluding: "A")
+        #expect(result.files.map(\.name) == ["B.json"])
+        #expect(result.notes.isEmpty && !result.isIncomplete)
+
+        try Data().write(to: devicesDir(dir).appendingPathComponent("C.json"))
+        try FileManager.default.createDirectory(
+            at: devicesDir(dir).appendingPathComponent("D.json"), withIntermediateDirectories: true)
+        result = try folder.read(excluding: "A")
+        #expect(result.files.map(\.name) == ["B.json"])
+        #expect(result.notes.keys.sorted() == ["C.json", "D.json"])
+        #expect(result.isIncomplete)
+    }
+
+    @Test func theOwnFileIsLeftOut() throws {
+        let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = SyncFolder(url: dir)
+        try write(snap("A"), to: folder); try write(snap("B"), to: folder)
+        try Data("{".utf8).write(to: devicesDir(dir).appendingPathComponent("A.json"))
+        let result = try folder.read(excluding: "A")
+        #expect(result.files.map(\.name) == ["B.json"])
+        #expect(result.notes.isEmpty && !result.isIncomplete)
     }
 
     @Test func truncatedFileIsSkipped() throws {
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let folder = SyncFolder(url: dir)
-        try folder.write(snap("B"))
+        try write(snap("B"), to: folder)
         let file = devicesDir(dir).appendingPathComponent("B.json")
         let data = try Data(contentsOf: file)
         try data.prefix(data.count / 2).write(to: file)
-        let result = try folder.read(excluding: "A", now: Date())
-        #expect(result.snapshots.isEmpty)
-        #expect(result.notes == ["Couldn't read B.json. It will be tried again."])
+        let result = try folder.read(excluding: "A")
+        #expect(result.files.isEmpty)
+        #expect(result.notes == ["B.json": "Couldn't read B.json. It will be tried again."])
         #expect(result.isIncomplete)
     }
 
@@ -63,10 +107,10 @@ import Foundation
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let folder = SyncFolder(url: dir)
         var s = snap("B", name: "Studio Mac"); s.formatVersion = 2
-        try folder.write(s)
-        let result = try folder.read(excluding: "A", now: Date())
-        #expect(result.snapshots.isEmpty)
-        #expect(result.notes == ["Studio Mac uses a newer TuneNook. Update TuneNook on this Mac to sync with it."])
+        try write(s, to: folder)
+        let result = try folder.read(excluding: "A")
+        #expect(result.files.isEmpty)
+        #expect(result.notes == ["B.json": "Studio Mac uses a newer TuneNook. Update TuneNook on this Mac to sync with it."])
     }
 
     @Test func placeholderRequestsDownload() throws {
@@ -76,8 +120,8 @@ import Foundation
         let calls = Calls()
         var folder = SyncFolder(url: dir)
         folder.startDownload = { calls.add($0) }
-        let result = try folder.read(excluding: "A", now: Date())
-        #expect(result.snapshots.isEmpty)
+        let result = try folder.read(excluding: "A")
+        #expect(result.files.isEmpty)
         #expect(result.notes.isEmpty)
         #expect(result.isIncomplete)
         #expect(calls.urls.map(\.lastPathComponent) == ["B.json"])
@@ -89,27 +133,27 @@ import Foundation
         try Data().write(to: devicesDir(dir).appendingPathComponent(".A.json.icloud"))
         var folder = SyncFolder(url: dir)
         folder.startDownload = { _ in }
-        #expect(!(try folder.read(excluding: "A", now: Date())).isIncomplete)
+        #expect(!(try folder.read(excluding: "A")).isIncomplete)
     }
 
     @Test func readableFolderIsComplete() throws {
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let folder = SyncFolder(url: dir)
-        try folder.write(snap("B"))
-        #expect(!(try folder.read(excluding: "A", now: Date())).isIncomplete)
+        try write(snap("B"), to: folder)
+        #expect(!(try folder.read(excluding: "A")).isIncomplete)
     }
 
     @Test func iCloudPathGetsNoAccountNote() throws {
         let dir = try makeDir().appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/TuneNook")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        #expect(try SyncFolder(url: dir).read(excluding: "A", now: Date()).notes.isEmpty)
+        #expect(try SyncFolder(url: dir).read(excluding: "A").notes.isEmpty)
     }
 
     @Test func removeDeletesOnlyThatFile() throws {
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let folder = SyncFolder(url: dir)
-        try folder.write(snap("A")); try folder.write(snap("B"))
+        try write(snap("A"), to: folder); try write(snap("B"), to: folder)
         try folder.remove(deviceID: "A")
         let names = try FileManager.default.contentsOfDirectory(atPath: devicesDir(dir).path)
         #expect(names == ["B.json"])
@@ -117,16 +161,15 @@ import Foundation
 
     @Test func missingDevicesFolderReadsEmpty() throws {
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
-        let result = try SyncFolder(url: dir).read(excluding: "A", now: Date())
-        #expect(result.snapshots.isEmpty)
-        #expect(result.devices.isEmpty)
+        let result = try SyncFolder(url: dir).read(excluding: "A")
+        #expect(result.files.isEmpty)
         #expect(result.notes.isEmpty)
     }
 
     @Test func writeIsAtomic() throws {
         let dir = try makeDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let folder = SyncFolder(url: dir)
-        try folder.write(snap("A")); try folder.write(snap("A"))
+        try write(snap("A"), to: folder); try write(snap("A"), to: folder)
         let names = try FileManager.default.contentsOfDirectory(atPath: devicesDir(dir).path)
         #expect(names == ["A.json"])
     }

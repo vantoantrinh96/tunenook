@@ -115,6 +115,15 @@ private struct GeneralSettingsTab: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                LabeledContent("Acknowledgements") {
+                    Button("Open") { Acknowledgements.open() }
+                }
+            } footer: {
+                Text("The open-source software TuneNook is built with, and its licenses.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .onAppear { launchAtLogin.refresh() }

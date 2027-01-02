@@ -1,5 +1,4 @@
 import AppKit
-import SwiftData
 import SwiftUI
 
 struct TuneNookApp: App {
@@ -16,12 +15,9 @@ struct TuneNookApp: App {
         let notifications = NotificationService()
         let launch = AppLaunch(
             place: place,
-            openOldStore: { try ModelContainer(for: Topic.self, TodoTask.self, FocusSession.self) },
             makeUpdater: { UpdaterController(notifications: notifications) },
-            build: { store, container, updater in
-                AppServices(
-                    store: store, container: container, defaults: place.defaults, baselineURL: place.baselineURL,
-                    notifications: notifications, updater: updater)
+            build: { store, updater in
+                AppServices(store: store, defaults: place.defaults, notifications: notifications, updater: updater)
             })
         launch.start()
         self.systemEventLog = systemEventLog
@@ -63,6 +59,7 @@ struct TuneNookApp: App {
                     .background(DockIconWhileOpen())
                     .environment(app.navigation)
                     .environment(app.engine)
+                    .environment(app.settings)
                     .environment(app.radio)
                     .environment(app.musicSources)
                     .environment(app.youTubeAccount)

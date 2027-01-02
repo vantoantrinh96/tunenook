@@ -126,6 +126,33 @@ struct ImportFailure: Equatable, Sendable {
         }
     }
 
+    static let issuesURL = URL(string: "https://github.com/vantoantrinh96/tunenook/issues")!
+
+    /// Where to report the problem, if `nextStep` asks for that.
+    var reportURL: URL? {
+        switch cause {
+        case .temporary, .cannotOpen, .damaged, .unknownContents, .rejected: Self.issuesURL
+        case .newerVersion, .alreadyRunning: nil
+        }
+    }
+
+    /// What else the user can do meanwhile. Only said where it does no harm: with sync on, an earlier version
+    /// that finds its store missing or not whole takes what it misses for deleted, on the other Macs too.
+    var reinstallNote: String? {
+        switch cause {
+        case .temporary, .rejected:
+            oldStoreURL == nil ? nil : """
+            Until then you can safely reinstall the previous version of TuneNook: its data files are untouched.
+            """
+        case .cannotOpen:
+            """
+            You can safely reinstall the previous version of TuneNook if you still have its data files: they are \
+            untouched. It shows your data as it was before the update.
+            """
+        case .damaged, .unknownContents, .newerVersion, .alreadyRunning: nil
+        }
+    }
+
     /// Only what is known: whether the files are whole is another matter.
     var oldDataNote: String {
         if cause == .cannotOpen { return "TuneNook didn't delete anything. Your data is in this folder:" }

@@ -21,11 +21,6 @@ extension TaskItem {
     }
 }
 
-extension TodoTask {
-    /// For the tests of what still runs on SwiftData.
-    var timerTask: TimerTask { TimerTask(id: syncID, title: title) }
-}
-
 /// How often each query of a facade ran.
 final class ReadCounter: Sendable {
     private let counts = OSAllocatedUnfairLock(initialState: [String: Int]())

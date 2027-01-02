@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import Observation
-import SwiftData
 
 /// Where the app finds its data, and what else its launch depends on.
 @MainActor
@@ -66,22 +65,17 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
     private(set) var updater: Updater?
 
     @ObservationIgnored private let place: AppPlace
-    @ObservationIgnored private let openOldStore: () throws -> ModelContainer
     @ObservationIgnored private let makeUpdater: () -> Updater
-    @ObservationIgnored private let build: (CoreStore, ModelContainer, Updater) -> App
+    @ObservationIgnored private let build: (CoreStore, Updater) -> App
     /// Kept between tries.
     @ObservationIgnored private var store: CoreStore?
 
-    /// - Parameter openOldStore: opens the SwiftData store that sync still uses,
-    ///   until Task 16. Called once the import is done.
     init(
         place: AppPlace,
-        openOldStore: @escaping () throws -> ModelContainer,
         makeUpdater: @escaping () -> Updater,
-        build: @escaping (CoreStore, ModelContainer, Updater) -> App
+        build: @escaping (CoreStore, Updater) -> App
     ) {
         self.place = place
-        self.openOldStore = openOldStore
         self.makeUpdater = makeUpdater
         self.build = build
     }
@@ -140,19 +134,24 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
     }
 
     private func finish(_ store: CoreStore) {
-        let container: ModelContainer
+        let now = place.now()
         do {
-            container = try openOldStore()
+            // Catch up on rewards earned before this version, without celebrating them. Here and not off the
+            // main actor, as it has to come before the first command of the timer, and the app can't wait.
+            _ = try store.unlockEarned(now: now)
+        } catch .busy {
+            // The app starts all the same. A session takes minutes, so this is still done before one ends.
+            Task.detached(priority: .userInitiated) {
+                do {
+                    _ = try store.waiting { store throws(CoreStoreError) in try store.unlockEarned(now: now) }
+                } catch {
+                    logNotUnlocked(error)
+                }
+            }
         } catch {
-            return fail(.opening(error, storeURL: place.oldStoreURL))
+            logNotUnlocked(error)
         }
-        do {
-            // Catch up on rewards earned before this version, without celebrating them.
-            _ = try store.unlockEarned(now: place.now())
-        } catch {
-            DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
-        }
-        state = .ready(build(store, container, startedUpdater()))
+        state = .ready(build(store, startedUpdater()))
     }
 
     private func fail(_ failure: ImportFailure) {
@@ -171,4 +170,8 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
         self.updater = updater
         return updater
     }
+}
+
+private func logNotUnlocked(_ error: any Error) {
+    DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
 }
