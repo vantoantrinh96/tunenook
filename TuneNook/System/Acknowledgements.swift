@@ -1,6 +1,6 @@
 import AppKit
 
-/// The licenses of the software in the core, as `scripts/make-acknowledgements.py` wrote them.
+/// The licenses of the software in the app, as `scripts/make-acknowledgements.py` wrote them.
 @MainActor
 enum Acknowledgements {
     static let url = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt")

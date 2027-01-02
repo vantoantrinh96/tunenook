@@ -85,10 +85,6 @@ jobs:
         # --all-features also lints the bindgen binary, which is behind the "cli" feature.
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
-      - name: Acknowledgements
-        # The licenses the app shows have to be those of what Cargo.lock brings in.
-        run: ../scripts/make-acknowledgements.py --check
-
       - name: Test
         run: cargo test --locked -p tunenook-core -p tunenook-ffi
 
@@ -159,3 +155,8 @@ jobs:
 
       - name: Test
         run: xcodebuild -scheme TuneNook -destination 'platform=macOS' -derivedDataPath build test
+
+      - name: Acknowledgements
+        # The licenses the app shows have to be those of what it is built with. After the build, which
+        # checks out the Swift packages.
+        run: scripts/make-acknowledgements.py --check

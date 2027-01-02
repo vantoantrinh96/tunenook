@@ -120,7 +120,7 @@ private struct GeneralSettingsTab: View {
                     Button("Open") { Acknowledgements.open() }
                 }
             } footer: {
-                Text("The open-source software in TuneNook's core and its licenses.")
+                Text("The open-source software TuneNook is built with, and its licenses.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
