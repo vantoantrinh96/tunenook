@@ -69,9 +69,21 @@ Topics, tasks, sessions, goals, synced settings and unlocked icons are in `tunen
 
 Versions up to 0.17 kept their data in `default.store`. The first launch of a newer version copies it over once and leaves the old files as they were, as a backup:
 
-- Once TuneNook opens and shows your data, you may delete `default.store`, `default.store-wal` and `default.store-shm`, always all three together. `TuneNook/sync-baseline.json` next to them is only for the old versions too. Leave everything else.
-- Going back to an old version shows the data as it was before the update. What you changed since is not in it.
+- Going back to an old version shows the data as it was before the update, as long as the old files are there. What you changed since is not in it.
 - Updating again after that does not import again: you are back to the data of the newer version, without what you did in the old one.
+
+You can leave the old files where they are. If you want them gone, quit TuneNook and delete **all four, in this order**:
+
+1. `TuneNook/sync-baseline.json`
+2. `default.store`
+3. `default.store-wal`
+4. `default.store-shm`
+
+> [!WARNING]
+> - **Never delete the `default.store` files and keep `sync-baseline.json`.** An old version started later would take everything missing for deleted and, with sync on, delete it on your other Macs too.
+> - **Never delete them before the newer version has been opened once and shows your data.** Without them it takes over only your settings, goals and unlocked icons, says nothing, and never tries again.
+
+With all four gone, an old version starts without topics, tasks and sessions.
 
 ## Roadmap
 
@@ -120,9 +132,25 @@ cargo test --release -p tunenook-core --features testkit --test budgets -- --ign
 cargo bench -p tunenook-core --features testkit
 ```
 
-After changing `core/Cargo.lock` or the toolchain, run `scripts/make-acknowledgements.py`. It writes the licenses that Settings → General → Acknowledgements shows, and CI fails if they are out of date.
+That test allows five times each budget, for CI's shared machines. Before a release, run it with `STRICT_BUDGETS=1` in front on an idle Mac with Apple silicon, which holds the medians to the budgets themselves.
 
-To start with an empty store, quit the app and delete `tunenook.sqlite` with its `-wal` and `-shm` files. The next launch imports `default.store` and the old preferences again if they are there. A build signed by Xcode shares the container above with the installed app, so take a copy first. One built with `CODE_SIGNING_ALLOWED=NO` has no sandbox and uses `~/Library/Application Support` instead. Tests never open either.
+After changing `core/Cargo.lock`, the toolchain or a Swift package, build as above and run `scripts/make-acknowledgements.py`. It writes the licenses that Settings → General → Acknowledgements shows, taking those of the Swift packages from `build/SourcePackages`. CI fails if they are out of date.
+
+A build from Xcode or the commands above has the bundle ID of the installed app and **opens your real data**. To work on an empty store, build with an ID of its own, which has its own container and preferences:
+
+```sh
+xcodebuild -scheme TuneNook -destination 'platform=macOS' -derivedDataPath build/dev PRODUCT_BUNDLE_IDENTIFIER=io.github.vantoantrinh96.tunenook.dev build
+open build/dev/Build/Products/Debug/TuneNook.app
+```
+
+To empty it again, quit that app and run:
+
+```sh
+rm -f ~/Library/Containers/io.github.vantoantrinh96.tunenook.dev/Data/Library/Application\ Support/{tunenook.sqlite,default.store}{,-wal,-shm}
+defaults delete io.github.vantoantrinh96.tunenook.dev
+```
+
+Deleting only `tunenook.sqlite` with its `-wal` and `-shm` files is not enough where there is a `default.store` or are preferences of an old version: the next launch imports them again. Tests never open any of these.
 
 The Xcode project, `Info.plist`, entitlements and everything in `core/generated` are generated and not committed, so edit `project.yml` or the Rust code instead.
 
@@ -144,8 +172,8 @@ Work on a branch, push it and open a pull request into `main`. A ruleset enforce
    - [Gitleaks](https://github.com/gitleaks/gitleaks) checks the whole git history for secrets.
    - [Semgrep](https://semgrep.dev) checks the code with the Swift, Rust, secrets and GitHub Actions rule packs.
    - [cargo-audit](https://github.com/rustsec/rustsec) checks `core/Cargo.lock` for known vulnerabilities.
-2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy, checks that the acknowledgements are up to date, runs its tests and time budgets and reports benchmark timings for information.
-3. **Test** (macOS): fails when Security scan or Core fails. Otherwise it builds the core, generates the project with XcodeGen and runs the test suite.
+2. **Core** (Linux, runs only if the scan passes): checks the Rust core's formatting, lints it with Clippy, runs its tests and time budgets and reports benchmark timings for information.
+3. **Test** (macOS): fails when Security scan or Core fails. Otherwise it builds the core, generates the project with XcodeGen, runs the test suite and checks that the acknowledgements are up to date.
 
 ### Versioning
 

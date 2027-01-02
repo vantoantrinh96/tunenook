@@ -35,7 +35,7 @@ The core has no capture that compares rows with a file. An edit is stamped when 
 | Swift case | Covered by |
 |---|---|
 | `insertsUpdatesAndDeletes` | `sync/apply.rs::inserts_updates_and_deletes`; the color: `sync/capture.rs::what_the_views_do_not_show_is_carried` compares whole records |
-| `insertsTasksAndSessionsWithRelationships` | `sync/apply.rs::inserts_tasks_and_sessions_with_relationships` |
+| `insertsTasksAndSessionsWithRelationships` | `sync/apply.rs::inserts_tasks_and_sessions_with_relationships` (a short break of its own length, read back field by field) |
 | `movesTaskBeforeDeletingTopic` | `sync/apply.rs::moves_task_before_deleting_topic` |
 | `runningTaskDeletedKeepsTimer` | `sync/apply.rs::running_task_deleted_keeps_timer`; the earlier session that stays without its task: `sync/merge.rs::session_of_dropped_task_loses_task` and, for the store, `sync/merge.rs::the_resolver_of_the_store_agrees_on_random_snapshots`; the notification: `SyncControllerTests.aTaskDeletedUnderTheTimerIsNotified` |
 | `idleTaskDeletedClearsSelectionQuietly` | `sync/apply.rs::idle_task_deleted_clears_selection_quietly` |
@@ -137,7 +137,7 @@ The app no longer encodes or decodes a snapshot. The Swift codec lives on in `Tu
 
 | Swift case | Covered by |
 |---|---|
-| `RewardsTests.unlocksSurviveLowerProgress` | `store/icons.rs::unlocks_survive_lower_progress` (ported; the one of that name in `rewards.rs` has no store to lose icons from) |
+| `RewardsTests.unlocksSurviveLowerProgress` | `store/icons.rs::unlocks_survive_lower_progress` (ported, with the same 12 sessions and 3-day streak; the one of that name in `rewards.rs` has no store to lose icons from) |
 | `RewardsTests.plainSessionGetsToast` | `rewards.rs::plain_session_gets_toast`; the task's title: `CoreStoreTests.aFollowUpLeavesOutAnUnknownIcon` |
 | `RewardsTests.crossingGoalCelebratesOnce` | `rewards.rs::crossing_goal_celebrates_once` |
 | `RewardsTests.streakMilestoneReplacesGoalMessage` | `rewards.rs::streak_milestone_replaces_goal_message` |
