@@ -21,7 +21,7 @@ enum CoreStoreError: Error, Equatable {
 }
 
 extension CoreStoreError {
-    init(_ error: StoreError) {
+    init(_ error: CoreError) {
         self = switch error {
         case .UnknownTimeZone(let id): .unknownTimeZone(id: id)
         case .Database(let reason): .database(reason: reason)
@@ -40,6 +40,8 @@ extension CoreStoreError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unknownTimeZone: "TuneNook doesn't know this Mac's time zone."
+        case .database(let reason) where reason.hasPrefix("DiskFull "):
+            "TuneNook couldn't save its data. Your disk may be full."
         case .database: "TuneNook couldn't read or save its data."
         case .notFound: "This item no longer exists."
         case .invalid: "This value can't be used."

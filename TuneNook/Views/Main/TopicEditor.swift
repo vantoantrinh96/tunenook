@@ -1,26 +1,29 @@
-import SwiftData
 import SwiftUI
 
 /// Editable copy of a topic, so Cancel leaves the stored topic untouched.
 struct TopicDraft: Identifiable {
     let id = UUID()
-    var topic: Topic?
+    var topic: TopicItem?
     var name: String
     var colorHex: String
 
-    init(topic: Topic? = nil) {
+    init(topic: TopicItem? = nil) {
         self.topic = topic
         self.name = topic?.name ?? ""
-        self.colorHex = topic?.colorHex ?? Topic.palette.randomElement() ?? Topic.palette[0]
+        self.colorHex = topic?.colorHex ?? TopicPalette.colors.randomElement() ?? TopicPalette.colors[0]
     }
 }
 
 struct TopicEditor: View {
     @State var draft: TopicDraft
-    var onSave: (Topic) -> Void
+    /// Shown by the chips, which outlive this sheet.
+    @Binding var chipsFailure: CommandFailure?
+    /// Called for a new topic only.
+    var onCreate: (TopicItem) -> Void
 
-    @Environment(\.modelContext) private var context
+    @Environment(TaskStore.self) private var tasks
     @Environment(\.dismiss) private var dismiss
+    @State private var failure: CommandFailure?
 
     var body: some View {
         Form {
@@ -28,7 +31,7 @@ struct TopicEditor: View {
 
             LabeledContent("Color") {
                 HStack(spacing: 8) {
-                    ForEach(Topic.palette, id: \.self) { hex in
+                    ForEach(TopicPalette.colors, id: \.self) { hex in
                         Button {
                             draft.colorHex = hex
                         } label: {
@@ -57,6 +60,7 @@ struct TopicEditor: View {
                     .disabled(trimmedName.isEmpty)
             }
         }
+        .failureAlert($failure)
     }
 
     private var trimmedName: String {
@@ -64,12 +68,16 @@ struct TopicEditor: View {
     }
 
     private func save() {
-        let topic = draft.topic ?? Topic(name: trimmedName)
-        topic.name = trimmedName
-        topic.colorHex = draft.colorHex
-        if draft.topic == nil { context.insert(topic) }
-        try? context.save()
-        onSave(topic)
-        dismiss()
+        let failures = SheetFailures(
+            sheet: $failure, parent: $chipsFailure,
+            goneMessage: "This topic no longer exists. It was deleted elsewhere.")
+        let closes = failures.attempt("Couldn't save the topic") {
+            if let topic = draft.topic {
+                try tasks.updateTopic(topic.id, name: trimmedName, colorHex: draft.colorHex)
+            } else {
+                onCreate(try tasks.addTopic(name: trimmedName, colorHex: draft.colorHex))
+            }
+        }
+        if closes { dismiss() }
     }
 }

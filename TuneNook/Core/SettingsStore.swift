@@ -32,6 +32,9 @@ final class SettingsStore {
     private(set) var goal = DailyGoal.default
     private(set) var rewardState = RewardState()
 
+    /// The last change from a control that could not be saved, for the settings window to show.
+    var failure: CommandFailure?
+
     /// Goes up when the store refuses a change from a control, which has to show the old value again.
     private var refusals = 0
 
@@ -73,7 +76,7 @@ final class SettingsStore {
     }
 
     /// For a control in the settings. If the store refuses a change, whoever read the binding is told to
-    /// read it again, so the control goes back to what it was, and the log has a line.
+    /// read it again, so the control goes back to what it was, and `failure` tells why.
     func binding<Value>(_ setting: Setting<Value>) -> Binding<Value> {
         Binding(
             get: {
@@ -81,12 +84,19 @@ final class SettingsStore {
                 return self[keyPath: setting.property]
             },
             set: { value in
-                do {
-                    try self.set(setting, to: value)
-                } catch {
-                    DiagnosticLog.write(.system, "store: could not save a setting: \(error)")
-                    self.refusals += 1
-                }
+                self.attempt("Couldn't save the setting") { try self.set(setting, to: value) }
+            })
+    }
+
+    /// For the controls of the goal, which go back to the old one as with `binding` if it is refused.
+    var goalBinding: Binding<DailyGoal> {
+        Binding(
+            get: {
+                _ = self.refusals
+                return self.goal
+            },
+            set: { goal in
+                self.attempt("Couldn't save the daily goal") { try self.setGoal(goal) }
             })
     }
 
@@ -101,6 +111,24 @@ final class SettingsStore {
         try store.selectIcon(icon.id, now: clock())
         show(icon.id, in: \.menuBarIcon)
         refreshRewards()
+    }
+
+    /// Saves the station picked for the radio.
+    /// - Returns: whether the store took it.
+    func saveStation(_ id: String) -> Bool {
+        do {
+            try set(.selectedStationID, to: id)
+            return true
+        } catch {
+            DiagnosticLog.write(.system, "store: could not save the station: \(error)")
+            return false
+        }
+    }
+
+    /// Runs a change a control asks for. If it fails, `failure` says so and the control shows the old value.
+    func attempt(_ title: String, _ change: () throws -> Void) {
+        let failure = Binding(get: { self.failure }, set: { self.failure = $0 })
+        if !failure.attempt(title, change) { refusals += 1 }
     }
 
     // MARK: Private
@@ -138,6 +166,21 @@ final class SettingsStore {
     private func show<Value: Equatable>(_ value: Value, in property: ReferenceWritableKeyPath<SettingsStore, Value>) {
         if self[keyPath: property] != value { self[keyPath: property] = value }
     }
+}
+
+// The settings as the parts of the app use them together.
+extension SettingsStore {
+    var timer: TimerSettings {
+        TimerSettings(
+            focusMinutes: focusMinutes, shortBreakMinutes: shortBreakMinutes, longBreakMinutes: longBreakMinutes,
+            // An import may bring any number, and this one is divided by.
+            longBreakInterval: max(1, longBreakInterval),
+            autoStartBreaks: autoStartBreaks, autoStartFocus: autoStartFocus)
+    }
+
+    var musicRules: MusicRules { MusicRules(breakAction: breakAction, breakStationID: breakStationID) }
+
+    var awayPolicy: AwayPolicy { AwayPolicy(pauseOnLock: pauseOnLock, idleMinutes: idleMinutes) }
 }
 
 // The menu bar icon is not in the list: `selectIcon` changes it.

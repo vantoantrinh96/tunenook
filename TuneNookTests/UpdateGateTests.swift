@@ -5,11 +5,12 @@ import Testing
 @MainActor
 struct UpdateGateTests {
     let clock = FakeClock()
+    let engines = TestEngines()
 
-    func makeEngine(autoStartBreaks: Bool = false) -> TimerEngine {
+    func makeEngine(autoStartBreaks: Bool = false) throws -> TimerEngine {
         let clock = self.clock
         let settings = TimerSettings(autoStartBreaks: autoStartBreaks, autoStartFocus: false)
-        return TimerEngine(clock: { clock.now }, settings: { settings })
+        return try engines.make(settings) { clock.now }
     }
 
     @Test func isFocusingOnlyInActiveFocus() {
@@ -50,8 +51,8 @@ struct UpdateGateTests {
         #expect(!again)
     }
 
-    @Test func focusEndingByAbandonShowsHeldUpdate() {
-        let engine = makeEngine()
+    @Test func focusEndingByAbandonShowsHeldUpdate() throws {
+        let engine = try makeEngine()
         var gate = UpdateGate()
         engine.start()
         let shownOnFind = gate.scheduledUpdateFound(isFocusing: UpdateGate.isFocusing(phase: engine.phase, isActive: engine.isActive))
@@ -70,16 +71,16 @@ struct UpdateGateTests {
         #expect(!shown)
     }
 
-    @Test func relaunchPostponedForBreakAndPausedFocus() {
+    @Test func relaunchPostponedForBreakAndPausedFocus() throws {
         #expect(UpdateGate.shouldPostponeRelaunch(isActive: true))
         #expect(!UpdateGate.shouldPostponeRelaunch(isActive: false))
 
-        let paused = makeEngine()
+        let paused = try makeEngine()
         paused.start()
         paused.pause()
         #expect(UpdateGate.shouldPostponeRelaunch(isActive: paused.isActive))
 
-        let auto = makeEngine(autoStartBreaks: true)
+        let auto = try makeEngine(autoStartBreaks: true)
         auto.start()
         clock.advance(minutes: 25)
         auto.tick()

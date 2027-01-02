@@ -28,12 +28,21 @@ final class RadioPlayer {
     var outputVolume: Float { player.volume }
     var selectedStationID: String {
         didSet {
-            guard oldValue != selectedStationID else { return }
-            UserDefaults.standard.set(selectedStationID, forKey: Self.selectedKey)
+            guard oldValue != selectedStationID, !isGoingBack else { return }
+            guard onSelect(selectedStationID) else {
+                isGoingBack = true
+                selectedStationID = oldValue
+                isGoingBack = false
+                return
+            }
             if state != .stopped { play() }
         }
     }
 
+    /// Called with each station picked after the start, to save it, and returns whether it was: if not, the
+    /// radio goes back to the one before. Never with the first station that stands in while none is picked.
+    @ObservationIgnored private let onSelect: (String) -> Bool
+    @ObservationIgnored private var isGoingBack = false
     /// Called when the radio is about to come on from off. Not for fades or station switches while on.
     @ObservationIgnored var onWillPlay: (() -> Void)?
     @ObservationIgnored private let player = AVPlayer()
@@ -42,12 +51,16 @@ final class RadioPlayer {
     @ObservationIgnored private var fadeTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObservers: [NSObjectProtocol] = []
 
-    private static let selectedKey = "radio.selectedStationID"
-
-    init(stations: [RadioStation] = RadioStation.bundled()) {
+    /// - Parameter selectedID: the station picked before, or nil if none was. Then, and if there is no such
+    ///   station any more, it is the first one.
+    init(
+        stations: [RadioStation] = RadioStation.bundled(),
+        selectedID: String? = nil,
+        onSelect: @escaping (String) -> Bool = { _ in true }
+    ) {
         self.stations = stations
-        let saved = UserDefaults.standard.string(forKey: Self.selectedKey)
-        self.selectedStationID = stations.first { $0.id == saved }?.id ?? stations.first?.id ?? ""
+        self.onSelect = onSelect
+        self.selectedStationID = stations.first { $0.id == selectedID }?.id ?? stations.first?.id ?? ""
         player.automaticallyWaitsToMinimizeStalling = true
         statusObservation = player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] _, _ in
             Task { @MainActor in self?.syncWithPlayer() }
@@ -113,7 +126,8 @@ final class RadioPlayer {
         // Already on air: playing it again would undo a quieter break.
         if isOn, playingStationID == id, selectedStationID == id { return }
         selectedStationID = id
-        play()
+        // Not if it could not be saved.
+        if selectedStationID == id { play() }
     }
 
     /// Picks the next or previous station, wrapping around. Keeps playing if the radio is on.

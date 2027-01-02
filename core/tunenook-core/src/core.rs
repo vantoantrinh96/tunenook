@@ -273,7 +273,9 @@ impl Core {
                 |event: &timer::TimerEvent| matches!(event, timer::TimerEvent::SessionEnded { .. });
             let is_saved = events.iter().any(ended);
             let (events, areas) = if is_saved {
-                self.transact(&mut connection, |tx| {
+                // For this transaction only: a sync pass on this connection can wait longer.
+                let brief = BriefWait::new(&mut connection)?;
+                self.transact(brief.0, |tx| {
                     tx.timer = timer;
                     store::timer::save_ended(tx, events, now_ms, &self.device_id(), self.locale())
                 })?
@@ -288,6 +290,19 @@ impl Core {
         }
         self.notify(areas);
         Ok(outcome)
+    }
+
+    /// Runs `command` on a copy of the timer and puts it in place without touching the store, so this
+    /// works when the store does not.
+    pub(crate) fn run_timer_unsaved<T>(&self, command: impl FnOnce(&mut Timer) -> T) -> T {
+        let (value, areas) = {
+            let _connection = lock(&self.connection);
+            let mut timer = self.timer();
+            let value = command(&mut timer);
+            (value, self.replace_timer(timer))
+        };
+        self.notify(areas);
+        value
     }
 
     /// Runs `body` in a write transaction. If it returns `Ok` the transaction is committed, the
@@ -370,6 +385,23 @@ impl Deref for Write<'_> {
     }
 }
 
+/// A connection that waits only briefly for the write lock, until this is dropped, by a panic too.
+struct BriefWait<'a>(&'a mut Connection);
+
+impl<'a> BriefWait<'a> {
+    fn new(connection: &'a mut Connection) -> Result<Self, CoreError> {
+        connection.busy_timeout(store::TIMER_BUSY_TIMEOUT)?;
+        Ok(Self(connection))
+    }
+}
+
+impl Drop for BriefWait<'_> {
+    fn drop(&mut self) {
+        // What was to be saved is saved or not by now, whatever this says.
+        let _ = self.0.busy_timeout(store::BUSY_TIMEOUT);
+    }
+}
+
 /// A panic elsewhere must not take the core down with it. What the locks guard stays sound: an
 /// unfinished transaction rolls back as the panic passes, and the rest is replaced whole.
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -382,6 +414,26 @@ mod tests {
 
     use super::*;
     use crate::store::testing::{Place, at};
+
+    #[test]
+    fn a_panic_while_saving_a_session_gives_the_long_wait_back() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let patience = |c: &Connection| -> i64 {
+            c.pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap()
+        };
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let mut connection = lock(&core.connection);
+            let brief = BriefWait::new(&mut connection).unwrap();
+            core.transact(brief.0, |tx| -> Result<(), CoreError> {
+                assert_eq!(patience(&tx.tx), 250);
+                panic!("while saving");
+            })
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(patience(&lock(&core.connection)), 5_000);
+    }
 
     const DAY: i64 = 24 * 3_600_000;
 

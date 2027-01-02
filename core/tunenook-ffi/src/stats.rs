@@ -2,7 +2,7 @@
 
 use tunenook_core::core;
 
-use crate::core::{Core, StoreError};
+use crate::core::{Core, CoreError};
 use crate::rewards::AchievementProgress;
 use crate::store::Goal;
 
@@ -179,12 +179,24 @@ impl From<core::EstimateReport> for EstimateReport {
     }
 }
 
+/// Every so many days that meet their goal, a streak earns one freeze.
+#[uniffi::export]
+pub fn freeze_every() -> u32 {
+    core::FREEZE_EVERY
+}
+
+/// The most freezes a streak can hold.
+#[uniffi::export]
+pub fn max_freezes() -> u32 {
+    core::MAX_FREEZES
+}
+
 /// The first of `progress`, `heatmap` and `weekly_totals` after a change of the time zone or of the
 /// hour days start at counts every day anew, which takes some 20 ms for ten years of sessions.
 #[uniffi::export]
 impl Core {
     /// Changes with `Sessions`, `Goals` and `Settings`, and with the day.
-    pub fn progress(&self, now_ms: i64) -> Result<Progress, StoreError> {
+    pub fn progress(&self, now_ms: i64) -> Result<Progress, CoreError> {
         Ok(self.inner.progress(now_ms)?.into())
     }
 
@@ -195,14 +207,14 @@ impl Core {
         from_day_ms: i64,
         to_day_ms: i64,
         now_ms: i64,
-    ) -> Result<Vec<DayCell>, StoreError> {
+    ) -> Result<Vec<DayCell>, CoreError> {
         let cells = self.inner.heatmap(from_day_ms, to_day_ms, now_ms)?;
         Ok(cells.into_iter().map(Into::into).collect())
     }
 
     /// Focus in each of the last `weeks` weeks, at most 520, the oldest first and this one last.
     /// Changes with `Sessions` and `Settings`, and with the day.
-    pub fn weekly_totals(&self, weeks: u32, now_ms: i64) -> Result<Vec<WeekTotal>, StoreError> {
+    pub fn weekly_totals(&self, weeks: u32, now_ms: i64) -> Result<Vec<WeekTotal>, CoreError> {
         let totals = self.inner.weekly_totals(weeks, now_ms)?;
         Ok(totals.into_iter().map(Into::into).collect())
     }
@@ -214,7 +226,7 @@ impl Core {
         &self,
         since_ms: Option<i64>,
         miss_limit: u32,
-    ) -> Result<EstimateReport, StoreError> {
+    ) -> Result<EstimateReport, CoreError> {
         Ok(self.inner.estimate_report(since_ms, miss_limit)?.into())
     }
 }

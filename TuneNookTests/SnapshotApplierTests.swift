@@ -23,6 +23,7 @@ struct SnapshotApplierTests {
     let goalStore: GoalStore
     let rewards: RewardStore
     let clock = FakeClock()
+    let engines = TestEngines()
     let engine: TimerEngine
     let spy = ApplierSpy()
 
@@ -39,7 +40,7 @@ struct SnapshotApplierTests {
         rewards = RewardStore(defaults: defaults)
         let clock = self.clock
         let settings = TimerSettings(autoStartBreaks: false, autoStartFocus: false)
-        engine = TimerEngine(clock: { clock.now }, settings: { settings })
+        engine = try engines.make(settings) { clock.now }
     }
 
     private var applier: SnapshotApplier {
@@ -157,9 +158,10 @@ struct SnapshotApplierTests {
         let task = TodoTask(title: "Scales", topic: topic, createdAt: t0)
         let session = FocusSession(kind: .focus, startedAt: t0, endedAt: t0.addingTimeInterval(1_500),
                                    activeSeconds: 1_500, completed: true, task: task)
+        try engines.add(task)
         context.insert(topic); context.insert(task); context.insert(session)
         try context.save()
-        engine.start(task: task)
+        engine.start(task: task.timerTask)
         var state = emptyState()
         state.topics = [record(topic)]
         state.sessions = [record(session, taskID: nil)]
@@ -167,7 +169,7 @@ struct SnapshotApplierTests {
         try applier.apply(state)
 
         #expect(engine.isActive)
-        #expect(engine.currentTask == nil)
+        #expect(engine.currentTaskID == nil)
         #expect(spy.deletedTitles == ["Scales"])
         #expect(try fetchTasks().isEmpty)
         let kept = try #require(try fetchSessions().first)
@@ -178,15 +180,17 @@ struct SnapshotApplierTests {
     @Test func idleTaskDeletedClearsSelectionQuietly() throws {
         let topic = Topic(name: "Guitar", createdAt: t0)
         let task = TodoTask(title: "Scales", topic: topic, createdAt: t0)
+        try engines.add(task)
         context.insert(topic); context.insert(task)
         try context.save()
-        engine.currentTask = task
+        engine.setCurrentTask(task.timerTask)
+        #expect(engine.currentTaskID == task.syncID)
         var state = emptyState()
         state.topics = [record(topic)]
 
         try applier.apply(state)
 
-        #expect(engine.currentTask == nil)
+        #expect(engine.currentTaskID == nil)
         #expect(spy.deletedTitles.isEmpty)
     }
 

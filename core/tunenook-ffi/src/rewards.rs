@@ -23,12 +23,6 @@ pub struct IconRule {
     pub requirement: Requirement,
 }
 
-#[derive(Clone, Copy, uniffi::Record)]
-pub struct RewardSnapshot {
-    pub today_met: bool,
-    pub current_streak: u32,
-}
-
 #[derive(uniffi::Enum)]
 pub enum Celebration {
     SessionComplete,
@@ -91,15 +85,6 @@ impl From<rewards::IconRule> for IconRule {
         Self {
             id: rule.id,
             requirement: rule.requirement.into(),
-        }
-    }
-}
-
-impl From<RewardSnapshot> for rewards::RewardSnapshot {
-    fn from(snapshot: RewardSnapshot) -> Self {
-        Self {
-            today_met: snapshot.today_met,
-            current_streak: snapshot.current_streak,
         }
     }
 }
@@ -168,25 +153,6 @@ pub fn completion(requirement: Requirement, progress: AchievementProgress) -> f6
 #[uniffi::export]
 pub fn newly_unlocked(progress: AchievementProgress, unlocked_ids: Vec<String>) -> Vec<String> {
     rewards::newly_unlocked(&progress.into(), &unlocked_ids)
-}
-
-/// Streak lengths that are celebrated on their own.
-#[uniffi::export]
-pub fn streak_milestones() -> Vec<u32> {
-    rewards::STREAK_MILESTONES.to_vec()
-}
-
-/// What to celebrate after a completed focus session, most important first.
-#[uniffi::export]
-pub fn celebrations(
-    before: RewardSnapshot,
-    after: RewardSnapshot,
-    unlocked_icon_ids: Vec<String>,
-) -> Vec<Celebration> {
-    rewards::celebrations(&before.into(), &after.into(), &unlocked_icon_ids)
-        .into_iter()
-        .map(Into::into)
-        .collect()
 }
 
 /// Whether the user's chosen level shows `celebration`.

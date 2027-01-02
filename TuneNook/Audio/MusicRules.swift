@@ -24,12 +24,13 @@ struct MusicRules: Equatable, Sendable {
 
     static let breakVolume: Float = CoreBindings.breakVolume()
 
+    /// Where the version before the core keeps them. Only the MCP tools still do, until Task 14.
     enum Key {
         static let breakAction = "music.breakAction"
         static let breakStationID = "music.breakStationID"
     }
 
-    static func load(from defaults: UserDefaults = .standard) -> MusicRules {
+    static func load(from defaults: UserDefaults) -> MusicRules {
         var rules = MusicRules()
         if let raw = defaults.string(forKey: Key.breakAction), let action = BreakAction(rawValue: raw) {
             rules.breakAction = action
@@ -150,7 +151,7 @@ final class MusicDirector {
     /// Like `suspended`, for YouTube Music.
     private(set) var youtubeSuspended = false
 
-    init(radio: RadioPlayer, youtube: YouTubePlayback? = nil, rules: @escaping () -> MusicRules = { MusicRules.load() }) {
+    init(radio: RadioPlayer, youtube: YouTubePlayback? = nil, rules: @escaping () -> MusicRules = { MusicRules() }) {
         self.radio = radio
         self.youtube = youtube
         self.rules = rules

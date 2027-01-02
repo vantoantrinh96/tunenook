@@ -509,7 +509,7 @@ extension StoreTimerState {
 }
 
 private extension StoreTimerEvent {
-    init(_ event: CoreBindings.StoreTimerEvent) throws(CoreStoreError) {
+    init(_ event: CoreBindings.TimerEvent) throws(CoreStoreError) {
         switch event {
         case .runningScheduled(let kind, let endsAtMs):
             self = .runningScheduled(SessionKind(core: kind), endsAt: Date(milliseconds: endsAtMs))

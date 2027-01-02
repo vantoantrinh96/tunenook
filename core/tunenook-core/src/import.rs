@@ -1087,6 +1087,22 @@ mod tests {
         }
     }
 
+    /// It stays as it is in the store, so that it is no change to the other Macs.
+    #[test]
+    fn an_empty_station_is_imported_as_none() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let mut data = after(&file());
+        for key in [SettingKey::BreakStationId, SettingKey::SelectedStationId] {
+            data.settings.retain(|(name, _)| name != key.name());
+            (data.settings).push((key.name().to_owned(), SettingValue::Text(String::new())));
+        }
+        core.import_legacy(data).unwrap();
+        let settings = core.settings().unwrap();
+        assert_eq!(settings.break_station_id, None);
+        assert_eq!(settings.selected_station_id, None);
+    }
+
     #[test]
     fn what_no_store_holds_is_refused() {
         let edits: [Edit; 3] = [

@@ -173,8 +173,13 @@ impl SyncedSettings {
             (SettingKey::BreakAction, Text(name)) => {
                 self.break_action = break_action(&name).unwrap_or(self.break_action);
             }
-            (SettingKey::BreakStationId, Text(id)) => self.break_station_id = Some(id),
-            (SettingKey::SelectedStationId, Text(id)) => self.selected_station_id = Some(id),
+            // The version before the core could keep an empty ID for none.
+            (SettingKey::BreakStationId, Text(id)) => {
+                self.break_station_id = Some(id).filter(|id| !id.is_empty());
+            }
+            (SettingKey::SelectedStationId, Text(id)) => {
+                self.selected_station_id = Some(id).filter(|id| !id.is_empty());
+            }
             (SettingKey::CelebrationLevel, Text(name)) => {
                 self.celebration_level = celebration_level(&name).unwrap_or(self.celebration_level);
             }
@@ -203,8 +208,9 @@ impl Core {
         self.read(SyncedSettings::read)
     }
 
-    /// `Invalid` if the value has the wrong type or is not one the settings offer. Any text is a
-    /// station ID, as the core does not know the stations; an icon must be unlocked.
+    /// `Invalid` if the value has the wrong type or is not one the settings offer. Any text but
+    /// an empty one is a station ID, as the core does not know the stations; `Null` is for none. An
+    /// icon must be unlocked.
     pub fn set_setting(
         &self,
         key: SettingKey,
@@ -319,8 +325,9 @@ fn check(key: SettingKey, value: &SettingValue) -> Result<(), CoreError> {
             SettingKey::AutoStartBreaks | SettingKey::AutoStartFocus | SettingKey::PauseOnLock,
             Bool(_),
         )
-        | (SettingKey::BreakStationId | SettingKey::SelectedStationId, Text(_) | Null)
+        | (SettingKey::BreakStationId | SettingKey::SelectedStationId, Null)
         | (SettingKey::MenuBarIcon, Text(_)) => true,
+        (SettingKey::BreakStationId | SettingKey::SelectedStationId, Text(id)) => !id.is_empty(),
         _ => return invalid("has another type".to_owned()),
     };
     if is_offered {
@@ -568,6 +575,20 @@ mod tests {
         }
         for key in [SettingKey::BreakAction, SettingKey::CelebrationLevel] {
             assert!(!takes(key, text("")) && !takes(key, text("Stop")));
+        }
+    }
+
+    #[test]
+    fn an_empty_station_is_refused_and_counts_as_none_where_it_is_stored() {
+        let place = Place::new();
+        let core = place.open_utc();
+        for key in [SettingKey::BreakStationId, SettingKey::SelectedStationId] {
+            assert!(matches!(
+                core.set_setting(key, text(""), 7),
+                Err(CoreError::Invalid { .. })
+            ));
+            put_raw(&core, key, "\"\"");
+            assert_eq!(core.settings(), Ok(SyncedSettings::default()));
         }
     }
 

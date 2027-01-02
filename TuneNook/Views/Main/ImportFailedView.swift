@@ -1,14 +1,16 @@
 import SwiftUI
 
-/// Shown instead of the app while the data of the earlier version can't be taken over.
+/// Shown instead of the app while it can't start with the user's data.
 struct ImportFailedView: View {
     let failure: ImportFailure
+    var canCheckForUpdates = true
+    var onCheckForUpdates: () -> Void
     var onRetry: () -> Void
     var onQuit: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("TuneNook couldn't move your data to its new format", systemImage: "exclamationmark.triangle")
+            Label(failure.title, systemImage: "exclamationmark.triangle")
                 .font(.headline)
             Text(failure.explanation)
             Text(failure.nextStep)
@@ -25,6 +27,9 @@ struct ImportFailedView: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             HStack {
+                // A newer version may be able to do what this one can't.
+                Button("Check for Updates…", action: onCheckForUpdates)
+                    .disabled(!canCheckForUpdates)
                 Spacer()
                 // Return does what may help.
                 Button("Quit", action: onQuit)
@@ -41,5 +46,6 @@ struct ImportFailedView: View {
 
 #Preview {
     ImportFailedView(
-        failure: ImportFailure(ImportProblem.damaged, oldStoreURL: ImportGate.oldStoreURL), onRetry: {}, onQuit: {})
+        failure: ImportFailure(ImportProblem.damaged, oldStoreURL: ImportGate.oldStoreURL),
+        onCheckForUpdates: {}, onRetry: {}, onQuit: {})
 }

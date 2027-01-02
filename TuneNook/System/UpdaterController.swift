@@ -5,12 +5,16 @@ import Sparkle
 
 /// Owns Sparkle's updater and applies TuneNook's timing rules (`UpdateGate`):
 /// no update window during focus, and no relaunch over an active session.
+///
+/// It works before there is a timer too, as an update may be what the launch fails without. There is one
+/// per process: Sparkle must not run twice.
 @MainActor
 @Observable
-final class UpdaterController: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+final class UpdaterController: NSObject, LaunchUpdater, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     private(set) var canCheckForUpdates = false
 
-    @ObservationIgnored private let engine: TimerEngine
+    /// Nil until the app has its data: there is no session to keep clear of then.
+    @ObservationIgnored private var engine: TimerEngine?
     @ObservationIgnored private let notifications: NotificationService
     @ObservationIgnored private var gate = UpdateGate()
     @ObservationIgnored private var controller: SPUStandardUpdaterController!
@@ -19,8 +23,7 @@ final class UpdaterController: NSObject, SPUUpdaterDelegate, SPUStandardUserDriv
     /// the update installs when the app quits.
     @ObservationIgnored private var postponedInstall: (() -> Void)?
 
-    init(engine: TimerEngine, notifications: NotificationService) {
-        self.engine = engine
+    init(notifications: NotificationService) {
         self.notifications = notifications
         super.init()
         controller = SPUStandardUpdaterController(
@@ -49,6 +52,11 @@ final class UpdaterController: NSObject, SPUUpdaterDelegate, SPUStandardUserDriv
             },
         ]
         notifications.onShowUpdateRequested = { [weak self] in self?.checkForUpdates() }
+    }
+
+    /// Keeps clear of the sessions of this timer from now on.
+    func follow(_ engine: TimerEngine) {
+        self.engine = engine
         observeFocus()
     }
 
@@ -95,14 +103,15 @@ final class UpdaterController: NSObject, SPUUpdaterDelegate, SPUStandardUserDriv
     // MARK: - Focus tracking
 
     private var isFocusing: Bool {
-        UpdateGate.isFocusing(phase: engine.phase, isActive: engine.isActive)
+        guard let engine else { return false }
+        return UpdateGate.isFocusing(phase: engine.phase, isActive: engine.isActive)
     }
 
     /// Re-registers after every change, since `withObservationTracking` fires only once.
     private func observeFocus() {
         withObservationTracking {
-            _ = engine.phase
-            _ = engine.isActive
+            _ = engine?.phase
+            _ = engine?.isActive
         } onChange: { [weak self] in
             // Runs before the new value is stored, so read it on the next main-actor turn.
             Task { @MainActor [weak self] in
@@ -122,7 +131,7 @@ final class UpdaterController: NSObject, SPUUpdaterDelegate, SPUStandardUserDriv
         shouldPostponeRelaunchForUpdate item: SUAppcastItem,
         untilInvokingBlock installHandler: @escaping () -> Void
     ) -> Bool {
-        guard UpdateGate.shouldPostponeRelaunch(isActive: engine.isActive) else { return false }
+        guard UpdateGate.shouldPostponeRelaunch(isActive: engine?.isActive == true) else { return false }
         postponedInstall = installHandler
         let version = item.displayVersionString
         // Sparkle leaves its window on "Ready to Install", so close it and explain, after this callback returns.

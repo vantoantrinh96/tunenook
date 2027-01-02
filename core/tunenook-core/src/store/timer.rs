@@ -144,6 +144,20 @@ impl Core {
         self.run_timer(now_ms, |_, timer, _| Ok(timer.abandon(now_ms)))
     }
 
+    /// Stops the current phase like `timer_abandon`, but throws its session away instead of saving it.
+    /// For when it cannot be saved and the user would rather lose it than wait; it touches no store,
+    /// so it cannot fail.
+    pub fn timer_discard(&self, now_ms: i64) -> TimerOutcome {
+        self.run_timer_unsaved(|timer| {
+            let mut events = timer.abandon(now_ms);
+            events.retain(|event| !matches!(event, timer::TimerEvent::SessionEnded { .. }));
+            TimerOutcome {
+                state: timer.state(),
+                events: events.into_iter().map(Into::into).collect(),
+            }
+        })
+    }
+
     /// Ends a break early and moves on to focus.
     pub fn timer_skip_break(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         self.run_timer(now_ms, |_, timer, settings| {
@@ -152,12 +166,21 @@ impl Core {
     }
 
     /// Moves the clock on, completing every phase that has ended since. To be called about once a
-    /// second. If a session cannot be saved, the next tick tries again.
+    /// second. If a session cannot be saved, the next call tries again.
     pub fn timer_tick(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
         self.run_timer(
             now_ms,
             |_, timer, settings| Ok(timer.tick(settings, now_ms)),
         )
+    }
+
+    /// Saves the phase that has ended and leaves the timer idle, whatever starts by itself. For when a
+    /// tick could not save it: the phases that would have followed never ran for the user. Does nothing
+    /// if no phase has ended by `now_ms`.
+    pub fn timer_finish_phase(&self, now_ms: i64) -> Result<TimerOutcome, CoreError> {
+        self.run_timer(now_ms, |_, timer, settings| {
+            Ok(timer.finish_phase(settings, now_ms))
+        })
     }
 }
 
@@ -500,6 +523,110 @@ mod tests {
         assert_eq!(f.core.timer_abandon(START + 3), Err(CoreError::Busy));
         other.execute_batch("ROLLBACK").unwrap();
         assert!(f.core.timer_abandon(START + 3).is_ok());
+    }
+
+    #[test]
+    fn a_session_waits_only_briefly_for_the_write_lock() {
+        let f = Fixture::new();
+        f.core.timer_start(Some(&f.task), START).unwrap();
+        let other = f.place.raw();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let begin = std::time::Instant::now();
+        assert_eq!(f.core.timer_tick(START + FOCUS), Err(CoreError::Busy));
+        // Far less than the five seconds other commands wait, with room for a slow machine.
+        assert!(begin.elapsed() < std::time::Duration::from_secs(2));
+        // Those still do, whether the session could be saved or not.
+        let patience = || {
+            f.core
+                .read(|c| {
+                    Ok(c.pragma_query_value(None, "busy_timeout", |row| row.get::<_, i64>(0))?)
+                })
+                .unwrap()
+        };
+        assert_eq!(patience(), 5_000);
+        other.execute_batch("ROLLBACK").unwrap();
+        f.core.timer_tick(START + FOCUS + 1).unwrap();
+        assert_eq!(patience(), 5_000);
+        assert_eq!(f.sessions().len(), 1);
+    }
+
+    #[test]
+    fn a_phase_saved_late_is_the_only_one() {
+        let f = Fixture::new();
+        f.set(SettingKey::AutoStartBreaks, SettingValue::Bool(true));
+        f.set(SettingKey::AutoStartFocus, SettingValue::Bool(true));
+        f.core.timer_start(Some(&f.task), START).unwrap();
+        // Not over yet, so there is nothing to save.
+        assert!(
+            f.core
+                .timer_finish_phase(START + 1)
+                .unwrap()
+                .events
+                .is_empty()
+        );
+        assert_ne!(f.core.timer_state().status, TimerStatus::Idle);
+        let other = f.place.raw();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(f.core.timer_tick(START + FOCUS).is_err());
+        other.execute_batch("ROLLBACK").unwrap();
+
+        let now = START + FOCUS + 91 * MINUTE;
+        let outcome = f.core.timer_finish_phase(now).unwrap();
+        assert!(matches!(
+            outcome.events.as_slice(),
+            [TimerEvent::SessionEnded {
+                record: SessionRecord { ended_at_ms, active_ms: FOCUS, completed: true, .. },
+                follow_up: Some(_),
+            }] if *ended_at_ms == START + FOCUS
+        ));
+        assert_eq!(outcome.state.status, TimerStatus::Idle);
+        assert_eq!(outcome.state.phase, SessionKind::ShortBreak);
+        assert_eq!(outcome.state.completed_focus_count, 1);
+        f.core.timer_tick(now + 91 * MINUTE).unwrap();
+        assert!(
+            f.core
+                .timer_finish_phase(now + 91 * MINUTE)
+                .unwrap()
+                .events
+                .is_empty()
+        );
+        assert_eq!(f.sessions().len(), 1);
+    }
+
+    #[test]
+    fn a_discarded_session_is_gone_without_the_store() {
+        let f = Fixture::new();
+        f.core.timer_start(Some(&f.task), START).unwrap();
+        let other = f.place.raw();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(f.core.timer_tick(START + FOCUS).is_err());
+        let heard = listen(&f.core);
+        let outcome = f.core.timer_discard(START + FOCUS + 1);
+        assert_eq!(
+            outcome.events,
+            [TimerEvent::RunningCancelled { paused: false }]
+        );
+        assert_eq!(outcome.state, f.core.timer_state());
+        assert_eq!(outcome.state.status, TimerStatus::Idle);
+        assert_eq!(outcome.state.phase, SessionKind::Focus);
+        assert_eq!(outcome.state.completed_focus_count, 0);
+        assert_eq!(heard.take(), [[Area::Timer]]);
+        other.execute_batch("ROLLBACK").unwrap();
+
+        // Nothing of it turns up later, and the next one is a session like any other.
+        assert!(
+            f.core
+                .timer_tick(START + FOCUS + 2)
+                .unwrap()
+                .events
+                .is_empty()
+        );
+        assert!(f.sessions().is_empty());
+        f.core.timer_start(None, START + 2 * FOCUS).unwrap();
+        f.core.timer_tick(START + 3 * FOCUS).unwrap();
+        assert_eq!(f.sessions().len(), 1);
+        // Idle, there is nothing to discard.
+        assert!(f.core.timer_discard(START + 4 * FOCUS).events.is_empty());
     }
 
     #[test]

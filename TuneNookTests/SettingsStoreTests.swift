@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import TuneNook
 
@@ -120,5 +121,91 @@ struct SettingsStoreTests {
         let settings = SettingsStore(store: temporary.store, clock: { now })
         #expect(settings.focusMinutes == 25)
         #expect(await eventually { settings.focusMinutes == 30 })
+    }
+    // MARK: The parts of the app
+
+    private func makeRadio() -> RadioPlayer {
+        let stations = ["a", "b"].map {
+            RadioStation(id: $0, name: $0, subtitle: "", symbol: "", url: URL(string: "http://127.0.0.1:9/none")!, source: "")
+        }
+        return RadioPlayer(
+            stations: stations, selectedID: settings.selectedStationID,
+            onSelect: { [settings] in settings.saveStation($0) })
+    }
+
+    @Test func noStationMeansTheFallbackAndIsNotWrittenBack() throws {
+        let radio = makeRadio()
+        #expect(radio.selectedStationID == "a")
+        radio.play()
+        radio.stop()
+        #expect(try store.settings().selectedStationID == nil)
+
+        radio.selectStation(offset: 1)
+        #expect(try store.settings().selectedStationID == "b")
+        #expect(makeRadio().selectedStationID == "b")
+
+        // One this version doesn't have stays as it is too.
+        try settings.set(.selectedStationID, to: "gone")
+        #expect(makeRadio().selectedStationID == "a")
+        #expect(try store.settings().selectedStationID == "gone")
+
+        // The same for breaks: the rules get no station, and the director takes the first other one.
+        #expect(settings.musicRules == MusicRules())
+        #expect(try store.settings().breakStationID == nil)
+    }
+
+    @Test func aRefusedSettingLeavesTheControlUnchanged() throws {
+        /// Whether the control is told to read its value again after a change.
+        func isTold<Value: Equatable>(_ control: Binding<Value>, by value: Value) -> Bool {
+            var isTold = false
+            withObservationTracking { _ = control.wrappedValue } onChange: { MainActor.assumeIsolated { isTold = true } }
+            control.wrappedValue = value
+            return isTold
+        }
+        #expect(isTold(settings.binding(.longBreakInterval), by: 99))
+        #expect(settings.longBreakInterval == 4)
+        #expect(isTold(settings.binding(.idleMinutes), by: -1))
+        #expect(settings.idleMinutes == 0)
+        #expect(isTold(settings.binding(.dayStartHour), by: 30))
+        #expect(settings.dayStartHour == 0)
+        #expect(settings.timer == TimerSettings())
+        #expect(settings.awayPolicy == AwayPolicy())
+    }
+
+    @Test func aRefusedChangeIsShown() {
+        #expect(settings.failure == nil)
+        settings.binding(.longBreakInterval).wrappedValue = 99
+        #expect(settings.failure == CommandFailure("Couldn't save the setting", message: "This value can't be used."))
+    }
+
+    @Test func theControlsOfTheGoalSaveIt() throws {
+        settings.goalBinding.wrappedValue = DailyGoal(kind: .sessions, target: 4)
+        settings.goalBinding.target.wrappedValue = 5
+        #expect(try store.goal() == DailyGoal(kind: .sessions, target: 5))
+        #expect(settings.goalBinding.wrappedValue == settings.goal)
+    }
+
+    @Test func aStationThatIsRefusedIsNotSelected() throws {
+        let radio = makeRadio()
+        radio.selectStation(offset: 1)
+        #expect(radio.selectedStationID == "b")
+        let gone = RadioPlayer(
+            stations: radio.stations, selectedID: settings.selectedStationID, onSelect: { _ in false })
+        gone.selectedStationID = "a"
+        #expect(gone.selectedStationID == "b")
+        // Nor does it play, instead of the one that was asked for.
+        gone.pick("a")
+        #expect(gone.selectedStationID == "b" && !gone.isOn)
+        #expect(!settings.saveStation(""))
+        #expect(try store.settings().selectedStationID == "b")
+    }
+
+    @Test func anEmptyStationIsRefused() throws {
+        for setting in [SettingsStore.Setting<String?>.breakStationID, .selectedStationID] {
+            #expect { try settings.set(setting, to: "") } throws: {
+                if case CoreStoreError.invalid = $0 { true } else { false }
+            }
+        }
+        #expect(settings.breakStationID == nil && settings.selectedStationID == nil)
     }
 }

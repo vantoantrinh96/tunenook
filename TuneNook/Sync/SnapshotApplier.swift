@@ -78,8 +78,8 @@ struct SnapshotApplier {
 
         let liveTasks = Set(state.tasks.map(\.id))
         for (id, task) in tasks where !liveTasks.contains(id) {
-            if engine.currentTask === task {
-                engine.currentTask = nil
+            if engine.currentTaskID == task.syncID {
+                engine.setCurrentTask(nil)
                 if engine.isActive { notifyTaskDeleted(task.title) }
             }
             context.delete(task)

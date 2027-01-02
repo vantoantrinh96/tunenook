@@ -6,13 +6,15 @@ import Testing
 
 @MainActor
 struct EverydayControlsTests {
+    let engines = TestEngines()
+
     // MARK: Backdated pause
 
-    @Test func pauseAsOfIdleStartDoesNotCountIdleTime() {
+    @Test func pauseAsOfIdleStartDoesNotCountIdleTime() throws {
         let clock = FakeClock()
-        let engine = TimerEngine(clock: { clock.now }, settings: { TimerSettings(autoStartBreaks: false) })
+        let engine = try engines.make(TimerSettings(autoStartBreaks: false)) { clock.now }
         let recorder = Recorder()
-        engine.onSessionEnded = { recorder.records.append($0) }
+        engine.onSessionEnded = { session, _, _ in recorder.records.append(session) }
         engine.start()
         clock.advance(minutes: 10)
         // Idle for the last 5 of those minutes.
@@ -25,9 +27,9 @@ struct EverydayControlsTests {
         #expect(abs((recorder.records.first?.activeDuration ?? 0) - 25 * 60) < 0.001)
     }
 
-    @Test func pauseNeverGoesBackBeforeTheRunStarted() {
+    @Test func pauseNeverGoesBackBeforeTheRunStarted() throws {
         let clock = FakeClock()
-        let engine = TimerEngine(clock: { clock.now }, settings: { TimerSettings() })
+        let engine = try engines.make { clock.now }
         engine.start()
         clock.advance(minutes: 2)
         engine.pause(asOf: clock.now.addingTimeInterval(-60 * 60))

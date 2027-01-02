@@ -8,6 +8,7 @@ struct AwayPolicy: Equatable, Sendable {
     /// 0 turns idle detection off.
     var idleMinutes = 0
 
+    /// Where the version before the core keeps it. Only the MCP tools still do, until Task 14.
     enum Key {
         static let pauseOnLock = "away.pauseOnLock"
         static let idleMinutes = "away.idleMinutes"
@@ -15,7 +16,7 @@ struct AwayPolicy: Equatable, Sendable {
 
     static let idleChoices = [0, 2, 5, 10, 15]
 
-    static func load(from defaults: UserDefaults = .standard) -> AwayPolicy {
+    static func load(from defaults: UserDefaults) -> AwayPolicy {
         var policy = AwayPolicy()
         if let value = defaults.object(forKey: Key.pauseOnLock) as? Bool { policy.pauseOnLock = value }
         policy.idleMinutes = defaults.integer(forKey: Key.idleMinutes)
@@ -43,7 +44,7 @@ final class AwayMonitor {
     init(
         engine: TimerEngine,
         notifications: NotificationService,
-        policy: @escaping () -> AwayPolicy = { AwayPolicy.load() }
+        policy: @escaping () -> AwayPolicy
     ) {
         self.engine = engine
         self.notifications = notifications

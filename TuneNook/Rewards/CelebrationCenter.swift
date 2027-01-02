@@ -10,8 +10,8 @@ final class CelebrationCenter {
 
     private static let size = CGSize(width: 560, height: 420)
 
-    /// Queues the celebrations the user's preference allows.
-    func celebrate(_ celebrations: [Celebration], level: CelebrationLevel = .current) {
+    /// Queues the celebrations `level` allows.
+    func celebrate(_ celebrations: [Celebration], level: CelebrationLevel) {
         queue += celebrations.filter(level.allows)
         showNextIfIdle()
     }

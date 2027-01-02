@@ -3,11 +3,19 @@ import SwiftUI
 
 /// The menu bar item's menu. Everything else happens in the main window.
 struct MenuBarMenu: View {
+    @Environment(TimerEngine.self) private var engine
     @Environment(UpdaterController.self) private var updater
     @Environment(SyncController.self) private var sync
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        if let failure = engine.failure, failure.holdsSession {
+            // To discard it, the user has to see the timer.
+            Text(failure.title)
+            Text(failure.error.localizedDescription)
+            Button("Try Again") { engine.retrySaving() }
+            Divider()
+        }
         Button("Open TuneNook") {
             activateApp()
             openWindow(id: WindowID.main)

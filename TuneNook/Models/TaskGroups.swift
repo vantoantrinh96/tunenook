@@ -5,6 +5,7 @@ enum TaskBucket {
     case overdue, today, tomorrow
 }
 
+/// The MCP tools' own, until they move to the core too. For the views the core decides both.
 extension TodoTask {
     /// Overdue when its day has passed or it has none (legacy tasks, kept for review);
     /// tomorrow covers anything later (only legacy data is further out). Nil when done.
@@ -27,34 +28,25 @@ extension TodoTask {
     }
 }
 
-/// A topic's tasks split into the task list's sections.
-struct TaskGroups {
-    let overdue: [TodoTask]
-    let today: [TodoTask]
-    let tomorrow: [TodoTask]
-    let done: [TodoTask]
+extension TaskBoard {
+    /// Every open task, the oldest first.
+    var openTasks: [TaskItem] {
+        (overdue + today + tomorrow).sorted { a, b in
+            a.createdAt == b.createdAt ? a.id.uuidString < b.id.uuidString : a.createdAt < b.createdAt
+        }
+    }
 
-    init(_ tasks: [TodoTask], now: Date = .now, calendar: Calendar = .current) {
-        var overdue: [TodoTask] = [], today: [TodoTask] = [], tomorrow: [TodoTask] = [], done: [TodoTask] = []
-        for task in tasks {
-            switch task.bucket(now: now, calendar: calendar) {
-            case .overdue: overdue.append(task)
-            case .today: today.append(task)
-            case .tomorrow: tomorrow.append(task)
-            case nil: done.append(task)
-            }
-        }
-        let byCreated: (TodoTask, TodoTask) -> Bool = { $0.createdAt < $1.createdAt }
-        self.overdue = overdue.sorted { a, b in
-            switch (a.deadline, b.deadline) {
-            case let (x?, y?) where x != y: x < y
-            case (nil, _?): false
-            case (_?, nil): true
-            default: byCreated(a, b)
-            }
-        }
-        self.today = today.sorted(by: byCreated)
-        self.tomorrow = tomorrow.sorted(by: byCreated)
-        self.done = done.sorted { ($0.completedAt ?? $0.createdAt) > ($1.completedAt ?? $1.createdAt) }
+    /// The focus sessions the open tasks are still estimated to take.
+    var remainingSessions: Int {
+        [overdue, today, tomorrow].joined().reduce(0) { $0 + max(0, $1.estimatedSessions - $1.actualSessions) }
+    }
+
+    /// What of the board of all tasks passes the filter, in the same order.
+    func filtered(by filter: TopicFilter, topics: [TopicItem]) -> TaskBoard {
+        guard let id = filter.topicID else { return self }
+        return TaskBoard(
+            overdue: overdue.filter { $0.topicID == id }, today: today.filter { $0.topicID == id },
+            tomorrow: tomorrow.filter { $0.topicID == id },
+            doneCount: topics.first { $0.id == id }?.doneTasks ?? 0)
     }
 }

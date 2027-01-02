@@ -131,7 +131,7 @@ struct CoreStoreTests {
     // MARK: Errors
 
     @Test func everyCoreErrorMapsToAStoreError() {
-        let pairs: [(StoreError, CoreStoreError)] = [
+        let pairs: [(CoreError, CoreStoreError)] = [
             (.UnknownTimeZone(id: "x"), .unknownTimeZone(id: "x")),
             (.Database(reason: "x"), .database(reason: "x")),
             (.NotFound, .notFound),
@@ -420,5 +420,30 @@ struct CoreStoreTests {
             }
             try #require(try store.progress(now: now).today == store.locale.calendar.startOfDay(for: now))
         }
+    }
+    /// Another zone can change the timer, and then the core tells of it before `setLocale` returns.
+    @Test func whoeverHearsOfAnotherZoneMayAskForIt() throws {
+        let heard = OSAllocatedUnfairLock<(store: CoreStore?, locales: [CoreLocale])>(initialState: (nil, []))
+        let temporary = try TemporaryStore(now: clock.now, hooks: CoreStore.Hooks(didChange: {
+            guard let store = heard.withLock({ $0.store }) else { return }
+            let locale = store.locale
+            heard.withLock { $0.locales.append(locale) }
+        }))
+        let store = temporary.store
+        _ = try store.timerStart(now: clock.now)
+        clock.advance(minutes: 25)
+        _ = try store.timerTick(now: clock.now)
+        _ = try store.timerStart(now: clock.now)
+        // Past midnight without a tick, so the session of the day before still counts for the cycle.
+        clock.advance(minutes: 24 * 60)
+        _ = try store.timerPause(now: clock.now)
+        #expect(try store.timerState().completedFocusCount == 1)
+
+        heard.withLock { $0.store = store }
+        defer { heard.withLock { $0.store = nil } }
+        let locale = CoreLocale(timeZone: try #require(TimeZone(identifier: "Asia/Tokyo")), firstWeekday: 2)
+        store.setLocale(locale)
+        #expect(try store.timerState().completedFocusCount == 0)
+        #expect(heard.withLock { $0.locales } == [locale])
     }
 }

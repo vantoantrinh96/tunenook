@@ -2,7 +2,7 @@
 
 use tunenook_core::import;
 
-use crate::core::{Core, StoreError};
+use crate::core::{Core, CoreError};
 use crate::store::SettingValue;
 
 /// What the version before the core has. IDs are UUIDs, each once among the records of its kind.
@@ -263,31 +263,31 @@ impl From<import::LegacyStoreKind> for LegacyStoreKind {
 pub fn inspect_legacy_store(
     copy_path: String,
     baseline: Option<Vec<u8>>,
-) -> Result<LegacyStoreKind, StoreError> {
+) -> Result<LegacyStoreKind, CoreError> {
     Ok(import::inspect_legacy_store(&copy_path, baseline.as_deref())?.into())
 }
 
 #[uniffi::export]
 impl Core {
-    pub fn import_state(&self) -> Result<ImportState, StoreError> {
+    pub fn import_state(&self) -> Result<ImportState, CoreError> {
         Ok(self.inner.import_state()?.into())
     }
 
     /// Notes that there is nothing to import. Only for when the old store's file does not exist: one
     /// that cannot be read is a failed import.
-    pub fn mark_fresh_install(&self, now_ms: i64) -> Result<(), StoreError> {
+    pub fn mark_fresh_install(&self, now_ms: i64) -> Result<(), CoreError> {
         Ok(self.inner.mark_fresh_install(now_ms)?)
     }
 
     /// Gives the store the ID the other Macs know this one by, if it was opened before that was known.
     /// Only for a store that still waits for its import and holds nothing stamped with the ID it has.
-    pub fn adopt_device_id(&self, id: String) -> Result<(), StoreError> {
+    pub fn adopt_device_id(&self, id: String) -> Result<(), CoreError> {
         Ok(self.inner.adopt_device_id(&id)?)
     }
 
     /// Takes over the data as a whole or, if it fails, not at all. For a store that has neither
     /// been imported to nor used.
-    pub fn import_legacy(&self, data: LegacyData) -> Result<ImportReport, StoreError> {
+    pub fn import_legacy(&self, data: LegacyData) -> Result<ImportReport, CoreError> {
         Ok(self.inner.import_legacy(data.into())?.into())
     }
 }
@@ -387,7 +387,7 @@ mod tests {
         place.core.import_legacy(data()).unwrap();
         let error = place.core.import_legacy(data()).unwrap_err();
         let reason = "already imported".to_owned();
-        assert_eq!(error, StoreError::Import { reason });
+        assert_eq!(error, CoreError::Import { reason });
     }
 
     #[test]
@@ -408,13 +408,13 @@ mod tests {
         assert_eq!(place.core.device_id(), "first");
         place.core.import_legacy(data()).unwrap();
         let error = place.core.adopt_device_id("second".to_owned()).unwrap_err();
-        assert!(matches!(error, StoreError::Import { .. }));
+        assert!(matches!(error, CoreError::Import { .. }));
         assert_eq!(place.core.device_id(), "first");
     }
 
     #[test]
     fn a_file_that_is_not_there_is_an_error() {
         let error = inspect_legacy_store("/nowhere/default.store".to_owned(), None).unwrap_err();
-        assert!(matches!(error, StoreError::Database { .. }));
+        assert!(matches!(error, CoreError::Database { .. }));
     }
 }

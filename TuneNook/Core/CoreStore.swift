@@ -24,8 +24,9 @@ final class CoreStore: Sendable {
     private let core: Core
     /// The core holds it too. It doesn't know the store, so there is no cycle.
     private let notices: Notices
-    /// Held while the core is told too, so the two always agree.
-    private let currentLocale: OSAllocatedUnfairLock<CoreLocale>
+    /// What the core was last told, or is being told. Never held while the core is called: that may end in
+    /// a notice, and whoever gets it may ask for the locale.
+    private let currentLocale: OSAllocatedUnfairLock<(locale: CoreLocale, version: Int)>
     private let hooks: Hooks
 
     /// Where tests step in. The app uses none.
@@ -46,7 +47,7 @@ final class CoreStore: Sendable {
             timeZone: locale.timeZone.identifier, utcOffsetSeconds: Int32(clamping: locale.utcOffsetSeconds),
             firstWeekday: UInt8(clamping: locale.firstWeekday), nowMs: now.milliseconds)
         core = try Self.translating { try Core.open(config: config) }
-        currentLocale = OSAllocatedUnfairLock(initialState: locale)
+        currentLocale = OSAllocatedUnfairLock(initialState: (locale, 0))
         notices = Notices(didChange: hooks.didChange)
         self.hooks = hooks
         core.setListener(listener: notices)
@@ -62,15 +63,25 @@ final class CoreStore: Sendable {
 
     // MARK: Locale
 
-    var locale: CoreLocale { currentLocale.withLock { $0 } }
+    var locale: CoreLocale { currentLocale.withLock { $0.locale } }
 
-    /// Changes which days and weeks everything is counted in. Waits for a write in progress.
+    /// Changes which days and weeks everything is counted in. Waits for a write in progress. Of several
+    /// callers at a time one wins, and once all have returned the core and `locale` agree on which.
     func setLocale(_ locale: CoreLocale) {
-        currentLocale.withLock { current in
+        var told = currentLocale.withLock { current in
+            current = (locale, current.version + 1)
+            return current
+        }
+        while true {
             core.setLocale(
-                timeZone: locale.timeZone.identifier, utcOffsetSeconds: Int32(clamping: locale.utcOffsetSeconds),
-                firstWeekday: UInt8(clamping: locale.firstWeekday))
-            current = locale
+                timeZone: told.locale.timeZone.identifier,
+                utcOffsetSeconds: Int32(clamping: told.locale.utcOffsetSeconds),
+                firstWeekday: UInt8(clamping: told.locale.firstWeekday))
+            // Another caller may have told the core a newer one before this one got there. Whoever told it
+            // last sees that here and puts it right.
+            let latest = currentLocale.withLock { $0 }
+            if latest.version == told.version { break }
+            told = latest
         }
         notices.localeChanged()
     }
@@ -93,6 +104,11 @@ final class CoreStore: Sendable {
         /// begun may still be finishing.
         func cancel() { notices.remove(id) }
     }
+
+    /// How many changes of `areas` the store has told of. A change is saved before it is counted, and
+    /// counted before its observers are called. So whoever takes this, then reads, and finds it the same
+    /// later has seen every change there was, and can leave out the notices still to come.
+    func changeCount(of areas: Set<Area>) -> Int { notices.changeCount(of: areas) }
 
     /// Calls `body` on the main actor after one of `areas` changed, whoever changed it. Changes that
     /// come before it gets its turn are one call. It means "read these again", no more.
@@ -308,6 +324,11 @@ final class CoreStore: Sendable {
         try timer { try $0.timerAbandon(nowMs: now.milliseconds) }
     }
 
+    /// Stops the current phase and throws its session away, without touching the store.
+    func timerDiscard(now: Date) throws(CoreStoreError) -> StoreTimerOutcome {
+        try timer { $0.timerDiscard(nowMs: now.milliseconds) }
+    }
+
     /// Ends a break early and moves on to focus.
     func timerSkipBreak(now: Date) throws(CoreStoreError) -> StoreTimerOutcome {
         try timer { try $0.timerSkipBreak(nowMs: now.milliseconds) }
@@ -316,6 +337,11 @@ final class CoreStore: Sendable {
     /// Moves the clock on, completing every phase that has ended since. For about once a second.
     func timerTick(now: Date) throws(CoreStoreError) -> StoreTimerOutcome {
         try timer { try $0.timerTick(nowMs: now.milliseconds) }
+    }
+
+    /// Saves the phase that has ended, and only that one, and leaves the timer idle.
+    func timerFinishPhase(now: Date) throws(CoreStoreError) -> StoreTimerOutcome {
+        try timer { try $0.timerFinishPhase(nowMs: now.milliseconds) }
     }
 
     // MARK: Sync
@@ -381,7 +407,7 @@ final class CoreStore: Sendable {
     static func translating<T>(_ body: () throws -> T) throws(CoreStoreError) -> T {
         do {
             return try body()
-        } catch let error as StoreError {
+        } catch let error as CoreError {
             throw CoreStoreError(error)
         } catch let error as CoreStoreError {
             throw error
@@ -422,12 +448,18 @@ private final class Notices: ChangeListener {
     private struct State: Sendable {
         var observers: [Int: Observer] = [:]
         var lastID = 0
+        /// Only ever goes up.
+        var changeCounts: [Area: Int] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let didChange: (@Sendable () -> Void)?
 
     init(didChange: (@Sendable () -> Void)?) { self.didChange = didChange }
+
+    func changeCount(of areas: Set<Area>) -> Int {
+        state.withLock { state in areas.reduce(0) { $0 + state.changeCounts[$1, default: 0] } }
+    }
 
     func add(areas: Set<Area>, followsLocale: Bool, body: @escaping @MainActor () -> Void) -> Int {
         state.withLock { state in
@@ -444,6 +476,9 @@ private final class Notices: ChangeListener {
 
     /// On the thread that ran the command.
     func changed(areas: [Area]) {
+        state.withLock { state in
+            for area in areas { state.changeCounts[area, default: 0] += 1 }
+        }
         didChange?()
         notify { !$0.areas.isDisjoint(with: areas) }
     }

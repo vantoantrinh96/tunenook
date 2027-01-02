@@ -36,7 +36,11 @@ pub(crate) use resolve::resolve;
 pub(crate) const DISTANT_PAST_MS: i64 = -62_135_769_600_000;
 
 /// How long a statement waits for another connection's lock before it fails as `Busy`.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The same for the timer, whose commands run on the host's main thread, about once a second. The host
+/// tries again later, as the session is not lost.
+pub(crate) const TIMER_BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The tries at switching to WAL and the pause between them: half a second in all.
 const WAL_TRIES: usize = 50;

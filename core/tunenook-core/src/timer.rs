@@ -290,6 +290,17 @@ impl Timer {
         events
     }
 
+    /// Completes the phase that has ended and stops there, whatever starts by itself. For a phase whose
+    /// end was noticed but could not be saved until now: nobody saw a next one run meanwhile.
+    pub fn finish_phase(&mut self, s: &TimerSettings, now_ms: i64) -> Vec<TimerEvent> {
+        let s = TimerSettings {
+            auto_start_breaks: false,
+            auto_start_focus: false,
+            ..*s
+        };
+        self.tick(&s, now_ms)
+    }
+
     /// A focus session in progress belongs to its task: switching tasks means starting over.
     pub(crate) fn is_task_locked(&self) -> bool {
         self.phase == SessionKind::Focus

@@ -6,8 +6,10 @@ struct SettingsView: View {
     static let syncTab = "sync"
 
     @AppStorage(SettingsView.tabKey) private var tab = "general"
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
+        @Bindable var settings = settings
         TabView(selection: $tab) {
             GeneralSettingsTab()
                 .tabItem { Label("General", systemImage: "gearshape") }
@@ -33,14 +35,14 @@ struct SettingsView: View {
         }
         // One size for every tab, so the window doesn't jump when switching. Longer tabs scroll.
         .frame(width: 460, height: 540)
+        .failureAlert($settings.failure)
     }
 }
 
 private struct GeneralSettingsTab: View {
     @Environment(LaunchAtLogin.self) private var launchAtLogin
     @Environment(UpdaterController.self) private var updater
-    @AppStorage(AwayPolicy.Key.pauseOnLock) private var pauseOnLock = true
-    @AppStorage(AwayPolicy.Key.idleMinutes) private var idleMinutes = 0
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         @Bindable var updater = updater
@@ -71,8 +73,8 @@ private struct GeneralSettingsTab: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Pause when the Mac locks or sleeps", isOn: $pauseOnLock)
-                Picker("Pause when idle for", selection: $idleMinutes) {
+                Toggle("Pause when the Mac locks or sleeps", isOn: settings.binding(.pauseOnLock))
+                Picker("Pause when idle for", selection: settings.binding(.idleMinutes)) {
                     ForEach(AwayPolicy.idleChoices, id: \.self) { minutes in
                         Text(minutes == 0 ? "Never" : "\(minutes) minutes").tag(minutes)
                     }
@@ -132,26 +134,21 @@ private struct GeneralSettingsTab: View {
 }
 
 private struct TimerSettingsTab: View {
-    @AppStorage(TimerSettings.Key.focusMinutes) private var focusMinutes = 25
-    @AppStorage(TimerSettings.Key.shortBreakMinutes) private var shortBreakMinutes = 5
-    @AppStorage(TimerSettings.Key.longBreakMinutes) private var longBreakMinutes = 15
-    @AppStorage(TimerSettings.Key.longBreakInterval) private var longBreakInterval = 4
-    @AppStorage(TimerSettings.Key.autoStartBreaks) private var autoStartBreaks = true
-    @AppStorage(TimerSettings.Key.autoStartFocus) private var autoStartFocus = false
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         Form {
             Section("Durations") {
-                minutesStepper("Focus", value: $focusMinutes, range: 5...90)
-                minutesStepper("Short break", value: $shortBreakMinutes, range: 1...30)
-                minutesStepper("Long break", value: $longBreakMinutes, range: 5...60)
-                Stepper(value: $longBreakInterval, in: 2...8) {
-                    LabeledContent("Long break every", value: "\(longBreakInterval) sessions")
+                minutesStepper("Focus", value: settings.binding(.focusMinutes), range: 5...90)
+                minutesStepper("Short break", value: settings.binding(.shortBreakMinutes), range: 1...30)
+                minutesStepper("Long break", value: settings.binding(.longBreakMinutes), range: 5...60)
+                Stepper(value: settings.binding(.longBreakInterval), in: 2...8) {
+                    LabeledContent("Long break every", value: "\(settings.longBreakInterval) sessions")
                 }
             }
             Section {
-                Toggle("Start breaks automatically", isOn: $autoStartBreaks)
-                Toggle("Start focus automatically after a break", isOn: $autoStartFocus)
+                Toggle("Start breaks automatically", isOn: settings.binding(.autoStartBreaks))
+                Toggle("Start focus automatically after a break", isOn: settings.binding(.autoStartFocus))
             } header: {
                 Text("Flow")
             } footer: {
@@ -171,7 +168,7 @@ private struct TimerSettingsTab: View {
 }
 
 private struct GoalSettingsTab: View {
-    @Environment(GoalStore.self) private var goalStore
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         Form {
@@ -181,15 +178,11 @@ private struct GoalSettingsTab: View {
     }
 
     private var goalSection: some View {
-        @Bindable var goalStore = goalStore
-        let goal = goalStore.current
+        let stored = settings.goalBinding
+        let goal = stored.wrappedValue
         let kind = Binding<DailyGoal.Kind>(
-            get: { goalStore.current.kind },
-            set: { goalStore.setGoal(DailyGoal(kind: $0, target: DailyGoal.defaultTarget(for: $0))) }
-        )
-        let target = Binding<Int>(
-            get: { goalStore.current.target },
-            set: { goalStore.setGoal(DailyGoal(kind: goalStore.current.kind, target: $0)) }
+            get: { stored.wrappedValue.kind },
+            set: { stored.wrappedValue = DailyGoal(kind: $0, target: DailyGoal.defaultTarget(for: $0)) }
         )
         return Section {
             Picker("Daily goal", selection: kind) {
@@ -197,15 +190,15 @@ private struct GoalSettingsTab: View {
                 Text("Sessions").tag(DailyGoal.Kind.sessions)
             }
             if goal.kind == .minutes {
-                Stepper(value: target, in: 15...600, step: 15) {
+                Stepper(value: stored.target, in: 15...600, step: 15) {
                     LabeledContent("Target", value: "\(goal.target) min")
                 }
             } else {
-                Stepper(value: target, in: 1...16) {
+                Stepper(value: stored.target, in: 1...16) {
                     LabeledContent("Target", value: "\(goal.target) sessions")
                 }
             }
-            Picker("New day starts at", selection: $goalStore.dayStartHour) {
+            Picker("New day starts at", selection: settings.binding(.dayStartHour)) {
                 ForEach(0...6, id: \.self) { hour in
                     Text(hour == 0 ? "Midnight" : "\(hour):00 AM").tag(hour)
                 }
@@ -224,19 +217,18 @@ private struct MusicSettingsTab: View {
     @Environment(RadioPlayer.self) private var radio
     @Environment(YouTubeAccount.self) private var account
     @Environment(\.openWindow) private var openWindow
-    @AppStorage(MusicRules.Key.breakAction) private var breakAction = MusicRules.BreakAction.lowerVolume
-    @AppStorage(MusicRules.Key.breakStationID) private var breakStationID = ""
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         Form {
             youTubeMusicSection
             Section {
-                Picker("When a break starts", selection: $breakAction) {
+                Picker("When a break starts", selection: settings.binding(.breakAction)) {
                     ForEach(MusicRules.BreakAction.allCases, id: \.self) { action in
                         Text(action.title).tag(action)
                     }
                 }
-                if breakAction == .switchStation {
+                if settings.breakAction == .switchStation {
                     Picker("Break station", selection: breakStation) {
                         ForEach(radio.stations) { station in
                             Label(station.name, systemImage: station.symbol).tag(station.id)
@@ -304,24 +296,25 @@ private struct MusicSettingsTab: View {
 
     /// Defaults to a calm station other than the focus one.
     private var breakStation: Binding<String> {
-        Binding(
+        let stored = settings.binding(.breakStationID)
+        return Binding(
             get: {
-                if radio.stations.contains(where: { $0.id == breakStationID }) { return breakStationID }
+                if let id = stored.wrappedValue, radio.stations.contains(where: { $0.id == id }) { return id }
                 return radio.stations.first { $0.id != radio.selectedStationID }?.id ?? radio.selectedStationID
             },
-            set: { breakStationID = $0 }
+            set: { stored.wrappedValue = $0 }
         )
     }
 }
 
 private struct RewardSettingsTab: View {
-    @AppStorage(CelebrationLevel.key) private var level = CelebrationLevel.milestones
+    @Environment(SettingsStore.self) private var settings
     @State private var preview = CelebrationCenter()
 
     var body: some View {
         Form {
             Section {
-                Picker("Celebrations", selection: $level) {
+                Picker("Celebrations", selection: settings.binding(.celebrationLevel)) {
                     ForEach(CelebrationLevel.allCases, id: \.self) { level in
                         Text(level.title).tag(level)
                     }
