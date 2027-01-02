@@ -578,10 +578,16 @@ struct LegacyImportTests {
             #expect(failure.oldFiles?.folder == "/old/")
             #expect(!failure.oldDataNote.contains("lost"))
             #expect(failure.oldDataNote.contains("folder"))
+            #expect((failure.reportURL != nil) == failure.nextStep.contains("report the problem"))
+            // Not where an earlier version could take what it can't read for deleted.
+            let canGoBack = failure.reinstallNote?.contains("safely reinstall the previous version") == true
+            #expect(canGoBack == [.temporary, .rejected, .cannotOpen].contains(cause))
+            #expect(failure.reinstallNote?.contains("untouched") != false)
         }
+        #expect(ImportFailure.issuesURL.absoluteString == "https://github.com/vantoantrinh96/tunenook/issues")
         let withoutFile = ImportFailure(cause: .temporary, detail: "", oldStoreURL: nil)
         #expect(!withoutFile.oldDataNote.contains("file"))
-        #expect(withoutFile.oldFiles == nil)
+        #expect(withoutFile.oldFiles == nil && withoutFile.reinstallNote == nil)
         #expect(!ImportFailure(cause: .rejected, detail: "", oldStoreURL: nil).nextStep.contains("file"))
     }
 
