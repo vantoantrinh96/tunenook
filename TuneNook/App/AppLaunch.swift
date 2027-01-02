@@ -145,17 +145,13 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
                 do {
                     _ = try store.waiting { store throws(CoreStoreError) in try store.unlockEarned(now: now) }
                 } catch {
-                    Self.logNotUnlocked(error)
+                    logNotUnlocked(error)
                 }
             }
         } catch {
-            Self.logNotUnlocked(error)
+            logNotUnlocked(error)
         }
         state = .ready(build(store, startedUpdater()))
-    }
-
-    private nonisolated static func logNotUnlocked(_ error: any Error) {
-        DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
     }
 
     private func fail(_ failure: ImportFailure) {
@@ -174,4 +170,8 @@ final class AppLaunch<App, Updater: LaunchUpdater> {
         self.updater = updater
         return updater
     }
+}
+
+private func logNotUnlocked(_ error: any Error) {
+    DiagnosticLog.write(.system, "store: could not unlock earned icons: \(error)")
 }
