@@ -125,7 +125,9 @@ def require_known_products():
     # The app's own files are in a folder of their own; those of a package are next to the app.
     linked = {Path(line).stem for line in lists[-1].read_text(encoding="utf-8").splitlines()
               if Path(line).parent == products and line.endswith(".o")}
-    linked |= {path.stem for path in products.glob("TuneNook.app/Contents/Frameworks/*.framework")}
+    # A test run can copy Xcode's own test frameworks into the app it hosts the tests in; they are not shipped.
+    linked |= {path.stem for path in products.glob("TuneNook.app/Contents/Frameworks/*.framework")
+               if path.stem != "Testing" and not path.stem.startswith(("XCT", "XCUI", "XCUnit"))}
     if unknown := sorted(linked - KNOWN_PRODUCTS):
         sys.exit(f"error: new in the app: {', '.join(unknown)}; teach {Path(__file__).name} about the package")
 
