@@ -12,6 +12,7 @@ struct SyncStatusText {
         case .awaitingChoice: "Waiting for your choice"
         case .failed(let message): message
         case .waitingForDownload: "Waiting for iCloud to download…"
+        case .storeInUse: "TuneNook's data is in use. It will be tried again."
         }
     }
 

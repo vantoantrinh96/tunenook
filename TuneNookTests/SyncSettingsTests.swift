@@ -25,6 +25,7 @@ import Testing
 
     @Test func describesWaitingForDownload() {
         #expect(SyncStatusText.describe(.waitingForDownload, now: now) == "Waiting for iCloud to download…")
+        #expect(SyncStatusText.describe(.storeInUse, now: now) == "TuneNook's data is in use. It will be tried again.")
     }
 
     @Test func useOtherButtonNamesOneMacOrSaysTheirs() {
@@ -40,6 +41,7 @@ import Testing
         #expect(!SyncController.Status.syncing.needsAttention)
         #expect(!SyncController.Status.waitingForDownload.needsAttention)
         #expect(!SyncController.Status.synced(now).needsAttention)
+        #expect(!SyncController.Status.storeInUse.needsAttention)
     }
 
     @Test func attentionTrackerPostsOncePerTransition() {
@@ -54,6 +56,9 @@ import Testing
         // A different problem posts again.
         #expect(tracker.update(for: .failed("Disk full")) == SyncAttentionNotice(title: "Sync failed", body: "Disk full"))
         #expect(tracker.update(for: .failed("Other error")) == nil)
+        // Passes by itself, and says nothing of the problem before.
+        #expect(tracker.update(for: .storeInUse) == nil)
+        #expect(tracker.update(for: .failed("Disk full")) == nil)
         #expect(tracker.update(for: .awaitingChoice([])) == SyncAttentionNotice(
             title: "Choose which settings to keep",
             body: "Your settings differ from another Mac. Open Settings → Sync to choose."))

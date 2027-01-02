@@ -24,6 +24,8 @@ final class SyncController {
         case off, syncing, synced(Date), needsFolder, awaitingChoice([SettingDifference]), failed(String)
         /// No baseline yet and another Mac's file is still coming down from iCloud.
         case waitingForDownload
+        /// The store was in use the whole time. The next pass tries again, so nobody is called for.
+        case storeInUse
 
         /// Sync has stopped until the user acts.
         var needsAttention: Bool {
@@ -81,6 +83,10 @@ final class SyncController {
     /// that pass: the choice is applied to what the store then has, so records
     /// made while the dialog is open survive.
     @ObservationIgnored private var awaitingFirstSyncChoice = false
+    /// A station from another Mac that the store has and the radio has not, as it came on during the pass.
+    @ObservationIgnored private var skippedStation: String?
+    /// What only the core could tell of the files of the last pass, by their names.
+    @ObservationIgnored private var coreNotes: [String: String] = [:]
     @ObservationIgnored private var changes: CoreStore.Observation?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var timer: Timer?
@@ -219,6 +225,7 @@ final class SyncController {
     private func pass(firstSyncChoice: Bool?) async {
         guard isEnabled else { return }
         status = .syncing
+        let startURL = folderURL
         do {
             // While the data of the earlier version is still to be taken over, the store does not know what the
             // other Macs have of this one. The launch sees to it that nobody gets here before.
@@ -234,7 +241,10 @@ final class SyncController {
             guard let folder = try existingFolder() else { throw SyncFolderError.needsFolder }
             let deviceID = store.deviceID
             let read = try await Task.detached { try folder.read(excluding: deviceID) }.value
-            guard isEnabled else { return }
+            guard isCurrent(folder) else { return }
+            // Now, as the store may fail. What the core said last of these files still holds until it is asked.
+            let names = Set(read.files.map(\.name))
+            show(read, coreNotes: coreNotes.filter { names.contains($0.key) })
 
             // Whole milliseconds, as every record keeps.
             let passNow = now().syncMillis
@@ -242,41 +252,52 @@ final class SyncController {
                 remoteFiles: read.files.map(\.data), isIncomplete: read.isIncomplete, keepsThisMac: firstSyncChoice,
                 radioIsStopped: app.radioIsStopped(), deviceName: identity.deviceName,
                 appVersion: identity.appVersion)
-            switch try await store.syncPass(input, now: passNow) {
+            let outcome = try await store.syncPass(input, now: passNow)
+            // The store has taken all of a pass that is done, and tells these once. So they are followed even if
+            // sync was turned off or got another folder meanwhile. The file is then not written, nor is anything
+            // of the folder shown: the next pass has the file again, as a whole, and writes it where it belongs.
+            if case .done(_, let effects, _) = outcome {
+                if let station = skippedStation { tune(to: station) }
+                effects.forEach(follow)
+            }
+            guard isCurrent(folder) else { return }
+            switch outcome {
             case .waitingForDownload(let report):
                 // Deciding the first sync without the other Mac's file would quietly pick
                 // a side later; wait for iCloud and try again on the next pass.
-                guard isEnabled else { return }
                 show(report, of: read)
                 status = .waitingForDownload
             case .awaitingChoice(let differences, let report):
-                guard isEnabled else { return }
                 show(report, of: read)
                 awaitingFirstSyncChoice = true
                 status = .awaitingChoice(differences.map(SettingDifference.init))
-            case .done(let file, let effects, let report):
-                // The store has taken all of it, so this goes on even if sync was turned off meanwhile. If
-                // the file can't be written the next pass has it again.
+            case .done(let file, _, let report):
                 show(report, of: read)
-                effects.forEach(follow)
+                // If it can't be written the next pass has it again.
                 try await Task.detached { try folder.writeIfChanged(file, deviceID: deviceID) }.value
-                guard isEnabled else { return }
+                guard isCurrent(folder) else { return }
                 status = .synced(passNow)
             }
         } catch {
             // An error of a pass that was given up is nobody's concern.
-            guard isEnabled else { return }
+            guard isEnabled, folderURL == startURL else { return }
             if case SyncFolderError.needsFolder = error {
                 status = .needsFolder
+            } else if case CoreStoreError.busy = error {
+                status = .storeInUse
             } else {
                 status = .failed(error.localizedDescription)
             }
         }
     }
 
+    /// Whether a pass over `folder` still counts. If the user chose another one meanwhile, `enable` has asked
+    /// for the pass over that, which follows.
+    private func isCurrent(_ folder: SyncFolder) -> Bool { isEnabled && folderURL == folder.url }
+
     /// Takes over what a pass found in the folder. The core may not be able to read a file that looked well.
     private func show(_ report: SyncReport, of read: FolderRead) {
-        var notes = read.notes
+        var notes: [String: String] = [:]
         for index in report.unreadable {
             let name = read.files[index].name
             notes[name] = FolderRead.unreadableNote(name)
@@ -285,21 +306,30 @@ final class SyncController {
             let name = read.files[file.index].name
             notes[name] = FolderRead.newerNote(name, deviceName: file.deviceName)
         }
-        self.notes = notes.sorted { $0.key < $1.key }.map(\.value)
+        coreNotes = notes
+        show(read, coreNotes: notes)
         devices = report.devices
+    }
+
+    private func show(_ read: FolderRead, coreNotes: [String: String]) {
+        let notes = read.notes.merging(coreNotes) { $1 }.sorted { $0.key < $1.key }.map(\.value)
+        if notes != self.notes { self.notes = notes }
     }
 
     private func follow(_ effect: SyncEffect) {
         switch effect {
-        case .setRadioStation(let id):
-            // It may have come on during the pass. The store has the station, so it is there from the next
-            // start on.
-            guard app.radioIsStopped() else { return }
-            // Or another station was picked since, and this one would undo that.
-            if let settings = try? store.settings(), settings.selectedStationID != id { return }
-            app.setRadioStation(id)
+        case .setRadioStation(let id): tune(to: id)
         case .runningTaskDeleted(let title): app.notifyTaskDeleted(title)
         }
+    }
+
+    /// Gives the radio a station the store already has. If it came on during the pass, a later one does it.
+    private func tune(to id: String) {
+        skippedStation = id
+        guard app.radioIsStopped(), let settings = try? store.settings() else { return }
+        skippedStation = nil
+        // Or another station was picked since, and this one would undo that.
+        if settings.selectedStationID == id { app.setRadioStation(id) }
     }
 
     // MARK: - Folder
@@ -397,7 +427,7 @@ struct SyncAttentionNotice: Equatable, Sendable {
 
 /// Decides when to post a `SyncAttentionNotice`: once on entering a state that
 /// needs the user, not again on every pass that ends there. A pass shows
-/// `.syncing` on the way, which neither posts nor resets.
+/// `.syncing` on the way, which neither posts nor resets. Nor does a store in use.
 struct SyncAttentionTracker {
     private enum Kind { case needsFolder, awaitingChoice, failed }
     private var current: Kind?
@@ -406,7 +436,7 @@ struct SyncAttentionTracker {
         let kind: Kind?
         let notice: SyncAttentionNotice?
         switch status {
-        case .syncing:
+        case .syncing, .storeInUse:
             return nil
         case .needsFolder:
             kind = .needsFolder

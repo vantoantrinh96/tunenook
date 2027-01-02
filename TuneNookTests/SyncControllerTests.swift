@@ -690,6 +690,36 @@ final class SyncControllerTests {
         #expect(macB.app.stations.isEmpty)
         #expect(try macB.store.settings().selectedStationID == "fluid")
         macB.app.onRadioCheck = nil
+
+        // It is not lost: a pass that finds the radio stopped gives it the station, once.
+        await macB.controller.syncNow()
+        #expect(macB.app.stations.isEmpty)
+        macB.app.radioStopped = true
+        await macB.controller.syncNow()
+        #expect(macB.app.stations == ["fluid"])
+        await macB.controller.syncNow()
+        #expect(macB.app.stations == ["fluid"])
+    }
+
+    @Test func aSkippedStationDoesNotUndoAPickMadeSince() async throws {
+        try await converge()
+        await macB.controller.syncNow()
+        try macA.store.setSetting(.selectedStationId, to: .string("fluid"), now: clock.now)
+        await macA.controller.syncNow()
+        clock.advance()
+        let checks = macB.app.radioChecks
+        macB.app.onRadioCheck = { [macB] n in if n == checks + 2 { macB.app.radioStopped = false } }
+        await macB.controller.syncNow()
+        macB.app.onRadioCheck = nil
+        clock.advance()
+        try macB.store.setSetting(.selectedStationId, to: .string("lofi"), now: clock.now)
+        macB.app.radioStopped = true
+        await macB.controller.syncNow()
+        #expect(macB.app.stations.isEmpty)
+        // Nor if that station is picked and left again.
+        try macB.store.setSetting(.selectedStationId, to: .string("fluid"), now: clock.now)
+        await macB.controller.syncNow()
+        #expect(macB.app.stations.isEmpty)
     }
 
     @Test func aStationPickedDuringAPassIsKept() async throws {
@@ -780,6 +810,95 @@ final class SyncControllerTests {
         #expect(engine.remaining == 50 * 60)
     }
 
+    // MARK: What the user does during a pass
+
+    /// Runs `body` once the next pass of `mac` is in its store call.
+    private func duringTheStoreCall(of mac: SyncTestMac, _ body: @escaping @MainActor () async -> Void) {
+        let checks = mac.app.radioChecks
+        mac.app.onRadioCheck = { n in
+            // The last thing a pass does on the main actor before the call.
+            if n == checks + 1 { Task { await body() } }
+        }
+    }
+
+    private func makeFolder(_ name: String) throws -> URL {
+        let url = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test func aFolderChosenDuringTheFirstPassIsAskedAbout() async throws {
+        let second = try makeFolder("second")
+        let macC = try SyncTestMac(clock: clock)
+        try macA.store.setSetting(.focusMinutes, to: .int(50), now: clock.now)
+        try macC.store.setSetting(.focusMinutes, to: .int(40), now: clock.now)
+        await macA.controller.enable(folder: folder)
+        await macC.controller.enable(folder: second)
+        clock.advance()
+
+        var atChange: SyncController.Status?
+        duringTheStoreCall(of: macB) { [macB] in
+            atChange = macB.controller.status
+            await macB.controller.enable(folder: second)
+        }
+        await macB.controller.enable(folder: folder)
+        #expect(atChange == .syncing)
+        // Of the new folder only.
+        #expect(macB.controller.status == .awaitingChoice([
+            SettingDifference(label: "Focus length", here: "25 min", there: "40 min"),
+        ]))
+        #expect(macB.controller.devices.map(\.deviceID) == [macC.deviceID])
+        #expect(macB.app.notices.count == 1)
+        #expect(try !macB.store.syncHasBaseline())
+        for url in [folder, second] {
+            #expect(!FileManager.default.fileExists(atPath: url.appendingPathComponent("devices/\(macB.deviceID).json").path))
+        }
+    }
+
+    /// The store counts the pass as sent, so the one over the new folder has to send all of it.
+    @Test func aPassDoneForAnotherFolderIsWrittenToTheNewOneOnly() async throws {
+        try await converge()
+        await macB.controller.syncNow()
+        let second = try makeFolder("second")
+        let before = try Data(contentsOf: deviceFile(macB))
+        try macA.addTopic("New", sessions: 1, at: clock.now)
+        try macA.store.setSetting(.selectedStationId, to: .string("fluid"), now: clock.now)
+        await macA.controller.syncNow()
+        clock.advance()
+        try macB.addTopic("Own", sessions: 0, at: clock.now)
+
+        duringTheStoreCall(of: macB) { [macB] in await macB.controller.enable(folder: second) }
+        await macB.controller.syncNow()
+        #expect(isSynced(macB))
+        #expect(try Data(contentsOf: deviceFile(macB)) == before)
+        let file = try DeviceSnapshot.decode(
+            Data(contentsOf: second.appendingPathComponent("devices/\(macB.deviceID).json")))
+        #expect(file.topics.map(\.name).sorted() == ["Home", "New", "Own", "Work"])
+        #expect(macB.controller.devices.isEmpty)
+        // What the store tells only once is done all the same.
+        #expect(macB.app.stations == ["fluid"])
+    }
+
+    /// The store takes the pass as a whole, but the folder is left alone once sync is off.
+    @Test func aPassInTheStoreWhenSyncIsTurnedOffFinishesThereOnly() async throws {
+        try await converge()
+        await macB.controller.syncNow()
+        try macA.addTopic("New", sessions: 1, at: clock.now)
+        await macA.controller.syncNow()
+        clock.advance()
+        let before = try Data(contentsOf: deviceFile(macB))
+        duringTheStoreCall(of: macB) { [macB] in macB.controller.disable() }
+        await macB.controller.syncNow()
+        #expect(macB.controller.status == .off)
+        #expect(try macB.topicNames() == ["Home", "New", "Work"])
+        #expect(try Data(contentsOf: deviceFile(macB)) == before)
+
+        macB.app.onRadioCheck = nil
+        await macB.controller.enable(folder: folder)
+        #expect(isSynced(macB))
+        #expect(topics(inFileOf: macB) == ["Home", "New", "Work"])
+    }
+
     // MARK: A store in use
 
     @Test func aStoreThatStaysBusyFailsThePassOnly() async throws {
@@ -789,11 +908,37 @@ final class SyncControllerTests {
         let before = try Data(contentsOf: deviceFile(macA))
         try other.lock()
         await macA.controller.syncNow()
-        #expect(macA.controller.status == .failed("TuneNook's data is in use. Try again in a moment."))
+        #expect(macA.controller.status == .storeInUse)
+        // The next pass may well get through, so the user is not called.
+        #expect(macA.app.notices.isEmpty)
         #expect(try Data(contentsOf: deviceFile(macA)) == before)
         try other.unlock()
         await macA.controller.syncNow()
         #expect(isSynced(macA))
         #expect(try Data(contentsOf: deviceFile(macA)) != before)
+    }
+
+    @Test func aStoreInUseHidesNoNoteOfTheFolder() async throws {
+        try await converge()
+        let devices = folder.appendingPathComponent("devices")
+        // Only the core can tell that this one is not whole.
+        try Data(#"{"formatVersion":1,"deviceName":"Odd"}"#.utf8).write(to: devices.appendingPathComponent("odd.json"))
+        await macA.controller.syncNow()
+        let odd = "Couldn't read odd.json. It will be tried again."
+        #expect(macA.controller.notes == [odd])
+
+        try Data(#"{"formatVersion":2,"deviceName":"Studio"}"#.utf8).write(to: devices.appendingPathComponent("new.json"))
+        let other = try OtherConnection(to: macA.storeURL)
+        try other.lock()
+        await macA.controller.syncNow()
+        #expect(macA.controller.status == .storeInUse)
+        #expect(macA.controller.notes == [
+            "Studio uses a newer TuneNook. Update TuneNook on this Mac to sync with it.", odd,
+        ])
+        try other.unlock()
+        try FileManager.default.removeItem(at: devices.appendingPathComponent("odd.json"))
+        try FileManager.default.removeItem(at: devices.appendingPathComponent("new.json"))
+        await macA.controller.syncNow()
+        #expect(macA.controller.notes.isEmpty)
     }
 }
