@@ -319,20 +319,49 @@ struct HeldSessionTests {
         #expect(try sessions().count == 1)
     }
 
-    @Test func theQuestionEndsOnceTheSessionIsSavedOrALogoutHasWaited() throws {
+    @Test func theQuestionEndsOnceTheSessionIsSaved() throws {
         let engine = try makeEngine()
         let other = try engines.otherConnection()
         engine.start()
         clock.advance(minutes: 25)
         try other.lock()
         engine.tick()
-        let limit = QuitGuard.systemQuitLimit
-        #expect(QuitGuard.answer(for: engine, waited: limit - 1, isSystemQuit: true) == nil)
-        #expect(QuitGuard.answer(for: engine, waited: limit, isSystemQuit: true) == .stay)
-        #expect(QuitGuard.answer(for: engine, waited: limit, isSystemQuit: false) == nil)
+        #expect(!QuitGuard.isSaved(engine))
         try other.unlock()
         wait(60)
-        #expect(QuitGuard.answer(for: engine, waited: limit, isSystemQuit: true) == .quit)
+        #expect(QuitGuard.isSaved(engine))
+        #expect(try sessions().count == 1)
+    }
+
+    @Test func aLogoutWaitsForTheSessionAWhileAndThenGoesOn() throws {
+        QuitGuard.saveBeforeSystemQuit(nil)
+        let engine = try makeEngine()
+        let other = try engines.otherConnection()
+        engine.start()
+        clock.advance(minutes: 25)
+        try other.lock()
+        engine.tick()
+        let waited = ContinuousClock().measure {
+            QuitGuard.saveBeforeSystemQuit(engine, limit: .milliseconds(600))
+        }
+        #expect(waited >= .milliseconds(600) && waited < .seconds(4))
+        #expect(engine.isHoldingSession)
+        #expect(QuitGuard.systemQuitLimit == .seconds(5))
+        try other.unlock()
+    }
+
+    /// The store is free again after a second.
+    @Test func aSessionIsStillSavedDuringALogout() throws {
+        let engine = try makeEngine()
+        let other = try engines.otherConnection()
+        engine.start()
+        clock.advance(minutes: 25)
+        try other.lock()
+        engine.tick()
+        nonisolated(unsafe) let connection = other
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { try? connection.unlock() }
+        QuitGuard.saveBeforeSystemQuit(engine)
+        #expect(!engine.isHoldingSession)
         #expect(try sessions().count == 1)
     }
 
