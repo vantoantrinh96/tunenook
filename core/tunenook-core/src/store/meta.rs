@@ -1,0 +1,39 @@
+//! Facts about the store itself, kept as text by key. A fact not known yet has no row.
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::error::CoreError;
+
+/// The ID this Mac stamps its changes with.
+pub(crate) const DEVICE_ID: &str = "device_id";
+/// Goes up in every transaction that changes a synced row; `Core::write` sees to it.
+pub(crate) const REVISION: &str = "revision";
+
+pub(crate) fn get(connection: &Connection, key: &str) -> Result<Option<String>, CoreError> {
+    let value = connection
+        .prepare_cached("SELECT value FROM meta WHERE key = ?1")?
+        .query_row([key], |row| row.get(0))
+        .optional()?;
+    Ok(value)
+}
+
+pub(crate) fn set(connection: &Connection, key: &str, value: &str) -> Result<(), CoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )?
+        .execute(params![key, value])?;
+    Ok(())
+}
+
+pub(crate) fn revision(connection: &Connection) -> Result<i64, CoreError> {
+    get(connection, REVISION)?
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| CoreError::database("the revision is missing or not a number"))
+}
+
+pub(crate) fn bump_revision(connection: &Connection) -> Result<(), CoreError> {
+    let next = revision(connection)?.saturating_add(1);
+    set(connection, REVISION, &next.to_string())
+}

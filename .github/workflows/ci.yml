@@ -88,17 +88,27 @@ jobs:
       - name: Test
         run: cargo test --locked -p tunenook-core -p tunenook-ffi
 
+      - name: Time budgets
+        # Medians on ten years of data, with a wide margin for a shared runner.
+        timeout-minutes: 5
+        run: >
+          cargo test --locked --release -p tunenook-core --features testkit --test budgets
+          -- --ignored --nocapture
+
       - name: Benchmark
         # For information only: timings on a shared runner vary too much to fail a build.
         continue-on-error: true
         timeout-minutes: 5
         run: |
           set -o pipefail
-          cargo bench --locked --bench timer -- --quick | tee "$RUNNER_TEMP/bench.txt"
+          cargo bench --locked -p tunenook-core --features testkit --bench timer --bench store \
+            -- --quick | tee "$RUNNER_TEMP/bench.txt"
           {
             echo '### Core benchmarks'
             echo '```'
-            grep 'time:' "$RUNNER_TEMP/bench.txt" || echo 'no results'
+            # Criterion puts a long name on a line of its own, above its times.
+            awk '/time:/ { if (/^ /) print name; print; n++ } { name = $0 }
+              END { if (!n) print "no results" }' "$RUNNER_TEMP/bench.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

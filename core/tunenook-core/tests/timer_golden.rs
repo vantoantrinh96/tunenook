@@ -12,7 +12,9 @@
     clippy::indexing_slicing
 )]
 
+use rusqlite::{Connection, params};
 use serde::Deserialize;
+use tunenook_core::core::{self, Core, NewTask, OpenConfig, SettingKey, SettingValue};
 use tunenook_core::timer::{
     SessionKind, SessionRecord, Timer, TimerEvent, TimerSettings, TimerState, TimerStatus,
 };
@@ -179,5 +181,146 @@ fn replays_the_swift_trace() {
             assert_eq!(events, expected, "events, {at}");
             assert_eq!(timer.state(), state(step.state), "state, {at}");
         }
+    }
+}
+
+fn open_core(dir: &tempfile::TempDir, number: usize, sequence: &Sequence) -> Core {
+    let path = dir.path().join(format!("{number}.sqlite"));
+    Core::open(OpenConfig {
+        db_path: path.to_str().unwrap().to_owned(),
+        device_id: "6B0C2B54-3B0E-4C53-9C0A-2E6C5B8A0F11".to_owned(),
+        time_zone: sequence.time_zone.clone(),
+        utc_offset_seconds: 0,
+        first_weekday: 1,
+        now_ms: sequence.now_ms,
+    })
+    .unwrap()
+}
+
+/// The same trace through the store: the settings are written there, the tasks are rows, and every
+/// session that ends is saved.
+#[test]
+fn the_core_replays_the_swift_trace() {
+    let sequences: Vec<Sequence> =
+        serde_json::from_str(include_str!("golden/timer_trace.json")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (number, sequence) in sequences.into_iter().enumerate() {
+        let core = open_core(&dir, number, &sequence);
+        let set = |key, value| core.set_setting(key, value, sequence.now_ms).unwrap();
+        for (key, minutes) in [
+            (SettingKey::FocusMinutes, sequence.focus_minutes),
+            (SettingKey::ShortBreakMinutes, sequence.short_break_minutes),
+            (SettingKey::LongBreakMinutes, sequence.long_break_minutes),
+            (SettingKey::LongBreakInterval, sequence.long_break_interval),
+        ] {
+            set(key, SettingValue::Int(minutes.into()));
+        }
+        // The trace calls its tasks a, b and c; the store gives them IDs of their own.
+        let topic_id = core.add_topic("Work", "#E5533D", 0).unwrap().id;
+        let ids = ["a", "b", "c"].map(|title| {
+            let task = NewTask {
+                title: title.to_owned(),
+                estimated_sessions: 1,
+                topic_id: topic_id.clone(),
+                deadline_ms: None,
+            };
+            (title, core.add_task(task, 0).unwrap().id)
+        });
+        let id_of = |name: String| {
+            let (_, id) = ids.iter().find(|(title, _)| *title == name).unwrap();
+            id.clone()
+        };
+        let mut ended: Vec<SessionRecord> = Vec::new();
+
+        for (index, step) in sequence.steps.into_iter().enumerate() {
+            set(
+                SettingKey::AutoStartBreaks,
+                SettingValue::Bool(step.auto_start_breaks),
+            );
+            set(
+                SettingKey::AutoStartFocus,
+                SettingValue::Bool(step.auto_start_focus),
+            );
+            let now_ms = step.now_ms;
+            let task = step.task.map(id_of);
+            let task = task.as_deref();
+            let outcome = match step.call.as_str() {
+                "start" => core.timer_start(task, now_ms),
+                "selectTask" => core.timer_select_task(task, now_ms),
+                "setCurrentTask" => core.timer_set_current_task(task),
+                "startFocus" => core.timer_start_focus(task.unwrap(), now_ms),
+                "pause" => core.timer_pause(step.as_of_ms, now_ms),
+                "resume" => core.timer_resume(now_ms),
+                "toggle" => core.timer_toggle(now_ms),
+                "abandon" => core.timer_abandon(now_ms),
+                "skipBreak" => core.timer_skip_break(now_ms),
+                "tick" => core.timer_tick(now_ms),
+                other => panic!("unknown call {other}"),
+            }
+            .unwrap();
+
+            let at = format!(
+                "sequence {number} ({}), step {index}, {}",
+                sequence.time_zone, step.call
+            );
+            let mut expected = Vec::new();
+            for event in step.events.into_iter().map(event) {
+                expected.push(match event {
+                    TimerEvent::SessionEnded { mut record } => {
+                        record.task_id = record.task_id.map(id_of);
+                        ended.push(record.clone());
+                        core::TimerEvent::SessionEnded {
+                            record,
+                            follow_up: None,
+                        }
+                    }
+                    event => event.into(),
+                });
+            }
+            assert_eq!(outcome.events, expected, "events, {at}");
+            let mut expected = state(step.state);
+            expected.current_task_id = expected.current_task_id.map(id_of);
+            assert_eq!(outcome.state, expected, "state, {at}");
+            assert_eq!(core.timer_state(), expected, "timer_state, {at}");
+        }
+        drop(core);
+        assert!(!ended.is_empty());
+        assert_saved(
+            &Connection::open(dir.path().join(format!("{number}.sqlite"))).unwrap(),
+            &ended,
+        );
+    }
+}
+
+/// Checks that the store holds exactly the sessions in `ended`.
+fn assert_saved(store: &Connection, ended: &[SessionRecord]) {
+    let count: i64 = store
+        .query_row("SELECT count(*) FROM sessions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(usize::try_from(count), Ok(ended.len()));
+    // In the order they were saved in.
+    for (row, record) in (1_i64..).zip(ended) {
+        let is_same: bool = store
+            .query_row(
+                "SELECT kind = ?2 AND started_at = ?3 AND ended_at = ?4 AND active_seconds = ?5
+                     AND completed = ?6 AND task_id IS ?7 AND visible_task_id IS ?7
+                 FROM sessions WHERE rowid = ?1",
+                params![
+                    row,
+                    match record.kind {
+                        SessionKind::Focus => "focus",
+                        SessionKind::ShortBreak => "shortBreak",
+                        SessionKind::LongBreak => "longBreak",
+                    },
+                    record.started_at_ms,
+                    record.ended_at_ms,
+                    record.active_ms as f64 / 1000.0,
+                    record.completed,
+                    record.task_id,
+                ],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(is_same, "{record:?}");
     }
 }

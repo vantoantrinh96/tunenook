@@ -1,0 +1,134 @@
+//! The schema, as the numbered steps that build it.
+
+use rusqlite::{Connection, TransactionBehavior};
+
+use crate::error::CoreError;
+
+/// Marks the file as TuneNook's: "TNNK" in ASCII. Step 1 writes it.
+pub(super) const APPLICATION_ID: i64 = 0x544E_4E4B;
+
+/// Step `n` (from 1) takes a store from version `n - 1` to `n`. A step that has shipped never
+/// changes; a new version is a new step at the end.
+pub(super) const MIGRATIONS: [&str; 1] = [VERSION_1];
+
+/// `visible_topic_id` and `visible_task_id` are derived: what the reference points to once deleted
+/// and merged records are taken into account.
+const VERSION_1: &str = "
+PRAGMA application_id = 1414417995;
+
+CREATE TABLE topics (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    color_hex TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    merged_into TEXT,
+    modified_at INTEGER NOT NULL,
+    modified_by TEXT NOT NULL,
+    deleted INTEGER NOT NULL
+);
+
+CREATE TABLE tasks (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    estimated_sessions INTEGER NOT NULL,
+    is_done INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    completed_at INTEGER,
+    deadline INTEGER,
+    topic_id TEXT,
+    visible_topic_id TEXT,
+    modified_at INTEGER NOT NULL,
+    modified_by TEXT NOT NULL,
+    deleted INTEGER NOT NULL
+);
+CREATE INDEX tasks_visible_topic_id ON tasks (visible_topic_id);
+
+CREATE TABLE sessions (
+    id TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL,
+    active_seconds REAL NOT NULL,
+    completed INTEGER NOT NULL,
+    task_id TEXT,
+    visible_task_id TEXT,
+    modified_at INTEGER NOT NULL,
+    modified_by TEXT NOT NULL,
+    deleted INTEGER NOT NULL
+);
+CREATE INDEX sessions_ended_at ON sessions (ended_at);
+-- The session list: its order, then what it filters by, so skipped sessions are not read.
+CREATE INDEX sessions_started_at ON sessions (started_at, id, kind, completed) WHERE deleted = 0;
+CREATE INDEX sessions_visible_task_id ON sessions (visible_task_id);
+
+CREATE TABLE goals (
+    day INTEGER NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    target INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    modified_by TEXT NOT NULL,
+    deleted INTEGER NOT NULL
+);
+
+-- value is a JSON primitive.
+CREATE TABLE settings (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL,
+    modified_at INTEGER NOT NULL,
+    modified_by TEXT NOT NULL,
+    deleted INTEGER NOT NULL
+);
+
+CREATE TABLE unlocked_icons (id TEXT NOT NULL PRIMARY KEY);
+
+CREATE TABLE meta (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+";
+
+/// The store's version. Fails if the file is another app's, or was written by a version with more
+/// steps than `migrations`. Call it in a transaction, so its reads see the same moment.
+pub(super) fn check(connection: &Connection, migrations: &[&str]) -> Result<usize, CoreError> {
+    let has_schema: bool =
+        connection.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| {
+            row.get(0)
+        })?;
+    let number = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, i64>(0));
+    let version = number("PRAGMA user_version")?;
+    let application_id = number("PRAGMA application_id")?;
+    // A store has both numbers from its first step on, and a new file has neither, nor tables.
+    let is_ours = if version == 0 {
+        application_id == 0 && !has_schema
+    } else {
+        application_id == APPLICATION_ID
+    };
+    if !is_ours {
+        return Err(CoreError::database("the file is a database of another app"));
+    }
+    // The core never writes a negative version either.
+    let version = usize::try_from(version)
+        .map_err(|_| CoreError::database("the schema version is negative"))?;
+    if version > migrations.len() {
+        return Err(CoreError::SchemaTooNew);
+    }
+    Ok(version)
+}
+
+/// Runs the steps the store has not had, each in its own transaction, so a step that fails leaves
+/// the store at the version before it.
+pub(super) fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), CoreError> {
+    for (index, step) in migrations.iter().enumerate() {
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Under the write lock each time: another process may be migrating too.
+        if check(&tx, migrations)? > index {
+            continue;
+        }
+        tx.execute_batch(step)?;
+        let reached = i64::try_from(index.saturating_add(1))
+            .map_err(|_| CoreError::database("too many migrations"))?;
+        tx.pragma_update(None, "user_version", reached)?;
+        tx.commit()?;
+    }
+    Ok(())
+}

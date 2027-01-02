@@ -126,8 +126,13 @@ impl Timer {
                 .map_err(|_| CoreError::UnknownTimeZone {
                     id: time_zone.to_owned(),
                 })?;
+        Ok(Timer::in_zone(time_zone, now_ms))
+    }
+
+    /// An idle timer whose days are those of `time_zone`.
+    pub(crate) fn in_zone(time_zone: TimeZone, now_ms: i64) -> Timer {
         let counted_day = local_day(&time_zone, now_ms);
-        Ok(Timer {
+        Timer {
             time_zone,
             phase: SessionKind::Focus,
             status: TimerStatus::Idle,
@@ -138,7 +143,15 @@ impl Timer {
             phase_started_at_ms: None,
             run_started_at_ms: None,
             accumulated_ms: 0,
-        })
+        }
+    }
+
+    /// Counts days in another zone from now on. The cycle in progress goes on, and starts over at
+    /// the next midnight there.
+    pub(crate) fn set_time_zone(&mut self, time_zone: TimeZone) {
+        self.start_new_cycle_if_new_day(self.now_ms);
+        self.counted_day = local_day(&time_zone, self.now_ms);
+        self.time_zone = time_zone;
     }
 
     pub fn state(&self) -> TimerState {
@@ -278,7 +291,7 @@ impl Timer {
     }
 
     /// A focus session in progress belongs to its task: switching tasks means starting over.
-    fn is_task_locked(&self) -> bool {
+    pub(crate) fn is_task_locked(&self) -> bool {
         self.phase == SessionKind::Focus
             && self.status != TimerStatus::Idle
             && self.current_task_id.is_some()
