@@ -59,6 +59,16 @@ pub struct TaskBoard {
     pub done_count: u32,
 }
 
+/// The tasks of one topic, or of all, with the topics. All as of one moment.
+#[derive(uniffi::Record)]
+pub struct TaskList {
+    pub board: TaskBoard,
+    /// The last done first. `None` if they were not asked for.
+    pub done: Option<Vec<TaskRow>>,
+    /// Every topic, the oldest first.
+    pub topics: Vec<TopicRow>,
+}
+
 #[derive(uniffi::Record)]
 pub struct NewTask {
     pub title: String,
@@ -167,6 +177,13 @@ pub enum SettingValue {
     },
     /// No station chosen.
     Null,
+}
+
+/// What to set a setting to.
+#[derive(uniffi::Record)]
+pub struct SettingChange {
+    pub key: SettingKey,
+    pub value: SettingValue,
 }
 
 /// Every setting. A stored value that does not fit its key counts as the default. Numbers from
@@ -380,6 +397,15 @@ impl From<core::GoalKind> for GoalKind {
     }
 }
 
+impl From<Goal> for core::Goal {
+    fn from(goal: Goal) -> Self {
+        core::Goal {
+            kind: goal.kind.into(),
+            target: goal.target,
+        }
+    }
+}
+
 impl From<core::Goal> for Goal {
     fn from(goal: core::Goal) -> Self {
         Self {
@@ -430,6 +456,13 @@ impl From<core::SettingValue> for SettingValue {
             core::SettingValue::Null => Self::Null,
         }
     }
+}
+
+/// What `set_settings` leaves.
+#[derive(uniffi::Record)]
+pub struct SettingsAndGoal {
+    pub settings: SyncedSettings,
+    pub goal: Goal,
 }
 
 impl From<core::SyncedSettings> for SyncedSettings {
@@ -555,6 +588,21 @@ impl Core {
         Ok(self.inner.task_board(topic_id.as_deref(), now_ms)?.into())
     }
 
+    /// `task_board`, all of `done_tasks` if `with_done`, and `topics`, as of one moment.
+    pub fn task_list(
+        &self,
+        topic_id: Option<String>,
+        with_done: bool,
+        now_ms: i64,
+    ) -> Result<TaskList, CoreError> {
+        let list = (self.inner).task_list(topic_id.as_deref(), with_done, now_ms)?;
+        Ok(TaskList {
+            board: list.board.into(),
+            done: (list.done).map(|tasks| tasks.into_iter().map(Into::into).collect()),
+            topics: list.topics.into_iter().map(Into::into).collect(),
+        })
+    }
+
     /// The done tasks of one topic, or of all, the last done first. An unknown topic has none.
     pub fn done_tasks(
         &self,
@@ -631,6 +679,24 @@ impl Core {
         now_ms: i64,
     ) -> Result<(), CoreError> {
         Ok((self.inner).set_setting(key.into(), value.into(), now_ms)?)
+    }
+
+    /// Like `set_setting` for each and then `set_goal`, but as one change: all of it is saved or, if
+    /// one is `Invalid`, nothing is. An hour the days start at among them counts for the goal.
+    pub fn set_settings(
+        &self,
+        values: Vec<SettingChange>,
+        goal: Option<Goal>,
+        now_ms: i64,
+    ) -> Result<SettingsAndGoal, CoreError> {
+        let values = (values.into_iter())
+            .map(|change| (change.key.into(), change.value.into()))
+            .collect();
+        let (settings, goal) = (self.inner).set_settings(values, goal.map(Into::into), now_ms)?;
+        Ok(SettingsAndGoal {
+            settings: settings.into(),
+            goal: goal.into(),
+        })
     }
 
     /// Changes with `Rewards`, and `achievements` with `Sessions`, `Goals` and `Settings` too.

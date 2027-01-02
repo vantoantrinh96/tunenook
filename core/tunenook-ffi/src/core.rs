@@ -138,7 +138,9 @@ impl core::ChangeListener for Listener {
 }
 
 /// One open store and the focus timer. Any thread may call it. A call waits while another thread
-/// writes, and about five seconds at most, then failing with `Busy`, while another process does.
+/// writes. While another process does, a command that writes fails as `Busy` after a quarter of a second
+/// and has changed nothing. Who can wait longer, which the main thread can't, calls it again after a
+/// pause: that lets other threads in, where a longer wait in here would keep them out.
 #[derive(uniffi::Object)]
 pub struct Core {
     pub(crate) inner: core::Core,

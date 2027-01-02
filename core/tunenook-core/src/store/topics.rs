@@ -23,11 +23,7 @@ pub struct TopicRow {
 impl Core {
     /// Every topic, the oldest first.
     pub fn topics(&self) -> Result<Vec<TopicRow>, CoreError> {
-        self.read(|c| {
-            let mut statement = c.prepare_cached(&select_topics("TRUE"))?;
-            let rows = statement.query_map([], topic_row)?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })
+        self.read(all)
     }
 
     pub fn add_topic(
@@ -185,6 +181,13 @@ fn tombstone_topic(
     )?
     .execute(params![id, merged_into, now_ms, device_id])?;
     Ok(())
+}
+
+/// Every topic, the oldest first.
+pub(super) fn all(c: &Connection) -> Result<Vec<TopicRow>, CoreError> {
+    let mut statement = c.prepare_cached(&select_topics("TRUE"))?;
+    let rows = statement.query_map([], topic_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 fn select_topics(filter: &str) -> String {

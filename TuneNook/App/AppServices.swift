@@ -4,7 +4,7 @@ import SwiftData
 /// Everything that runs once the app has its data, wired together.
 @MainActor
 final class AppServices {
-    /// Still behind the MCP tools and sync, until Task 16.
+    /// Still behind sync, until Task 16.
     let container: ModelContainer
     let settings: SettingsStore
     let tasks: TaskStore
@@ -34,7 +34,7 @@ final class AppServices {
         notifications: NotificationService, updater: UpdaterController
     ) {
         let localeObserver = CoreLocaleObserver(store: store)
-        // For rows from before 0.9, which the MCP tools and sync still read.
+        // For rows from before 0.9, which sync still reads.
         _ = try? SyncIDBackfill.run(in: container.mainContext)
         let wakeGuard = WakeGuard()
         wakeGuard.start()
@@ -45,7 +45,7 @@ final class AppServices {
         let radio = RadioPlayer(selectedID: settings.selectedStationID, onSelect: { [weak settings] in
             settings?.saveStation($0) ?? false
         })
-        // Only for the MCP tools and sync, until Tasks 14 and 15: they still read and write the old defaults.
+        // Only for sync, until Task 15: it still reads and writes the old defaults.
         let goalStore = GoalStore(defaults: defaults)
         let rewards = RewardStore(defaults: defaults)
         let youTubePlayer = YouTubeMusicPlayer()
@@ -87,14 +87,7 @@ final class AppServices {
         nowPlaying.start()
         updater.follow(engine)
         let hotKeys = HotKeyCenter { [weak engine] in engine?.toggle() }
-        let mcpTools = TuneNookTools(
-            context: container.mainContext,
-            defaults: defaults,
-            goalStore: goalStore,
-            stations: RadioStation.bundled(),
-            isBusy: { [weak engine] task in engine?.isTaskLocked == true && engine?.currentTaskID == task.syncID },
-            deselect: { [weak engine] task in if engine?.currentTaskID == task.syncID { engine?.setCurrentTask(nil) } }
-        )
+        let mcpTools = TuneNookTools(store: store, stations: RadioStation.bundled())
         let mcpServer = MCPServerController(tools: mcpTools)
         Task { await mcpServer.startIfEnabled() }
 

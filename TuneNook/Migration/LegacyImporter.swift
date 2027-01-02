@@ -76,7 +76,7 @@ enum LegacyImporter {
         }
         // Reading takes a while, and an earlier version started meanwhile may have changed what was read.
         guard !isAnotherRunning() else { throw ImportProblem.otherInstance }
-        return try store.importLegacy(data)
+        return try store.waiting { store throws(CoreStoreError) in try store.importLegacy(data) }
     }
 
     /// Nil only if there is no such file. One that can't be read now may be readable later, while an import

@@ -23,7 +23,7 @@ enum MCPServerFactory {
     private static func run(_ params: CallTool.Parameters, on tools: TuneNookTools) async -> CallTool.Result {
         do {
             let arguments = try JSONEncoder().encode(params.arguments ?? [:])
-            let output = try await MainActor.run { try tools.call(params.name, arguments: arguments) }
+            let output = try await tools.run(params.name, arguments: arguments)
             return CallTool.Result(content: [text(String(decoding: output, as: UTF8.self))], isError: false)
         } catch let error as ToolError {
             return CallTool.Result(content: [text(error.message)], isError: true)

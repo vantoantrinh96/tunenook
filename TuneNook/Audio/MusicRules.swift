@@ -23,21 +23,6 @@ struct MusicRules: Equatable, Sendable {
     var breakStationID: String?
 
     static let breakVolume: Float = CoreBindings.breakVolume()
-
-    /// Where the version before the core keeps them. Only the MCP tools still do, until Task 14.
-    enum Key {
-        static let breakAction = "music.breakAction"
-        static let breakStationID = "music.breakStationID"
-    }
-
-    static func load(from defaults: UserDefaults) -> MusicRules {
-        var rules = MusicRules()
-        if let raw = defaults.string(forKey: Key.breakAction), let action = BreakAction(rawValue: raw) {
-            rules.breakAction = action
-        }
-        rules.breakStationID = defaults.string(forKey: Key.breakStationID)
-        return rules
-    }
 }
 
 /// Where the timer is, as far as music is concerned.

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import TuneNook
 
-@Suite struct TaskGroupsTests {
+@Suite struct TaskBoardTests {
     private var calendar: Calendar {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(identifier: "UTC")!
@@ -16,24 +16,13 @@ import Testing
     private var now: Date { date(2026, 11, 25, 15) }
     private var afterMidnight: Date { date(2026, 11, 26, 0, 1) }
 
-    /// The same task in the core, and as the MCP tools still have it, which have to agree.
-    private struct Both {
+    /// A task in the core, as it is at some time.
+    private struct Row {
         let store: CoreStore
         let id: UUID
-        let old: TodoTask
-        let calendar: Calendar
 
-        func bucket(now: Date, sourceLocation: SourceLocation = #_sourceLocation) throws -> TaskBucket? {
-            let row = try #require(try store.task(id, now: now))
-            #expect(row.bucket == old.bucket(now: now, calendar: calendar), sourceLocation: sourceLocation)
-            return row.bucket
-        }
-
-        func isLocked(now: Date, sourceLocation: SourceLocation = #_sourceLocation) throws -> Bool {
-            let row = try #require(try store.task(id, now: now))
-            #expect(row.isLocked == old.isLocked(now: now, calendar: calendar), sourceLocation: sourceLocation)
-            return row.isLocked
-        }
+        func bucket(now: Date) throws -> TaskBucket? { try #require(try store.task(id, now: now)).bucket }
+        func isLocked(now: Date) throws -> Bool { try #require(try store.task(id, now: now)).isLocked }
     }
 
     private let temporary: TemporaryStore
@@ -48,16 +37,12 @@ import Testing
     @discardableResult
     private func task(
         _ title: String = "T", due: Date?, done: Bool = false, created: Date? = nil, completed: Date? = nil
-    ) throws -> Both {
+    ) throws -> Row {
         let store = temporary.store
         let created = created ?? date(2026, 11, 1)
-        let old = TodoTask(title: title, deadline: due, createdAt: created)
         let item = try store.addTask(title: title, estimatedSessions: 1, topicID: topic, deadline: due, now: created)
-        if done {
-            old.setDone(true, at: completed ?? now)
-            _ = try store.setTaskDone(item.id, true, now: completed ?? now)
-        }
-        return Both(store: store, id: item.id, old: old, calendar: calendar)
+        if done { _ = try store.setTaskDone(item.id, true, now: completed ?? now) }
+        return Row(store: store, id: item.id)
     }
 
     @Test func bucketsByDeadlineDay() throws {

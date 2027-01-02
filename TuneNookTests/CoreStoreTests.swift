@@ -204,6 +204,31 @@ struct CoreStoreTests {
         #expect(moved.estimatedSessions == 2)
     }
 
+    @Test func severalSettingsAreOneChangeOrNone() throws {
+        let notices = OSAllocatedUnfairLock(initialState: 0)
+        let temporary = try TemporaryStore(
+            now: clock.now, hooks: CoreStore.Hooks(didChange: { notices.withLock { $0 += 1 } }))
+        let store = temporary.store
+        let goal = DailyGoal(kind: .sessions, target: 3)
+        #expect(throws: CoreStoreError.self) {
+            try store.setSettings(
+                [.focusMinutes: .int(50), .pauseOnLock: .bool(false), .idleMinutes: .int(3)], goal: goal, now: clock.now)
+        }
+        #expect(try store.settings().focusMinutes == 25)
+        #expect(try store.settings().pauseOnLock)
+        #expect(try store.goal() == .default)
+        #expect(notices.withLock { $0 } == 0)
+
+        try store.setSettings(
+            [.focusMinutes: .int(50), .pauseOnLock: .bool(false), .breakStationId: .string("lofi")], goal: goal,
+            now: clock.now)
+        #expect(try store.settings().focusMinutes == 50)
+        #expect(try !store.settings().pauseOnLock)
+        #expect(try store.settings().breakStationID == "lofi")
+        #expect(try store.goal() == goal)
+        #expect(notices.withLock { $0 } == 1)
+    }
+
     @Test func aTimerCommandSavesItsSession() throws {
         let task = try addTask()
         let start = clock.now

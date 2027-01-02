@@ -103,21 +103,22 @@ struct UpdateSettingsArgs: Decodable {
 }
 
 extension TuneNookTools {
-    func getSettings() -> SettingsDTO {
-        let timer = TimerSettings.load(from: defaults)
-        let music = MusicRules.load(from: defaults)
-        let away = AwayPolicy.load(from: defaults)
-        let level = defaults.string(forKey: CelebrationLevel.key).flatMap(CelebrationLevel.init) ?? .milestones
-        let goal = goalStore.current
-        return SettingsDTO(
-            focusMinutes: timer.focusMinutes, shortBreakMinutes: timer.shortBreakMinutes,
-            longBreakMinutes: timer.longBreakMinutes, longBreakInterval: timer.longBreakInterval,
-            autoStartBreaks: timer.autoStartBreaks, autoStartFocus: timer.autoStartFocus,
+    func getSettings() throws -> SettingsDTO {
+        settingsDTO(try store.settings(), goal: try store.goal())
+    }
+
+    private func settingsDTO(_ settings: SyncedSettings, goal: DailyGoal) -> SettingsDTO {
+        SettingsDTO(
+            focusMinutes: settings.focusMinutes, shortBreakMinutes: settings.shortBreakMinutes,
+            longBreakMinutes: settings.longBreakMinutes,
+            // As the timer takes it: an import may bring any number.
+            longBreakInterval: max(1, settings.longBreakInterval),
+            autoStartBreaks: settings.autoStartBreaks, autoStartFocus: settings.autoStartFocus,
             dailyGoal: GoalDTO(kind: goal.kind.rawValue, target: goal.target),
-            dayStartHour: goalStore.dayStartHour,
-            breakMusic: music.breakAction.rawValue, breakStationId: music.breakStationID,
-            celebrations: level.rawValue,
-            pauseOnLock: away.pauseOnLock, idlePauseMinutes: away.idleMinutes,
+            dayStartHour: settings.dayStartHour,
+            breakMusic: settings.breakAction.rawValue, breakStationId: settings.breakStationID,
+            celebrations: settings.celebrationLevel.rawValue,
+            pauseOnLock: settings.pauseOnLock, idlePauseMinutes: settings.idleMinutes,
             allowed: AllowedDTO(
                 dailyGoalKind: DailyGoal.Kind.allCases.map(\.rawValue),
                 breakMusic: MusicRules.BreakAction.allCases.map(\.rawValue),
@@ -187,29 +188,29 @@ extension TuneNookTools {
             idle = value
         }
 
-        let touched = focus != nil || short != nil || long != nil || interval != nil
-            || args.autoStartBreaks != nil || args.autoStartFocus != nil || goal != nil
-            || action != nil || level != nil || args.pauseOnLock != nil || idle != nil
-        var stationTouched = false
-        if case .keep = args.breakStation {} else { stationTouched = true }
-        guard touched || stationTouched else { throw ToolError("Nothing to change.") }
-
-        if let focus { defaults.set(focus, forKey: TimerSettings.Key.focusMinutes) }
-        if let short { defaults.set(short, forKey: TimerSettings.Key.shortBreakMinutes) }
-        if let long { defaults.set(long, forKey: TimerSettings.Key.longBreakMinutes) }
-        if let interval { defaults.set(interval, forKey: TimerSettings.Key.longBreakInterval) }
-        if let value = args.autoStartBreaks { defaults.set(value, forKey: TimerSettings.Key.autoStartBreaks) }
-        if let value = args.autoStartFocus { defaults.set(value, forKey: TimerSettings.Key.autoStartFocus) }
-        if let goal { goalStore.setGoal(goal, now: now()) }
-        if let action { defaults.set(action.rawValue, forKey: MusicRules.Key.breakAction) }
+        var changes: [SettingKey: SyncValue] = [:]
+        changes[.focusMinutes] = focus.map { .int($0) }
+        changes[.shortBreakMinutes] = short.map { .int($0) }
+        changes[.longBreakMinutes] = long.map { .int($0) }
+        changes[.longBreakInterval] = interval.map { .int($0) }
+        changes[.autoStartBreaks] = args.autoStartBreaks.map { .bool($0) }
+        changes[.autoStartFocus] = args.autoStartFocus.map { .bool($0) }
+        changes[.breakAction] = action.map { .string($0.rawValue) }
         switch args.breakStation {
         case .keep: break
-        case .clear: defaults.removeObject(forKey: MusicRules.Key.breakStationID)
-        case .set(let id): defaults.set(id, forKey: MusicRules.Key.breakStationID)
+        case .clear: changes[.breakStationId] = .null
+        case .set(let id): changes[.breakStationId] = .string(id)
         }
-        if let level { defaults.set(level.rawValue, forKey: CelebrationLevel.key) }
-        if let value = args.pauseOnLock { defaults.set(value, forKey: AwayPolicy.Key.pauseOnLock) }
-        if let idle { defaults.set(idle, forKey: AwayPolicy.Key.idleMinutes) }
-        return getSettings()
+        changes[.celebrationLevel] = level.map { .string($0.rawValue) }
+        changes[.pauseOnLock] = args.pauseOnLock.map { .bool($0) }
+        changes[.idleMinutes] = idle.map { .int($0) }
+        guard !changes.isEmpty || goal != nil else { throw ToolError("Nothing to change.") }
+
+        let now = self.now()
+        // Answers with what the store returns: once the change is saved, nothing may fail any more.
+        let saved = try write { store throws(CoreStoreError) in
+            try store.setSettings(changes, goal: goal, now: now)
+        }
+        return settingsDTO(saved.settings, goal: saved.goal)
     }
 }

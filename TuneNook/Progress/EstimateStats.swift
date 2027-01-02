@@ -1,5 +1,11 @@
 import Foundation
 
+/// The parts of a focus session that statistics need, free of SwiftData.
+struct SessionSnapshot: Sendable {
+    let endedAt: Date
+    let duration: TimeInterval
+}
+
 /// A finished task's estimate and what it really took, free of SwiftData.
 /// `Group` identifies the task's topic, so tests can use plain strings.
 struct EstimateSample<Group: Hashable & Sendable>: Sendable {

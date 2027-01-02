@@ -14,18 +14,6 @@ struct FocusCalendar: Sendable {
         calendar.date(byAdding: .day, value: days, to: day) ?? day
     }
 
-    /// Inclusive range of days. Empty when `start` is after `end`.
-    func days(from start: Date, through end: Date) -> [Date] {
-        var result: [Date] = []
-        var day = self.day(for: start)
-        let last = self.day(for: end)
-        while day <= last {
-            result.append(day)
-            day = adding(days: 1, to: day)
-        }
-        return result
-    }
-
     func daysBetween(_ start: Date, _ end: Date) -> Int {
         calendar.dateComponents([.day], from: day(for: start), to: day(for: end)).day ?? 0
     }

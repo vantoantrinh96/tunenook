@@ -23,14 +23,4 @@ final class TodoTask {
         self.deadline = deadline
         self.createdAt = createdAt
     }
-
-    /// Completed focus sessions spent on this task.
-    var actualSessions: Int {
-        sessions.filter { $0.kind == .focus && $0.completed }.count
-    }
-
-    func setDone(_ done: Bool, at date: Date = .now) {
-        isDone = done
-        completedAt = done ? date : nil
-    }
 }

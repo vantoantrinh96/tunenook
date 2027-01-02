@@ -51,9 +51,6 @@ enum CelebrationLevel: String, CaseIterable, Sendable {
     case milestones
     case everySession
 
-    /// Where the version before the core keeps it. Only the MCP tools still do, until Task 14.
-    static let key = "celebrations.level"
-
     func allows(_ celebration: Celebration) -> Bool {
         levelAllows(level: core, celebration: celebration.core)
     }

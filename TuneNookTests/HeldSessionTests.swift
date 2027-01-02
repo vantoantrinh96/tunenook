@@ -28,7 +28,7 @@ struct HeldSessionTests {
         try other.lock()
         let begin = ContinuousClock.now
         engine.tick()
-        // Not the five seconds the store waits otherwise, with room for a slow machine.
+        // A quarter of a second, with room for a slow machine.
         #expect(ContinuousClock.now - begin < .seconds(2))
         #expect(engine.failure == TimerFailure(step: .phaseEnd, error: .busy))
         #expect(engine.isHoldingSession && engine.isActive)

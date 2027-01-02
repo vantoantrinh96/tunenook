@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::calendar;
 use super::days::{self, Rules};
-use crate::core::{CelebrationEvent, Core, FollowUp, Write};
+use crate::core::{CelebrationEvent, Core, FollowUp, Write, together};
 use crate::error::CoreError;
 use crate::rewards::{self, AchievementProgress, RewardSnapshot};
 use crate::store::goals::{Goal, GoalKind};
@@ -351,25 +351,23 @@ pub(crate) fn follow_up(
 impl Core {
     /// Changes with `Area::Sessions`, `Area::Goals` and `Area::Settings`, and with the day.
     pub fn progress(&self, now_ms: i64) -> Result<Progress, CoreError> {
+        self.read_stats(now_ms, |c, rules| progress(c, rules, now_ms))
+    }
+
+    /// `progress` and the `heatmap` of the last `days` days up to today, as of one moment. `Invalid` for
+    /// more than 400 days; none counts as one.
+    pub fn progress_with_days(
+        &self,
+        days: u32,
+        now_ms: i64,
+    ) -> Result<(Progress, Vec<DayCell>), CoreError> {
         self.read_stats(now_ms, |c, rules| {
-            let today = Today::read(c, rules, now_ms)?;
-            let mut last_seven_days_seconds = 0.0;
-            // From today back, as the order decides how the sum is rounded.
-            for back in 0..7 {
-                let day = calendar::add_days(today.day, -back, &rules.locale);
-                last_seven_days_seconds += total_on(c, day)?.seconds;
-            }
-            Ok(Progress {
-                today_ms: today.day,
-                today_seconds: today.total.seconds,
-                today_sessions: today.total.sessions,
-                goal: today.goal,
-                today_met: today.met,
-                streak_current: today.streak.current,
-                streak_longest: today.streak.longest,
-                freezes_available: today.streak.freezes,
-                last_seven_days_seconds,
-                achievements: today.achievements(c)?,
+            together(c, |c| {
+                let progress = progress(c, rules, now_ms)?;
+                let back = i64::from(days.saturating_sub(1));
+                let first = calendar::add_days(progress.today_ms, -back, &rules.locale);
+                let cells = cells(c, rules, first, progress.today_ms, now_ms)?;
+                Ok((progress, cells))
             })
         })
     }
@@ -382,47 +380,82 @@ impl Core {
         to_day_ms: i64,
         now_ms: i64,
     ) -> Result<Vec<DayCell>, CoreError> {
-        let invalid = |reason: &str| CoreError::Invalid {
-            reason: reason.to_owned(),
-        };
         if from_day_ms > to_day_ms {
             return Err(invalid("the first day is after the last one"));
         }
         self.read_stats(now_ms, |c, rules| {
             let first = rules.locale.start_of_day(from_day_ms);
             let last = rules.locale.start_of_day(to_day_ms);
-            let mut days = Vec::new();
-            let mut day = first;
-            while day <= last {
-                if days.len() == MAX_CELLS {
-                    return Err(invalid("more than 400 days"));
-                }
-                days.push(day);
-                let next = calendar::next_day(day, &rules.locale);
-                if next <= day {
-                    break;
-                }
-                day = next;
-            }
-            let totals: BTreeMap<i64, DayTotal> =
-                days::totals(c, first, last)?.into_iter().collect();
-            let frozen = frozen_days(c, rules, now_ms, first, last)?;
-            Ok(days
-                .into_iter()
-                .map(|day| {
-                    let total = totals.get(&day).copied().unwrap_or_default();
-                    let goal = rules.goals.on(day);
-                    DayCell {
-                        day_ms: day,
-                        seconds: total.seconds,
-                        sessions: total.sessions,
-                        level: level(goal, total),
-                        met: is_met(goal, total),
-                        frozen: frozen.contains(&day),
-                    }
-                })
-                .collect())
+            cells(c, rules, first, last, now_ms)
         })
+    }
+}
+
+fn progress(c: &Connection, rules: &Rules, now_ms: i64) -> Result<Progress, CoreError> {
+    let today = Today::read(c, rules, now_ms)?;
+    let mut last_seven_days_seconds = 0.0;
+    // From today back, as the order decides how the sum is rounded.
+    for back in 0..7 {
+        let day = calendar::add_days(today.day, -back, &rules.locale);
+        last_seven_days_seconds += total_on(c, day)?.seconds;
+    }
+    Ok(Progress {
+        today_ms: today.day,
+        today_seconds: today.total.seconds,
+        today_sessions: today.total.sessions,
+        goal: today.goal,
+        today_met: today.met,
+        streak_current: today.streak.current,
+        streak_longest: today.streak.longest,
+        freezes_available: today.streak.freezes,
+        last_seven_days_seconds,
+        achievements: today.achievements(c)?,
+    })
+}
+
+/// Every day from `first` to `last`, which are starts of days.
+fn cells(
+    c: &Connection,
+    rules: &Rules,
+    first: i64,
+    last: i64,
+    now_ms: i64,
+) -> Result<Vec<DayCell>, CoreError> {
+    let mut days = Vec::new();
+    let mut day = first;
+    while day <= last {
+        if days.len() == MAX_CELLS {
+            return Err(invalid("more than 400 days"));
+        }
+        days.push(day);
+        let next = calendar::next_day(day, &rules.locale);
+        if next <= day {
+            break;
+        }
+        day = next;
+    }
+    let totals: BTreeMap<i64, DayTotal> = days::totals(c, first, last)?.into_iter().collect();
+    let frozen = frozen_days(c, rules, now_ms, first, last)?;
+    Ok(days
+        .into_iter()
+        .map(|day| {
+            let total = totals.get(&day).copied().unwrap_or_default();
+            let goal = rules.goals.on(day);
+            DayCell {
+                day_ms: day,
+                seconds: total.seconds,
+                sessions: total.sessions,
+                level: level(goal, total),
+                met: is_met(goal, total),
+                frozen: frozen.contains(&day),
+            }
+        })
+        .collect())
+}
+
+fn invalid(reason: &str) -> CoreError {
+    CoreError::Invalid {
+        reason: reason.to_owned(),
     }
 }
 
@@ -805,6 +838,23 @@ mod tests {
             assert_as_rebuilt(&core, start - 9 * DAY);
             assert_as_rebuilt(&core, now);
         }
+    }
+
+    #[test]
+    fn progress_with_days_is_both() {
+        let place = Place::new();
+        let core = place.open_utc();
+        let now = at("2026-11-25T12:00");
+        insert(&core, [0, 1, 6, 7].map(|back| (now - back * DAY, 3_600.0)));
+        for (days, back) in [(0, 0), (1, 0), (7, 6), (400, 399)] {
+            let both = core.progress_with_days(days, now).unwrap();
+            assert_eq!(both.0, core.progress(now).unwrap());
+            assert_eq!(both.1, core.heatmap(now - back * DAY, now, now).unwrap());
+        }
+        assert!(matches!(
+            core.progress_with_days(401, now),
+            Err(CoreError::Invalid { .. })
+        ));
     }
 
     #[test]

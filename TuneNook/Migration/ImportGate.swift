@@ -25,6 +25,7 @@ enum ImportGate {
             path: path, deviceID: defaults.deviceID ?? UUID().uuidString, locale: locale, now: now)
     }
 
+    /// Off the main actor: reading the old store takes a while, and this waits while another process writes.
     /// - Parameter temporaryURL: where the old store is copied to.
     /// - Parameter isAnotherRunning: asked last thing before the new store is written to.
     static func run(
@@ -39,7 +40,9 @@ enum ImportGate {
             case .pending: break
             }
             // The store may have been opened before the earlier version had an ID, and its import failed.
-            if let old = defaults.deviceID, old != store.deviceID { try store.adoptDeviceID(old) }
+            if let old = defaults.deviceID, old != store.deviceID {
+                try store.waiting { store throws(CoreStoreError) in try store.adoptDeviceID(old) }
+            }
             // An empty new store says nothing about the old one: that is also what a failed import leaves.
             if try !LegacyStore.exists(at: oldStoreURL) {
                 guard try !LegacyStore.hasLog(at: oldStoreURL) else { throw ImportProblem.damaged }
@@ -47,7 +50,7 @@ enum ImportGate {
             }
             guard oldFile != nil || defaults.hasData else {
                 guard !isAnotherRunning() else { throw ImportProblem.otherInstance }
-                try store.markFreshInstall(now: now)
+                try store.waiting { store throws(CoreStoreError) in try store.markFreshInstall(now: now) }
                 DiagnosticLog.write(.system, "import: no earlier data")
                 return .ready
             }

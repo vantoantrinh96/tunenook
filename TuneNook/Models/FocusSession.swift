@@ -38,15 +38,6 @@ final class FocusSession {
         self.task = task
     }
 
-    static var completedFocus: Predicate<FocusSession> {
-        let focus = SessionKind.focus.rawValue
-        return #Predicate { $0.completed && $0.kindRaw == focus }
-    }
-
-    var focusedDuration: TimeInterval {
-        activeSeconds > 0 ? activeSeconds : endedAt.timeIntervalSince(startedAt)
-    }
-
     var kind: SessionKind {
         SessionKind(rawValue: kindRaw) ?? .focus
     }

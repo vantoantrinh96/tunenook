@@ -39,6 +39,15 @@ struct TaskBoard: Equatable, Sendable {
     var doneCount = 0
 }
 
+/// The tasks with their topics, as of one moment.
+struct TaskOverview: Equatable, Sendable {
+    var board: TaskBoard
+    /// The last done first. Empty if they were not asked for.
+    var done: [TaskItem]
+    /// Every topic, the oldest first.
+    var topics: [TopicItem]
+}
+
 /// What to change of a task. Nil leaves a field as it is.
 struct TaskChanges: Equatable, Sendable {
     enum Deadline: Equatable, Sendable {
@@ -339,6 +348,14 @@ extension TaskBoard {
         self.init(
             overdue: try board.overdue.map(TaskItem.init), today: try board.today.map(TaskItem.init),
             tomorrow: try board.tomorrow.map(TaskItem.init), doneCount: Int(board.doneCount))
+    }
+}
+
+extension TaskOverview {
+    init(_ list: CoreBindings.TaskList) throws {
+        self.init(
+            board: try TaskBoard(list.board), done: try (list.done ?? []).map(TaskItem.init),
+            topics: try list.topics.map(TopicItem.init))
     }
 }
 

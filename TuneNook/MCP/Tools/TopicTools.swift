@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 
 struct TopicDTO: Encodable {
     let id: String
@@ -36,9 +35,9 @@ struct UpdateTopicArgs: Decodable {
 struct IDArgs: Decodable { var id: String? }
 
 extension TuneNookTools {
-    func topicDTO(_ topic: Topic) -> TopicDTO {
-        TopicDTO(id: EntityID.encode(topic.persistentModelID), name: topic.name, color: topic.colorHex,
-                 openTasks: topic.openTasks.count, doneTasks: topic.doneTasks.count)
+    func topicDTO(_ topic: TopicItem) -> TopicDTO {
+        TopicDTO(id: EntityID.encode(topic.id), name: topic.name, color: topic.colorHex,
+                 openTasks: topic.openTasks, doneTasks: topic.doneTasks)
     }
 
     func requireID(_ id: String?) throws -> String {
@@ -47,45 +46,59 @@ extension TuneNookTools {
     }
 
     func validColor(_ color: String) throws -> String {
-        guard Topic.palette.contains(color) else {
-            throw ToolError("color must be one of: \(Topic.palette.joined(separator: ", ")).")
+        guard TopicPalette.colors.contains(color) else {
+            throw ToolError("color must be one of: \(TopicPalette.colors.joined(separator: ", ")).")
         }
         return color
     }
 
     func listTopics() throws -> TopicList {
-        let topics = try context.fetch(FetchDescriptor<Topic>(sortBy: [SortDescriptor(\.createdAt)]))
-        return TopicList(topics: topics.map(topicDTO))
+        TopicList(topics: try store.topics().map(topicDTO))
     }
 
     func createTopic(_ args: CreateTopicArgs) throws -> TopicDTO {
         guard let name = args.name else { throw ToolError("name is required.") }
         let clean = try cleanName(name, field: "name")
-        let color = try args.color.map(validColor) ?? Topic.palette[0]
-        let topic = Topic(name: clean, colorHex: color, createdAt: now())
-        context.insert(topic)
-        try save()
-        return topicDTO(topic)
+        let color = try args.color.map(validColor) ?? TopicPalette.colors[0]
+        let now = self.now()
+        return topicDTO(try write { store throws(CoreStoreError) in
+            try store.addTopic(name: clean, colorHex: color, now: now)
+        })
     }
 
     func updateTopic(_ args: UpdateTopicArgs) throws -> TopicDTO {
         let topic = try topic(id: requireID(args.id))
         let name = try args.name.map { try cleanName($0, field: "name") }
         let color = try args.color.map(validColor)
-        if let name { topic.name = name }
-        if let color { topic.colorHex = color }
-        try save()
-        return topicDTO(topic)
+        let now = self.now()
+        return topicDTO(try write(orMissing: Self.noTopic) { store throws(CoreStoreError) in
+            try store.updateTopic(topic.id, name: name, colorHex: color, now: now)
+        })
     }
 
     func deleteTopic(_ args: IDArgs) throws -> Deleted {
         let topic = try topic(id: requireID(args.id))
-        let tasks = topic.tasks
-        if tasks.contains(where: isBusy) { throw Self.busyError }
-        tasks.forEach(deselect)
-        context.delete(topic)
-        try save()
+        let now = self.now()
+        try delete(orMissing: Self.noTopic) { store throws(CoreStoreError) in
+            try store.deleteTopic(topic.id, now: now)
+        }
         return Deleted()
+    }
+
+    /// Runs a command that deletes. The store refuses it while a focus session is on one of the tasks, and
+    /// otherwise takes them off the timer itself. Waits like `write`.
+    func delete(
+        orMissing missing: ToolError, _ command: (CoreStore) throws(CoreStoreError) -> Void
+    ) throws(ToolError) {
+        do {
+            try store.waiting(command)
+        } catch {
+            throw switch error {
+            case .taskInUse: Self.busyError
+            case .notFound: missing
+            default: Self.notSaved(error)
+            }
+        }
     }
 
     static let busyError = ToolError("A focus session is running on this task. Stop it in TuneNook first.")

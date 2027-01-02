@@ -533,20 +533,10 @@ mod tests {
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
         let begin = std::time::Instant::now();
         assert_eq!(f.core.timer_tick(START + FOCUS), Err(CoreError::Busy));
-        // Far less than the five seconds other commands wait, with room for a slow machine.
+        // A quarter of a second, with room for a slow machine.
         assert!(begin.elapsed() < std::time::Duration::from_secs(2));
-        // Those still do, whether the session could be saved or not.
-        let patience = || {
-            f.core
-                .read(|c| {
-                    Ok(c.pragma_query_value(None, "busy_timeout", |row| row.get::<_, i64>(0))?)
-                })
-                .unwrap()
-        };
-        assert_eq!(patience(), 5_000);
         other.execute_batch("ROLLBACK").unwrap();
         f.core.timer_tick(START + FOCUS + 1).unwrap();
-        assert_eq!(patience(), 5_000);
         assert_eq!(f.sessions().len(), 1);
     }
 

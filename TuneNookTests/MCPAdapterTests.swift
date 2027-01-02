@@ -1,22 +1,17 @@
 import Foundation
 import MCP
-import SwiftData
+import os
 import Testing
 @testable import TuneNook
 
 @MainActor
 struct MCPAdapterTests {
-    let container: ModelContainer
+    let temporary: TemporaryStore
     let tools: TuneNookTools
 
     init() throws {
-        container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
-            configurations: .init(isStoredInMemoryOnly: true))
-        let defaults = TestDefaults.make()
-        tools = TuneNookTools(
-            context: container.mainContext, defaults: defaults, goalStore: GoalStore(defaults: defaults),
-            stations: [], isBusy: { _ in false }, deselect: { _ in })
+        temporary = try TemporaryStore(now: .now)
+        tools = TuneNookTools(store: temporary.store, stations: [])
     }
 
     /// Starts `server` on one end of an in-memory pair and returns a connected, initialized client.
@@ -109,5 +104,67 @@ struct MCPAdapterTests {
         await server.stop()
         await #expect(throws: (any Error).self) { _ = try await connectClient(to: server) }
         await server.stop()
+    }
+
+    /// Keeps the main thread for itself until every tool has answered.
+    @Test func toolsDoNotNeedTheMainThread() throws {
+        let topic = try JSONDecoder().decode(
+            ID.self, from: tools.call("create_topic", arguments: Data(#"{"name":"T"}"#.utf8))).id
+        let today = temporary.store.locale.calendar.dateComponents([.year, .month, .day], from: .now)
+        let deadline = String(format: "%04d-%02d-%02d", today.year!, today.month!, today.day!)
+        let task = try JSONDecoder().decode(ID.self, from: tools.call("create_task", arguments: Data(
+            #"{"title":"A","topic_id":"\#(topic)","deadline":"\#(deadline)"}"#.utf8))).id
+        let calls = [
+            ("list_topics", "{}"), ("create_topic", #"{"name":"X"}"#), ("update_topic", #"{"id":"\#(topic)","name":"Y"}"#),
+            ("create_task", #"{"title":"B","topic_id":"\#(topic)","deadline":"\#(deadline)"}"#),
+            ("update_task", #"{"id":"\#(task)","done":true}"#), ("delete_task", #"{"id":"\#(task)"}"#),
+            ("list_tasks", "{}"), ("get_settings", "{}"), ("update_settings", #"{"focus_minutes":30}"#),
+            ("list_sessions", "{}"), ("get_progress", "{}"), ("delete_topic", #"{"id":"\#(topic)"}"#),
+        ]
+        #expect(Set(calls.map(\.0)) == Set(TuneNookTools.toolNames))
+        let (done, onMain) = (DispatchSemaphore(value: 0), OSAllocatedUnfairLock(initialState: false))
+        let onThread = TuneNookTools(store: temporary.store, stations: [], now: {
+            if pthread_main_np() != 0 { onMain.withLock { $0 = true } }
+            return Date()
+        })
+        _ = Task.detached {
+            for (name, arguments) in calls { _ = try await onThread.run(name, arguments: Data(arguments.utf8)) }
+            done.signal()
+        }
+        #expect(done.wait(timeout: .now() + 20) == .success)
+        #expect(!onMain.withLock { $0 })
+        #expect(try temporary.store.topics().map(\.name) == ["X"])
+    }
+
+    private struct ID: Decodable { let id: String }
+
+    /// Tools that wait for another process to finish writing don't keep the timer waiting, which ticks on the
+    /// main actor.
+    @Test func toolsWaitingForTheStoreLetTheTimerTick() async throws {
+        let store = temporary.store
+        _ = try store.timerStart(now: .now)
+        let other = try OtherConnection(to: temporary.url)
+        try other.lock()
+        let answered = OSAllocatedUnfairLock(initialState: 0)
+        let waiting = ["A", "B", "C"].map { [tools] name in
+            Task.detached {
+                defer { answered.withLock { $0 += 1 } }
+                return try await tools.run("create_topic", arguments: Data(#"{"name":"\#(name)"}"#.utf8))
+            }
+        }
+        let start = ContinuousClock.now
+        var longest = Duration.zero
+        while ContinuousClock.now - start < .seconds(2.5) {
+            let tick = ContinuousClock.now
+            _ = try store.timerTick(now: .now)
+            longest = max(longest, ContinuousClock.now - tick)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // One try of a tool, a quarter of a second, with room for a slow machine.
+        #expect(longest < .milliseconds(600))
+        #expect(answered.withLock { $0 } == 0)
+        try other.unlock()
+        for tool in waiting { _ = try await tool.value }
+        #expect(Set(try store.topics().map(\.name)) == ["A", "B", "C"])
     }
 }

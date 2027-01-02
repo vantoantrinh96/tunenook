@@ -1,0 +1,7 @@
+{
+  "now": "2026-11-25T15:00:00-05:00",
+  "has_data": true,
+  "steps": [
+    {"tool":"list_topics", "arguments":{}, "result":{"topics":[{"color":"#123456","done_tasks":1,"id":"<topic:Old color>","name":"Old color","open_tasks":0},{"color":"#E5533D","done_tasks":6,"id":"<topic:Work>","name":"Work","open_tasks":5},{"color":"#43AA8B","done_tasks":1,"id":"<topic:Home / \"garden\">","name":"Home / \"garden\"","open_tasks":2},{"color":"#8E6FD8","done_tasks":1,"id":"<topic:Étude 🎹>","name":"Étude 🎹","open_tasks":1},{"color":"#8A8F98","done_tasks":0,"id":"<topic:Empty>","name":"Empty","open_tasks":0}]}}
+  ]
+}

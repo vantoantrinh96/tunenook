@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>away.idleMinutes</key>
+	<integer>5</integer>
+	<key>away.pauseOnLock</key>
+	<false/>
+	<key>celebrations.level</key>
+	<string>everySession</string>
+	<key>goals.dayStartHour</key>
+	<integer>4</integer>
+	<key>goals.history</key>
+	<data>
+	eyJlbnRyaWVzIjpbeyJnb2FsIjp7ImtpbmQiOiJtaW51dGVzIiwidGFyZ2V0Ijo2MH0s
+	ImVmZmVjdGl2ZUZyb20iOjgwOTkyODAwMH0seyJnb2FsIjp7ImtpbmQiOiJzZXNzaW9u
+	cyIsInRhcmdldCI6Mn0sImVmZmVjdGl2ZUZyb20iOjgxMzcyOTYwMH0seyJnb2FsIjp7
+	ImtpbmQiOiJtaW51dGVzIiwidGFyZ2V0Ijo0NX0sImVmZmVjdGl2ZUZyb20iOjgxNTg5
+	MzIwMH0seyJnb2FsIjp7ImtpbmQiOiJzZXNzaW9ucyIsInRhcmdldCI6M30sImVmZmVj
+	dGl2ZUZyb20iOjgxNzE4OTIwMH1dfQ==
+	</data>
+	<key>music.breakAction</key>
+	<string>switchStation</string>
+	<key>music.breakStationID</key>
+	<string>beta</string>
+	<key>timer.autoStartBreaks</key>
+	<false/>
+	<key>timer.autoStartFocus</key>
+	<true/>
+	<key>timer.focusMinutes</key>
+	<integer>50</integer>
+	<key>timer.longBreakInterval</key>
+	<integer>3</integer>
+	<key>timer.longBreakMinutes</key>
+	<integer>20</integer>
+	<key>timer.shortBreakMinutes</key>
+	<integer>10</integer>
+</dict>
+</plist>
