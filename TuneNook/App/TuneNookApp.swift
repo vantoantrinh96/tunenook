@@ -59,6 +59,7 @@ struct TuneNookApp: App {
                     .background(DockIconWhileOpen())
                     .environment(app.navigation)
                     .environment(app.engine)
+                    .environment(app.settings)
                     .environment(app.radio)
                     .environment(app.musicSources)
                     .environment(app.youTubeAccount)

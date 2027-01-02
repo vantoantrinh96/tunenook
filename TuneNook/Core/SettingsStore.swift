@@ -32,7 +32,7 @@ final class SettingsStore {
     private(set) var goal = DailyGoal.default
     private(set) var rewardState = RewardState()
 
-    /// The last change from a control that could not be saved, for the settings window to show.
+    /// The last change from a control that could not be saved, for the settings and the main window to show.
     var failure: CommandFailure?
 
     /// Goes up when the store refuses a change from a control, which has to show the old value again.
@@ -113,22 +113,22 @@ final class SettingsStore {
         refreshRewards()
     }
 
-    /// Saves the station picked for the radio.
-    /// - Returns: whether the store took it.
+    /// Saves the station picked for the radio. If that fails, `failure` says so.
+    /// - Returns: whether the store has it.
     func saveStation(_ id: String) -> Bool {
-        do {
-            try set(.selectedStationID, to: id)
-            return true
-        } catch {
-            DiagnosticLog.write(.system, "store: could not save the station: \(error)")
-            return false
-        }
+        // One from another Mac is there already, and nobody here picked it, so a store in use is no failure.
+        if (try? store.settings())?.selectedStationID == id { return true }
+        return attempt("Couldn't save the station") { try set(.selectedStationID, to: id) }
     }
 
     /// Runs a change a control asks for. If it fails, `failure` says so and the control shows the old value.
-    func attempt(_ title: String, _ change: () throws -> Void) {
+    /// - Returns: whether it succeeded.
+    @discardableResult
+    func attempt(_ title: String, _ change: () throws -> Void) -> Bool {
         let failure = Binding(get: { self.failure }, set: { self.failure = $0 })
-        if !failure.attempt(title, change) { refusals += 1 }
+        let isDone = failure.attempt(title, change)
+        if !isDone { refusals += 1 }
+        return isDone
     }
 
     // MARK: Private
