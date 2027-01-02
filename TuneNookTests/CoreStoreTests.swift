@@ -116,7 +116,7 @@ struct CoreStoreTests {
 
     @Test func observersDoNotKeepTheStore() throws {
         var temporary: TemporaryStore? = try TemporaryStore(now: clock.now)
-        weak let store = temporary?.store
+        weak var store = temporary?.store
         weak var facade: TaskStore?
         do {
             let tasks = TaskStore(store: temporary!.store)
