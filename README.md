@@ -70,20 +70,22 @@ Topics, tasks, sessions, goals, synced settings and unlocked icons are in `tunen
 Versions up to 0.17 kept their data in `default.store`. The first launch of a newer version copies it over once and leaves the old files as they were, as a backup:
 
 - Going back to an old version shows the data as it was before the update, as long as the old files are there. What you changed since is not in it.
-- Updating again after that does not import again: you are back to the data of the newer version, without what you did in the old one.
+- Updating again after that does not import again: you are back to the data of the newer version, without what you did in the old one. With sync on, those changes can still come back through your other Macs, if the old version sent them there.
 
-You can leave the old files where they are. If you want them gone, quit TuneNook and delete **all four, in this order**:
+You can leave the old files where they are. If you want them gone, quit TuneNook and delete **all of these that are there, in this order**:
 
 1. `TuneNook/sync-baseline.json`
 2. `default.store`
 3. `default.store-wal`
 4. `default.store-shm`
 
+`sync-baseline.json` is only there if you have used sync, and the last two may be missing.
+
 > [!WARNING]
 > - **Never delete the `default.store` files and keep `sync-baseline.json`.** An old version started later would take everything missing for deleted and, with sync on, delete it on your other Macs too.
 > - **Never delete them before the newer version has been opened once and shows your data.** Without them it takes over only your settings, goals and unlocked icons, says nothing, and never tries again.
 
-With all four gone, an old version starts without topics, tasks and sessions.
+With all of them gone, an old version starts without topics, tasks and sessions.
 
 ## Roadmap
 
@@ -100,7 +102,7 @@ With all four gone, an old version starts without topics, tasks and sessions.
 
 ## Development
 
-Requirements: a Mac with Apple silicon (Intel is not supported), macOS 14+, Xcode 16.3+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and Rust through [rustup](https://rustup.rs), which installs the toolchain pinned in `core/rust-toolchain.toml` by itself. SQLite is compiled in, and the versions of all Rust libraries are pinned in `core/Cargo.lock`.
+Requirements: a Mac with Apple silicon (Intel is not supported), macOS 14+, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and Rust through [rustup](https://rustup.rs), which installs the toolchain pinned in `core/rust-toolchain.toml` by itself. It is built and tested with Xcode 27.3; CI uses the default Xcode of GitHub's `macos-15` runner. SQLite is compiled in, and the versions of all Rust libraries are pinned in `core/Cargo.lock`.
 
 ```sh
 scripts/build-core.sh       # builds the Rust core and its Swift bindings into core/generated
@@ -134,7 +136,7 @@ cargo bench -p tunenook-core --features testkit
 
 That test allows five times each budget, for CI's shared machines. Before a release, run it with `STRICT_BUDGETS=1` in front on an idle Mac with Apple silicon, which holds the medians to the budgets themselves.
 
-After changing `core/Cargo.lock`, the toolchain or a Swift package, build as above and run `scripts/make-acknowledgements.py`. It writes the licenses that Settings → General → Acknowledgements shows, taking those of the Swift packages from `build/SourcePackages`. CI fails if they are out of date.
+After changing `core/Cargo.lock`, the toolchain or a Swift package, build as above and run `scripts/make-acknowledgements.py`. It writes the licenses that Settings → General → Acknowledgements shows, taking those of the Swift packages from `build/SourcePackages`. CI fails if they are out of date. Of the Swift packages that `project.yml` doesn't pin it only checks that they are listed, as their versions can change by themselves.
 
 A build from Xcode or the commands above has the bundle ID of the installed app and **opens your real data**. To work on an empty store, build with an ID of its own, which has its own container and preferences:
 
@@ -143,14 +145,21 @@ xcodebuild -scheme TuneNook -destination 'platform=macOS' -derivedDataPath build
 open build/dev/Build/Products/Debug/TuneNook.app
 ```
 
+Only the store and the preferences are its own, so take care:
+
+> [!WARNING]
+> - **Don't choose your real sync folder in the dev app.** Its test data would be merged into your real Macs. Use a folder of its own.
+> - Both apps use MCP port 47821 unless you change it. While one has it the other can't start its server, and agents reach whichever came first.
+> - The updater works in a dev build too and could replace it with the released app. Turn off **Check for updates automatically** in its Settings → General, and don't install an update it offers.
+
 To empty it again, quit that app and run:
 
 ```sh
-rm -f ~/Library/Containers/io.github.vantoantrinh96.tunenook.dev/Data/Library/Application\ Support/{tunenook.sqlite,default.store}{,-wal,-shm}
+rm -f ~/Library/Containers/io.github.vantoantrinh96.tunenook.dev/Data/Library/Application\ Support/{{tunenook.sqlite,default.store}{,-wal,-shm},TuneNook/sync-baseline.json}
 defaults delete io.github.vantoantrinh96.tunenook.dev
 ```
 
-Deleting only `tunenook.sqlite` with its `-wal` and `-shm` files is not enough where there is a `default.store` or are preferences of an old version: the next launch imports them again. Tests never open any of these.
+Deleting only `tunenook.sqlite` with its `-wal` and `-shm` files is not enough where there is a `default.store` or are preferences of an old version: the next launch imports them again. The preferences hold the update setting too, so turn it off again. Tests never open any of these.
 
 The Xcode project, `Info.plist`, entitlements and everything in `core/generated` are generated and not committed, so edit `project.yml` or the Rust code instead.
 
