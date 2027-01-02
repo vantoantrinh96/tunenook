@@ -1,0 +1,1322 @@
+[
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"formatVersion\":2}",
+    "name" : "dup top level",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"formatVersion\":\"x\"}",
+    "name" : "dup, bad second",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Int but found a string instead.",
+    "input" : "{\"formatVersion\":\"x\",\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "dup, bad first"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1}],\"unlockedIcons\":[]}",
+    "name" : "goal 1",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-0}],\"unlockedIcons\":[]}",
+    "name" : "goal -0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":0}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":0}],\"unlockedIcons\":[]}",
+    "name" : "goal 0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":0}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1.0}],\"unlockedIcons\":[]}",
+    "name" : "goal 1.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":2.5e1}],\"unlockedIcons\":[]}",
+    "name" : "goal 2.5e1",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":25}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":25E0}],\"unlockedIcons\":[]}",
+    "name" : "goal 25E0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":25}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 1.5 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1.5}],\"unlockedIcons\":[]}",
+    "name" : "goal 1.5"
+  },
+  {
+    "error" : "dataCorrupted: Number 1e-1 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e-1}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e-1"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":10e-1}],\"unlockedIcons\":[]}",
+    "name" : "goal 10e-1",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number with leading zero around line 1, column 306.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":01}],\"unlockedIcons\":[]}",
+    "name" : "goal 01"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '-' at end of number around line 1, column 305.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-}],\"unlockedIcons\":[]}",
+    "name" : "goal -"
+  },
+  {
+    "error" : "dataCorrupted: Number with leading zero around line 1, column 307.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-01}],\"unlockedIcons\":[]}",
+    "name" : "goal -01"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '.' at end of number around line 1, column 306.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1.}],\"unlockedIcons\":[]}",
+    "name" : "goal 1."
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'e' in number around line 1, column 307.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1.e1}],\"unlockedIcons\":[]}",
+    "name" : "goal 1.e1"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'e' at end of number around line 1, column 306.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '+' at end of number around line 1, column 307.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e+}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e+"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e+1}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e+1",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":10}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '+' around line 1, column 305.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":+1}],\"unlockedIcons\":[]}",
+    "name" : "goal +1"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '.' around line 1, column 305.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":.5}],\"unlockedIcons\":[]}",
+    "name" : "goal .5"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9223372036854775807}],\"unlockedIcons\":[]}",
+    "name" : "goal 9223372036854775807",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9223372036854775807}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 9223372036854775808 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9223372036854775808}],\"unlockedIcons\":[]}",
+    "name" : "goal 9223372036854775808"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-9223372036854775808}],\"unlockedIcons\":[]}",
+    "name" : "goal -9223372036854775808",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":-9223372036854775808}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number -9223372036854775809 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-9223372036854775809}],\"unlockedIcons\":[]}",
+    "name" : "goal -9223372036854775809"
+  },
+  {
+    "error" : "dataCorrupted: Number 9223372036854775807.0 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9223372036854775807.0}],\"unlockedIcons\":[]}",
+    "name" : "goal 9223372036854775807.0"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9223372036854774784.0}],\"unlockedIcons\":[]}",
+    "name" : "goal 9223372036854774784.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9223372036854774784}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 9223372036854775807e0 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9223372036854775807e0}],\"unlockedIcons\":[]}",
+    "name" : "goal 9223372036854775807e0"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9007199254740993.0}],\"unlockedIcons\":[]}",
+    "name" : "goal 9007199254740993.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9007199254740993}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9007199254740992.0}],\"unlockedIcons\":[]}",
+    "name" : "goal 9007199254740992.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9007199254740992}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-9007199254740993.0}],\"unlockedIcons\":[]}",
+    "name" : "goal -9007199254740993.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":-9007199254740993}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":900719925474099.3e1}],\"unlockedIcons\":[]}",
+    "name" : "goal 900719925474099.3e1",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9007199254740993}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e18}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e18",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1000000000000000000}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 1e19 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e19}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e19"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1.0000000000000001}],\"unlockedIcons\":[]}",
+    "name" : "goal 1.0000000000000001",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1.00000000000000000000000000000000000001}],\"unlockedIcons\":[]}",
+    "name" : "goal 1.00000000000000000000000000000000000001",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":4503599627370497.5}],\"unlockedIcons\":[]}",
+    "name" : "goal 4503599627370497.5",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":4503599627370498}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":4503599627370496.00001}],\"unlockedIcons\":[]}",
+    "name" : "goal 4503599627370496.00001",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":4503599627370496}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9007199254740991.0001}],\"unlockedIcons\":[]}",
+    "name" : "goal 9007199254740991.0001",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9007199254740991}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9007199254740993.5}],\"unlockedIcons\":[]}",
+    "name" : "goal 9007199254740993.5",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9007199254740993}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":123456789012345678.9}],\"unlockedIcons\":[]}",
+    "name" : "goal 123456789012345678.9",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":123456789012345678}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 1e400 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e400}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e400"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e-400}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e-400",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":0}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":0e999}],\"unlockedIcons\":[]}",
+    "name" : "goal 0e999",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":0}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":0.0}],\"unlockedIcons\":[]}",
+    "name" : "goal 0.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":0}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-0.0}],\"unlockedIcons\":[]}",
+    "name" : "goal -0.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":0}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 1e130 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e130}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e130"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":100000000000000000000000000000000000000000e-30}],\"unlockedIcons\":[]}",
+    "name" : "goal 100000000000000000000000000000000000000000e-30",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":100000000000}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1000000000000000000000000000000000000000000000000e-48}],\"unlockedIcons\":[]}",
+    "name" : "goal 1000000000000000000000000000000000000000000000000e-48",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Int but found a string instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":\"1\"}],\"unlockedIcons\":[]}",
+    "name" : "goal \"1\""
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type Int -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":null}],\"unlockedIcons\":[]}",
+    "name" : "goal null"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Int but found bool instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":true}],\"unlockedIcons\":[]}",
+    "name" : "goal true"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '2' in object around line 1, column 307.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1 2}],\"unlockedIcons\":[]}",
+    "name" : "goal 1 2"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'a' in object around line 1, column 306.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1a}],\"unlockedIcons\":[]}",
+    "name" : "goal 1a"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'x' in object around line 1, column 306.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":0x10}],\"unlockedIcons\":[]}",
+    "name" : "goal 0x10"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'I' around line 1, column 305.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":Infinity}],\"unlockedIcons\":[]}",
+    "name" : "goal Infinity"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'N' around line 1, column 305.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":NaN}],\"unlockedIcons\":[]}",
+    "name" : "goal NaN"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '-' in number around line 1, column 306.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1-1}],\"unlockedIcons\":[]}",
+    "name" : "goal 1-1"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'e' in number around line 1, column 308.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1e1e1}],\"unlockedIcons\":[]}",
+    "name" : "goal 1e1e1"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '.' in number around line 1, column 308.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1.1.1}],\"unlockedIcons\":[]}",
+    "name" : "goal 1.1.1"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '-' after '-' in number around line 1, column 306.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":--1}],\"unlockedIcons\":[]}",
+    "name" : "goal --1"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":0,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":0,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":-0,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active -0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":-0,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":-0.0,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active -0.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":-0,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":0.0,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 0.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":0,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 1e400 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1e400,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1e400"
+  },
+  {
+    "error" : "dataCorrupted: Number -1e400 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":-1e400,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active -1e400"
+  },
+  {
+    "error" : "dataCorrupted: Number 1e-400 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1e-400,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1e-400"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":5e-324,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 5e-324",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":5e-324,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 2e-324 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":2e-324,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 2e-324"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":3e-324,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 3e-324",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":5e-324,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1.7976931348623157e308,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1.7976931348623157e308",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":1.7976931348623157e+308,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 1.7976931348623159e308 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1.7976931348623159e308,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1.7976931348623159e308"
+  },
+  {
+    "error" : "dataCorrupted: Number with leading zero around line 1, column 375.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":01,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 01"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '.' at end of number around line 1, column 375.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1.,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1."
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Double but found a string instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":\"1\",\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active \"1\""
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type Double -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":null,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active null"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Double but found bool instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":true,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active true"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1e5,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1e5",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":100000,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":0e999,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 0e999",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":0,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1499.123,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 1499.123",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":1499.123,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":0.1000000000000000055511151231257827021181583404541015625,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 0.1000000000000000055511151231257827021181583404541015625",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":0.1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting 1",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":1}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":2.0,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting 2.0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":2}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unsupported sync value",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":1.5,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting 1.5"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":1e2,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting 1e2",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":100}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unsupported sync value",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":1e30,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting 1e30"
+  },
+  {
+    "error" : "dataCorrupted: Unsupported sync value",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":9223372036854775808,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting 9223372036854775808"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":null,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting null",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":null}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":true,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting true",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":true}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":\"s\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting \"s\"",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":\"s\"}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unsupported sync value",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":[],\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting []"
+  },
+  {
+    "error" : "dataCorrupted: Unsupported sync value",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":{},\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting {}"
+  },
+  {
+    "error" : "dataCorrupted: Unsupported sync value",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":01,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting 01"
+  },
+  {
+    "error" : "dataCorrupted: Unsupported sync value",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":\"\\ud800\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting \"\\ud800\""
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":-0,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting -0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":0}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ',' in expected boolean value around line 1, column 174.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":tru,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting tru"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ',' in expected null value around line 1, column 174.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":nul,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting nul"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'l' in object around line 1, column 175.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":nulll,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting nulll"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'T' around line 1, column 171.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":TRUE,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting TRUE"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"value\", intValue: nil) (\"value\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting no value"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"meta\", intValue: nil) (\"meta\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"k\":{\"value\":1}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "setting no meta"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"aé😀\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str ok",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"aé😀\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str esc",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"\\\"\\\\\\/\\b\\f\\n\\r\\tAé\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\ud83d\\ude00\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str pair",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"😀\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Missing low code point in surrogate pair around line 1, column 55.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\ud800\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str lone hi"
+  },
+  {
+    "error" : "dataCorrupted: Missing low code point in surrogate pair around line 1, column 55.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\ud800x\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str hi+x"
+  },
+  {
+    "error" : "dataCorrupted: Missing low code point in surrogate pair around line 1, column 57.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\ud800\\u0041\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str hi+u"
+  },
+  {
+    "error" : "dataCorrupted: Missing low code point in surrogate pair around line 1, column 57.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\ud800\\ud83d\\ude00\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str hi hi lo"
+  },
+  {
+    "error" : "dataCorrupted: Invalid unicode scalar value '0xdc00' around line 1, column 51.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\udc00\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str lone lo"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\u0000\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str nul",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"\\u0000\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unescaped control character '0x1' around line 1, column 50.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"a\u0001b\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str raw ctl"
+  },
+  {
+    "error" : "dataCorrupted: Unescaped control character '0xa' around line 2, column 0.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"a\nb\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str raw nl"
+  },
+  {
+    "error" : "dataCorrupted: Unescaped control character '0x9' around line 1, column 50.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"a\tb\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str raw tab"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"ab\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str raw del",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"ab\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unescaped control character '0x0' around line 1, column 50.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"a\u0000b\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str raw nul"
+  },
+  {
+    "error" : "dataCorrupted: Invalid escape sequence 'x' around line 1, column 50.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\x\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str bad esc"
+  },
+  {
+    "error" : "dataCorrupted: Invalid escape sequence ''' around line 1, column 50.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\'\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str esc '"
+  },
+  {
+    "error" : "dataCorrupted: Invalid hex digit in unicode escape sequence '00\",' around line 1, column 51.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\u00\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str short u"
+  },
+  {
+    "error" : "dataCorrupted: Invalid hex digit in unicode escape sequence '+041' around line 1, column 51.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\u+041\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str u+"
+  },
+  {
+    "error" : "dataCorrupted: Invalid hex digit in unicode escape sequence '00zz' around line 1, column 51.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\u00zz\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str bad hex"
+  },
+  {
+    "error" : "dataCorrupted: Invalid escape sequence 'U' around line 1, column 50.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\U0041\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str upper U"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"  \",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str 2028",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"  \",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"￿\\uffff\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str noncharacter",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"￿￿\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"﻿x\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "str bom inside",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"﻿x\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 49.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a22ff222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d7d",
+    "name" : "bad utf8"
+  },
+  {
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c227a7a223a22ff227d",
+    "name" : "bad utf8 in unknown",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 191.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c22ff223a317d",
+    "name" : "bad utf8 in unknown key"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 49.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a22c0af222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d7d",
+    "name" : "overlong"
+  },
+  {
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c227a7a223a22c0af227d",
+    "name" : "overlong in unknown",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 191.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c22c0af223a317d",
+    "name" : "overlong in unknown key"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 49.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a22eda080222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d7d",
+    "name" : "surrogate utf8"
+  },
+  {
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c227a7a223a22eda080227d",
+    "name" : "surrogate utf8 in unknown",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 191.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c22eda080223a317d",
+    "name" : "surrogate utf8 in unknown key"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 49.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a22e282222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d7d",
+    "name" : "truncated utf8"
+  },
+  {
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c227a7a223a22e282227d",
+    "name" : "truncated utf8 in unknown",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string around line 1, column 191.",
+    "inputHex" : "7b22666f726d617456657273696f6e223a312c226465766963654944223a2264222c226465766963654e616d65223a226e222c2261707056657273696f6e223a2276222c226578706f727465644174223a22323032302d30312d30315430303a30303a30302e3030305a222c22746f70696373223a5b5d2c227461736b73223a5b5d2c2273657373696f6e73223a5b5d2c2273657474696e6773223a7b7d2c22676f616c73223a5b5d2c22756e6c6f636b656449636f6e73223a5b5d2c22e282223a317d",
+    "name" : "truncated utf8 in unknown key"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":01.2.3}",
+    "name" : "unk num",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":-}",
+    "name" : "unk -",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":\"\\x\"}",
+    "name" : "unk esc",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":\"\\ud800\"}",
+    "name" : "unk lone",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Missing low code point in surrogate pair around line 1, column 197.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"\\ud800\":1}",
+    "name" : "unk key lone"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":\"\u0001\"}",
+    "name" : "unk ctl",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":{\"a\":[1,{\"b\":null}]}}",
+    "name" : "unk nested",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '}' in expected null value around line 1, column 198.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":nul}",
+    "name" : "unk nul lit"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"\\u0066ormatVersion\":3}",
+    "name" : "esc known key",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],}",
+    "name" : "trailing comma",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ',' around line 1, column 191.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],,}",
+    "name" : "double comma"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '1' in object around line 1, column 194.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"a\" 1}",
+    "name" : "no colon"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '1' around line 1, column 191.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],1:1}",
+    "name" : "key num"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'n' around line 1, column 191.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],null:1}",
+    "name" : "null key"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'I' around line 1, column 195.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":Infinity}",
+    "name" : "inf"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[\"a\",]}",
+    "name" : "arr trailing comma",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[\"a\"]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ',' around line 1, column 188.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[,]}",
+    "name" : "arr only comma"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ',' around line 1, column 192.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[\"a\",,]}",
+    "name" : "arr 2 comma"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '\"' in array around line 1, column 192.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[\"a\" \"b\"]}",
+    "name" : "arr missing comma"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ',' around line 1, column 159.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{,},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "obj only comma"
+  },
+  {
+    "input" : " \n\t\r{\"formatVersion\" : 1 , \"deviceID\" : \"d\" , \"deviceName\" : \"n\" , \"appVersion\" : \"v\" , \"exportedAt\" : \"2020-01-01T00 : 00 : 00.000Z\" , \"topics\" : [] , \"tasks\" : [] , \"sessions\" : [] , \"settings\" : {} , \"goals\" : [] , \"unlockedIcons\" : []}\n ",
+    "name" : "ws",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '\f' around line 1, column 1.",
+    "input" : "\f{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "ff ws"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'Â' around line 1, column 1.",
+    "input" : " {\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "nbsp"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'x' after top-level value around line 1, column 190.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}x",
+    "name" : "trail x"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '{' after top-level value around line 1, column 190.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}{}",
+    "name" : "trail {}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '\u0000' after top-level value around line 1, column 190.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}\u0000",
+    "name" : "trail nul"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ',' after top-level value around line 1, column 190.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]},",
+    "name" : "trail comma"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "bom",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "2 bom",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected end of file",
+    "input" : "",
+    "name" : "empty"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected end of file",
+    "input" : " ",
+    "name" : "ws only"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected end of file",
+    "input" : "",
+    "name" : "bom only"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Dictionary<String, Any> but found an array instead.",
+    "input" : "[]",
+    "name" : "array"
+  },
+  {
+    "error" : "valueNotFound: Cannot get keyed decoding container -- found null value instead",
+    "input" : "null",
+    "name" : "null"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Dictionary<String, Any> but found number instead.",
+    "input" : "1",
+    "name" : "num"
+  },
+  {
+    "input" : "{\u0000\"\u0000f\u0000o\u0000r\u0000m\u0000a\u0000t\u0000V\u0000e\u0000r\u0000s\u0000i\u0000o\u0000n\u0000\"\u0000:\u00001\u0000,\u0000\"\u0000d\u0000e\u0000v\u0000i\u0000c\u0000e\u0000I\u0000D\u0000\"\u0000:\u0000\"\u0000d\u0000\"\u0000,\u0000\"\u0000d\u0000e\u0000v\u0000i\u0000c\u0000e\u0000N\u0000a\u0000m\u0000e\u0000\"\u0000:\u0000\"\u0000n\u0000\"\u0000,\u0000\"\u0000a\u0000p\u0000p\u0000V\u0000e\u0000r\u0000s\u0000i\u0000o\u0000n\u0000\"\u0000:\u0000\"\u0000v\u0000\"\u0000,\u0000\"\u0000e\u0000x\u0000p\u0000o\u0000r\u0000t\u0000e\u0000d\u0000A\u0000t\u0000\"\u0000:\u0000\"\u00002\u00000\u00002\u00000\u0000-\u00000\u00001\u0000-\u00000\u00001\u0000T\u00000\u00000\u0000:\u00000\u00000\u0000:\u00000\u00000\u0000.\u00000\u00000\u00000\u0000Z\u0000\"\u0000,\u0000\"\u0000t\u0000o\u0000p\u0000i\u0000c\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000t\u0000a\u0000s\u0000k\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000s\u0000e\u0000s\u0000s\u0000i\u0000o\u0000n\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000s\u0000e\u0000t\u0000t\u0000i\u0000n\u0000g\u0000s\u0000\"\u0000:\u0000{\u0000}\u0000,\u0000\"\u0000g\u0000o\u0000a\u0000l\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000u\u0000n\u0000l\u0000o\u0000c\u0000k\u0000e\u0000d\u0000I\u0000c\u0000o\u0000n\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000}\u0000",
+    "name" : "utf-16-le",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "inputHex" : "fffe7b00220066006f0072006d0061007400560065007200730069006f006e0022003a0031002c0022006400650076006900630065004900440022003a002200640022002c0022006400650076006900630065004e0061006d00650022003a0022006e0022002c002200610070007000560065007200730069006f006e0022003a002200760022002c0022006500780070006f0072007400650064004100740022003a00220032003000320030002d00300031002d00300031005400300030003a00300030003a00300030002e003000300030005a0022002c00220074006f00700069006300730022003a005b005d002c0022007400610073006b00730022003a005b005d002c002200730065007300730069006f006e00730022003a005b005d002c002200730065007400740069006e006700730022003a007b007d002c00220067006f0061006c00730022003a005b005d002c00220075006e006c006f0063006b0065006400490063006f006e00730022003a005b005d007d00",
+    "name" : "utf-16-le bom",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "\u0000{\u0000\"\u0000f\u0000o\u0000r\u0000m\u0000a\u0000t\u0000V\u0000e\u0000r\u0000s\u0000i\u0000o\u0000n\u0000\"\u0000:\u00001\u0000,\u0000\"\u0000d\u0000e\u0000v\u0000i\u0000c\u0000e\u0000I\u0000D\u0000\"\u0000:\u0000\"\u0000d\u0000\"\u0000,\u0000\"\u0000d\u0000e\u0000v\u0000i\u0000c\u0000e\u0000N\u0000a\u0000m\u0000e\u0000\"\u0000:\u0000\"\u0000n\u0000\"\u0000,\u0000\"\u0000a\u0000p\u0000p\u0000V\u0000e\u0000r\u0000s\u0000i\u0000o\u0000n\u0000\"\u0000:\u0000\"\u0000v\u0000\"\u0000,\u0000\"\u0000e\u0000x\u0000p\u0000o\u0000r\u0000t\u0000e\u0000d\u0000A\u0000t\u0000\"\u0000:\u0000\"\u00002\u00000\u00002\u00000\u0000-\u00000\u00001\u0000-\u00000\u00001\u0000T\u00000\u00000\u0000:\u00000\u00000\u0000:\u00000\u00000\u0000.\u00000\u00000\u00000\u0000Z\u0000\"\u0000,\u0000\"\u0000t\u0000o\u0000p\u0000i\u0000c\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000t\u0000a\u0000s\u0000k\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000s\u0000e\u0000s\u0000s\u0000i\u0000o\u0000n\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000s\u0000e\u0000t\u0000t\u0000i\u0000n\u0000g\u0000s\u0000\"\u0000:\u0000{\u0000}\u0000,\u0000\"\u0000g\u0000o\u0000a\u0000l\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000u\u0000n\u0000l\u0000o\u0000c\u0000k\u0000e\u0000d\u0000I\u0000c\u0000o\u0000n\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000}",
+    "name" : "utf-16-be",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "inputHex" : "feff007b00220066006f0072006d0061007400560065007200730069006f006e0022003a0031002c0022006400650076006900630065004900440022003a002200640022002c0022006400650076006900630065004e0061006d00650022003a0022006e0022002c002200610070007000560065007200730069006f006e0022003a002200760022002c0022006500780070006f0072007400650064004100740022003a00220032003000320030002d00300031002d00300031005400300030003a00300030003a00300030002e003000300030005a0022002c00220074006f00700069006300730022003a005b005d002c0022007400610073006b00730022003a005b005d002c002200730065007300730069006f006e00730022003a005b005d002c002200730065007400740069006e006700730022003a007b007d002c00220067006f0061006c00730022003a005b005d002c00220075006e006c006f0063006b0065006400490063006f006e00730022003a005b005d007d",
+    "name" : "utf-16-be bom",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\u0000\u0000\u0000\"\u0000\u0000\u0000f\u0000\u0000\u0000o\u0000\u0000\u0000r\u0000\u0000\u0000m\u0000\u0000\u0000a\u0000\u0000\u0000t\u0000\u0000\u0000V\u0000\u0000\u0000e\u0000\u0000\u0000r\u0000\u0000\u0000s\u0000\u0000\u0000i\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u00001\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000d\u0000\u0000\u0000e\u0000\u0000\u0000v\u0000\u0000\u0000i\u0000\u0000\u0000c\u0000\u0000\u0000e\u0000\u0000\u0000I\u0000\u0000\u0000D\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u0000d\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000d\u0000\u0000\u0000e\u0000\u0000\u0000v\u0000\u0000\u0000i\u0000\u0000\u0000c\u0000\u0000\u0000e\u0000\u0000\u0000N\u0000\u0000\u0000a\u0000\u0000\u0000m\u0000\u0000\u0000e\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u0000n\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000a\u0000\u0000\u0000p\u0000\u0000\u0000p\u0000\u0000\u0000V\u0000\u0000\u0000e\u0000\u0000\u0000r\u0000\u0000\u0000s\u0000\u0000\u0000i\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u0000v\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000e\u0000\u0000\u0000x\u0000\u0000\u0000p\u0000\u0000\u0000o\u0000\u0000\u0000r\u0000\u0000\u0000t\u0000\u0000\u0000e\u0000\u0000\u0000d\u0000\u0000\u0000A\u0000\u0000\u0000t\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u00002\u0000\u0000\u00000\u0000\u0000\u00002\u0000\u0000\u00000\u0000\u0000\u0000-\u0000\u0000\u00000\u0000\u0000\u00001\u0000\u0000\u0000-\u0000\u0000\u00000\u0000\u0000\u00001\u0000\u0000\u0000T\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000:\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000:\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000.\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000Z\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000t\u0000\u0000\u0000o\u0000\u0000\u0000p\u0000\u0000\u0000i\u0000\u0000\u0000c\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000t\u0000\u0000\u0000a\u0000\u0000\u0000s\u0000\u0000\u0000k\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000s\u0000\u0000\u0000e\u0000\u0000\u0000s\u0000\u0000\u0000s\u0000\u0000\u0000i\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000s\u0000\u0000\u0000e\u0000\u0000\u0000t\u0000\u0000\u0000t\u0000\u0000\u0000i\u0000\u0000\u0000n\u0000\u0000\u0000g\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000{\u0000\u0000\u0000}\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000g\u0000\u0000\u0000o\u0000\u0000\u0000a\u0000\u0000\u0000l\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000u\u0000\u0000\u0000n\u0000\u0000\u0000l\u0000\u0000\u0000o\u0000\u0000\u0000c\u0000\u0000\u0000k\u0000\u0000\u0000e\u0000\u0000\u0000d\u0000\u0000\u0000I\u0000\u0000\u0000c\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000}\u0000\u0000\u0000",
+    "name" : "utf-32-le",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '\u0000' around line 1, column 1.",
+    "inputHex" : "fffe00007b00000022000000660000006f000000720000006d000000610000007400000056000000650000007200000073000000690000006f0000006e000000220000003a000000310000002c000000220000006400000065000000760000006900000063000000650000004900000044000000220000003a0000002200000064000000220000002c000000220000006400000065000000760000006900000063000000650000004e000000610000006d00000065000000220000003a000000220000006e000000220000002c0000002200000061000000700000007000000056000000650000007200000073000000690000006f0000006e000000220000003a0000002200000076000000220000002c000000220000006500000078000000700000006f000000720000007400000065000000640000004100000074000000220000003a00000022000000320000003000000032000000300000002d00000030000000310000002d00000030000000310000005400000030000000300000003a00000030000000300000003a00000030000000300000002e0000003000000030000000300000005a000000220000002c00000022000000740000006f00000070000000690000006300000073000000220000003a0000005b0000005d0000002c000000220000007400000061000000730000006b00000073000000220000003a0000005b0000005d0000002c0000002200000073000000650000007300000073000000690000006f0000006e00000073000000220000003a0000005b0000005d0000002c0000002200000073000000650000007400000074000000690000006e0000006700000073000000220000003a0000007b0000007d0000002c00000022000000670000006f000000610000006c00000073000000220000003a0000005b0000005d0000002c00000022000000750000006e0000006c0000006f000000630000006b000000650000006400000049000000630000006f0000006e00000073000000220000003a0000005b0000005d0000007d000000",
+    "name" : "utf-32-le bom"
+  },
+  {
+    "input" : "\u0000\u0000\u0000{\u0000\u0000\u0000\"\u0000\u0000\u0000f\u0000\u0000\u0000o\u0000\u0000\u0000r\u0000\u0000\u0000m\u0000\u0000\u0000a\u0000\u0000\u0000t\u0000\u0000\u0000V\u0000\u0000\u0000e\u0000\u0000\u0000r\u0000\u0000\u0000s\u0000\u0000\u0000i\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u00001\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000d\u0000\u0000\u0000e\u0000\u0000\u0000v\u0000\u0000\u0000i\u0000\u0000\u0000c\u0000\u0000\u0000e\u0000\u0000\u0000I\u0000\u0000\u0000D\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u0000d\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000d\u0000\u0000\u0000e\u0000\u0000\u0000v\u0000\u0000\u0000i\u0000\u0000\u0000c\u0000\u0000\u0000e\u0000\u0000\u0000N\u0000\u0000\u0000a\u0000\u0000\u0000m\u0000\u0000\u0000e\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u0000n\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000a\u0000\u0000\u0000p\u0000\u0000\u0000p\u0000\u0000\u0000V\u0000\u0000\u0000e\u0000\u0000\u0000r\u0000\u0000\u0000s\u0000\u0000\u0000i\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u0000v\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000e\u0000\u0000\u0000x\u0000\u0000\u0000p\u0000\u0000\u0000o\u0000\u0000\u0000r\u0000\u0000\u0000t\u0000\u0000\u0000e\u0000\u0000\u0000d\u0000\u0000\u0000A\u0000\u0000\u0000t\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000\"\u0000\u0000\u00002\u0000\u0000\u00000\u0000\u0000\u00002\u0000\u0000\u00000\u0000\u0000\u0000-\u0000\u0000\u00000\u0000\u0000\u00001\u0000\u0000\u0000-\u0000\u0000\u00000\u0000\u0000\u00001\u0000\u0000\u0000T\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000:\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000:\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000.\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u00000\u0000\u0000\u0000Z\u0000\u0000\u0000\"\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000t\u0000\u0000\u0000o\u0000\u0000\u0000p\u0000\u0000\u0000i\u0000\u0000\u0000c\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000t\u0000\u0000\u0000a\u0000\u0000\u0000s\u0000\u0000\u0000k\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000s\u0000\u0000\u0000e\u0000\u0000\u0000s\u0000\u0000\u0000s\u0000\u0000\u0000i\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000s\u0000\u0000\u0000e\u0000\u0000\u0000t\u0000\u0000\u0000t\u0000\u0000\u0000i\u0000\u0000\u0000n\u0000\u0000\u0000g\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000{\u0000\u0000\u0000}\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000g\u0000\u0000\u0000o\u0000\u0000\u0000a\u0000\u0000\u0000l\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000,\u0000\u0000\u0000\"\u0000\u0000\u0000u\u0000\u0000\u0000n\u0000\u0000\u0000l\u0000\u0000\u0000o\u0000\u0000\u0000c\u0000\u0000\u0000k\u0000\u0000\u0000e\u0000\u0000\u0000d\u0000\u0000\u0000I\u0000\u0000\u0000c\u0000\u0000\u0000o\u0000\u0000\u0000n\u0000\u0000\u0000s\u0000\u0000\u0000\"\u0000\u0000\u0000:\u0000\u0000\u0000[\u0000\u0000\u0000]\u0000\u0000\u0000}",
+    "name" : "utf-32-be",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "inputHex" : "0000feff0000007b00000022000000660000006f000000720000006d000000610000007400000056000000650000007200000073000000690000006f0000006e000000220000003a000000310000002c000000220000006400000065000000760000006900000063000000650000004900000044000000220000003a0000002200000064000000220000002c000000220000006400000065000000760000006900000063000000650000004e000000610000006d00000065000000220000003a000000220000006e000000220000002c0000002200000061000000700000007000000056000000650000007200000073000000690000006f0000006e000000220000003a0000002200000076000000220000002c000000220000006500000078000000700000006f000000720000007400000065000000640000004100000074000000220000003a00000022000000320000003000000032000000300000002d00000030000000310000002d00000030000000310000005400000030000000300000003a00000030000000300000003a00000030000000300000002e0000003000000030000000300000005a000000220000002c00000022000000740000006f00000070000000690000006300000073000000220000003a0000005b0000005d0000002c000000220000007400000061000000730000006b00000073000000220000003a0000005b0000005d0000002c0000002200000073000000650000007300000073000000690000006f0000006e00000073000000220000003a0000005b0000005d0000002c0000002200000073000000650000007400000074000000690000006e0000006700000073000000220000003a0000007b0000007d0000002c00000022000000670000006f000000610000006c00000073000000220000003a0000005b0000005d0000002c00000022000000750000006e0000006c0000006f000000630000006b000000650000006400000049000000630000006f0000006e00000073000000220000003a0000005b0000005d0000007d",
+    "name" : "utf-32-be bom",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\u0000\"\u0000f\u0000o\u0000r\u0000m\u0000a\u0000t\u0000V\u0000e\u0000r\u0000s\u0000i\u0000o\u0000n\u0000\"\u0000:\u00001\u0000,\u0000\"\u0000d\u0000e\u0000v\u0000i\u0000c\u0000e\u0000I\u0000D\u0000\"\u0000:\u0000\"\u0000d\u0000\"\u0000,\u0000\"\u0000d\u0000e\u0000v\u0000i\u0000c\u0000e\u0000N\u0000a\u0000m\u0000e\u0000\"\u0000:\u0000\"\u0000n\u0000\"\u0000,\u0000\"\u0000a\u0000p\u0000p\u0000V\u0000e\u0000r\u0000s\u0000i\u0000o\u0000n\u0000\"\u0000:\u0000\"\u0000v\u0000\"\u0000,\u0000\"\u0000e\u0000x\u0000p\u0000o\u0000r\u0000t\u0000e\u0000d\u0000A\u0000t\u0000\"\u0000:\u0000\"\u00002\u00000\u00002\u00000\u0000-\u00000\u00001\u0000-\u00000\u00001\u0000T\u00000\u00000\u0000:\u00000\u00000\u0000:\u00000\u00000\u0000.\u00000\u00000\u00000\u0000Z\u0000\"\u0000,\u0000\"\u0000t\u0000o\u0000p\u0000i\u0000c\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000t\u0000a\u0000s\u0000k\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000s\u0000e\u0000s\u0000s\u0000i\u0000o\u0000n\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000s\u0000e\u0000t\u0000t\u0000i\u0000n\u0000g\u0000s\u0000\"\u0000:\u0000{\u0000}\u0000,\u0000\"\u0000g\u0000o\u0000a\u0000l\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000,\u0000\"\u0000u\u0000n\u0000l\u0000o\u0000c\u0000k\u0000e\u0000d\u0000I\u0000c\u0000o\u0000n\u0000s\u0000\"\u0000:\u0000[\u0000]\u0000}\u0000\u0000",
+    "name" : "utf16le odd",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unable to convert data to a string using the detected encoding. The data may be corrupt.",
+    "inputHex" : "7b00220066006f0072006d0061007400560065007200730069006f006e0022003a0031002c0022006400650076006900630065004900440022003a002200640022002c0022006400650076006900630065004e0061006d00650022003a00220000d822002c002200610070007000560065007200730069006f006e0022003a002200760022002c0022006500780070006f0072007400650064004100740022003a00220032003000320030002d00300031002d00300031005400300030003a00300030003a00300030002e003000300030005a0022002c00220074006f00700069006300730022003a005b005d002c0022007400610073006b00730022003a005b005d002c002200730065007300730069006f006e00730022003a005b005d002c002200730065007400740069006e006700730022003a007b007d002c00220067006f0061006c00730022003a005b005d002c00220075006e006c006f0063006b0065006400490063006f006e00730022003a005b005d007d00",
+    "name" : "utf16 lone"
+  },
+  {
+    "inputHex" : "7b00220066006f0072006d0061007400560065007200730069006f006e0022003a0031002c0022006400650076006900630065004900440022003a002200640022002c0022006400650076006900630065004e0061006d00650022003a002200e9003dd800de22002c002200610070007000560065007200730069006f006e0022003a002200760022002c0022006500780070006f0072007400650064004100740022003a00220032003000320030002d00300031002d00300031005400300030003a00300030003a00300030002e003000300030005a0022002c00220074006f00700069006300730022003a005b005d002c0022007400610073006b00730022003a005b005d002c002200730065007300730069006f006e00730022003a005b005d002c002200730065007400740069006e006700730022003a007b007d002c00220067006f0061006c00730022003a005b005d002c00220075006e006c006f0063006b0065006400490063006f006e00730022003a005b005d007d00",
+    "name" : "utf16 é",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"é😀\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '/' after top-level value around line 1, column 190.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}//x",
+    "name" : "comment"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character '/' around line 1, column 1.",
+    "input" : "/*x*/{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "comment2"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character ''' around line 1, column 48.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":'n',\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "single q"
+  },
+  {
+    "error" : "dataCorrupted: Unexpected character 'd' around line 1, column 36.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",deviceName:\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "bare key"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+    "name" : "depth arr 500",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+    "name" : "depth arr 509",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+    "name" : "depth arr 510",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+    "name" : "depth arr 511",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Too many nested arrays or dictionaries around line 1, column 708.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+    "name" : "depth arr 512"
+  },
+  {
+    "error" : "dataCorrupted: Too many nested arrays or dictionaries around line 1, column 708.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+    "name" : "depth arr 513"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+    "name" : "depth obj 511",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Too many nested arrays or dictionaries around line 1, column 2750.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+    "name" : "depth obj 512"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"formatVersion\", intValue: nil) (\"formatVersion\").",
+    "input" : "{\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing formatVersion"
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type Int -- found null value instead",
+    "input" : "{\"formatVersion\":null,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null formatVersion"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"deviceID\", intValue: nil) (\"deviceID\").",
+    "input" : "{\"formatVersion\":1,\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing deviceID"
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type String -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":null,\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null deviceID"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"deviceName\", intValue: nil) (\"deviceName\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing deviceName"
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type String -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":null,\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null deviceName"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"appVersion\", intValue: nil) (\"appVersion\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing appVersion"
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type String -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":null,\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null appVersion"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"exportedAt\", intValue: nil) (\"exportedAt\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing exportedAt"
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type Date -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":null,\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null exportedAt"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"topics\", intValue: nil) (\"topics\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing topics"
+  },
+  {
+    "error" : "valueNotFound: Cannot get unkeyed decoding container -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":null,\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null topics"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"tasks\", intValue: nil) (\"tasks\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing tasks"
+  },
+  {
+    "error" : "valueNotFound: Cannot get unkeyed decoding container -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":null,\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null tasks"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"sessions\", intValue: nil) (\"sessions\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing sessions"
+  },
+  {
+    "error" : "valueNotFound: Cannot get unkeyed decoding container -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":null,\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null sessions"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"settings\", intValue: nil) (\"settings\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "missing settings"
+  },
+  {
+    "error" : "valueNotFound: Cannot get keyed decoding container -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":null,\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "null settings"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"goals\", intValue: nil) (\"goals\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"unlockedIcons\":[]}",
+    "name" : "missing goals"
+  },
+  {
+    "error" : "valueNotFound: Cannot get unkeyed decoding container -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":null,\"unlockedIcons\":[]}",
+    "name" : "null goals"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"unlockedIcons\", intValue: nil) (\"unlockedIcons\").",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[]}",
+    "name" : "missing unlockedIcons"
+  },
+  {
+    "error" : "valueNotFound: Cannot get unkeyed decoding container -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":null}",
+    "name" : "null unlockedIcons"
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type String -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[null]}",
+    "name" : "icons null elt"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[\"b\",\"B\",\"a\",\"é\",\"e\\u0301\",\"e\",\"z\",\"10\",\"9\",\"🎸\",\"Ａ\",\"a\",\"\\u00e9a\",\"e\\u0301b\"]}",
+    "name" : "icons sort",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[\"10\",\"9\",\"B\",\"a\",\"a\",\"b\",\"e\",\"z\",\"é\",\"é\",\"éa\",\"éb\",\"Ａ\",\"🎸\"]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"a\":{\"value\":0,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"a\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings dup",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"a\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":0}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"e\\u0301\":{\"value\":0,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"é\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings canon",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"é\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":0}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"é\":{\"value\":0,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"e\\u0301\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings canon2",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"é\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":0}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Dictionary<String, Any> but found number instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"a\":1,\"a\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings dup bad 1st"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"a\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"a\":1},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings dup bad 2nd",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"a\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":1}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"é\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"e\\u0301\":1},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings canon bad 2nd",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"é\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":1}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Dictionary<String, Any> but found number instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"é\":1,\"e\\u0301\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings canon bad 1st"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{\"timer.focusMinutes\":{\"value\":0,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"timer.Focus\":{\"value\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"a10\":{\"value\":2,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"a9\":{\"value\":3,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"A\":{\"value\":4,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"b\":{\"value\":5,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"_\":{\"value\":6,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"ä\":{\"value\":7,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"z\":{\"value\":8,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"ae\":{\"value\":9,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"\":{\"value\":10,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"/\":{\"value\":11,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"~\":{\"value\":12,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"🎸\":{\"value\":13,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"Ａ\":{\"value\":14,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"\\n\":{\"value\":15,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"e\\u0301\":{\"value\":16,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"f\":{\"value\":17,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"é2\":{\"value\":18,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"K\":{\"value\":19,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"\\u212a\":{\"value\":20,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"a\\u0000\":{\"value\":21,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}},\"a\":{\"value\":22,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false}}},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "settings sort",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{\"\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":10},\"\\n\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":15},\"\\/\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":11},\"A\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":4},\"K\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":19},\"_\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":6},\"a\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":22},\"a\\u0000\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":21},\"a10\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":2},\"a9\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":3},\"ae\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":9},\"b\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":5},\"é\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":16},\"f\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":17},\"timer.Focus\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":1},\"timer.focusMinutes\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":0},\"z\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":8},\"~\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":12},\"ä\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":7},\"é2\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":18},\"Ａ\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":14},\"🎸\":{\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"value\":13}},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "keyNotFound: No value associated with key CodingKeys(stringValue: \"deviceID\", intValue: nil) (\"deviceID\").",
+    "input" : "{\"formatVersion\":1,\"device\\u212aD\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "known key canonical"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000a\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"00000000-0000-0000-0000-00000000000a\"",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"{00000000-0000-0000-0000-00000000000a}\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"{00000000-0000-0000-0000-00000000000a}\""
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"0000000000000000000000000000000a\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"0000000000000000000000000000000a\""
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\" 00000000-0000-0000-0000-00000000000a\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \" 00000000-0000-0000-0000-00000000000a\""
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000a \",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"00000000-0000-0000-0000-00000000000a \""
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000a\\u0000\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"00000000-0000-0000-0000-00000000000a\\u0000\"",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000ax\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"00000000-0000-0000-0000-00000000000ax\""
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000g\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"00000000-0000-0000-0000-00000000000g\""
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"0-0-0-0-a\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"0-0-0-0-a\""
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"\""
+  },
+  {
+    "error" : "typeMismatch: Expected to decode String but found number instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":1,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid 1"
+  },
+  {
+    "error" : "valueNotFound: Cannot get value of type String -- found null value instead",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":null,\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid null"
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"0000000-00000-0000-0000-00000000000a\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"0000000-00000-0000-0000-00000000000a\""
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"+0000000-0000-0000-0000-00000000000a\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "uuid \"+0000000-0000-0000-0000-00000000000a\""
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true,\"taskID\":null}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "optional null",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Attempted to decode UUID from invalid UUID string.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true,\"taskID\":\"x\"}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "optional bad"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode String but found number instead.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true,\"taskID\":1}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "optional num"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000a\\u000b\\u000c\\u000d\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\\u0020\\\"\\\\/   ﻿￿😀é日本\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "enc strings",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f \\\"\\\\\\/   ﻿￿😀é日本\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000b\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"first b\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true},{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"first a\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true},{\"id\":\"00000000-0000-0000-0000-00000000000B\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"second b\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true},{\"id\":\"00000000-0000-0000-0000-00000000000a\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"second a\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true},{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"third a\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":1,\"completed\":true}],\"settings\":{},\"goals\":[{\"day\":\"2021-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"x\",\"target\":1},{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"first\",\"target\":1},{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"second\",\"target\":1}],\"unlockedIcons\":[]}",
+    "name" : "duplicate and lowercase ids, equal days",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"first\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1},{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"second\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1},{\"day\":\"2021-01-01T00:00:00.000Z\",\"kind\":\"x\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"first a\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"},{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"second a\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"},{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"third a\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"},{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000B\",\"kind\":\"first b\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"},{\"activeSeconds\":1,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000B\",\"kind\":\"second b\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Invalid hex digit in unicode escape sequence '0\"\"}' around line 1, column 198.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":\"\\u0\"\"}",
+    "name" : "unread \\u with a quote in its digits"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":\"\\uzzzz\"}",
+    "name" : "unread \\u without hex digits",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":2,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "newer format, rest as now",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":2,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "typeMismatch: Expected to decode Array<Any> but found a dictionary instead.",
+    "input" : "{\"formatVersion\":2,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":{},\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "newer format, rest unreadable"
+  },
+  {
+    "input" : "{\"formatVersion\":0,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "format 0",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":0,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"x\":1,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1,\"extra\":{\"a\":[]}}],\"unlockedIcons\":[],\"futureRecords\":[{\"id\":1}]}",
+    "name" : "unknown keys in every record",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":1}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":184467440737095516.1}],\"unlockedIcons\":[]}",
+    "name" : "goal 184467440737095516.1 digits fit 64 bits",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":184467440737095516}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number 1844674407370955161.6 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":1844674407370955161.6}],\"unlockedIcons\":[]}",
+    "name" : "goal digits do not fit 64 bits"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":9007199254740993.000000000000000000000000000000000000000001}],\"unlockedIcons\":[]}",
+    "name" : "goal many digits",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":9007199254740993}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-9223372036854775807e0}],\"unlockedIcons\":[]}",
+    "name" : "goal lowest as double",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"kind\":\"k\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"target\":-9223372036854775807}],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "error" : "dataCorrupted: Number -9223372036854775808e0 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[{\"day\":\"2020-01-01T00:00:00.000Z\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"k\",\"target\":-9223372036854775808e0}],\"unlockedIcons\":[]}",
+    "name" : "goal lowest minus one as double"
+  },
+  {
+    "error" : "dataCorrupted: Number 0e5 is not representable in Swift.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":0e5,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 0e5"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[{\"id\":\"00000000-0000-0000-0000-00000000000A\",\"meta\":{\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\",\"deleted\":false},\"kind\":\"f\",\"startedAt\":\"2020-01-01T00:00:00.000Z\",\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"activeSeconds\":0.0e5,\"completed\":true}],\"settings\":{},\"goals\":[],\"unlockedIcons\":[]}",
+    "name" : "active 0.0e5",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[{\"activeSeconds\":0,\"completed\":true,\"endedAt\":\"2020-01-01T00:00:00.000Z\",\"id\":\"00000000-0000-0000-0000-00000000000A\",\"kind\":\"f\",\"meta\":{\"deleted\":false,\"modifiedAt\":\"2020-01-01T00:00:00.000Z\",\"modifiedBy\":\"A\"},\"startedAt\":\"2020-01-01T00:00:00.000Z\"}],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[]}"
+  },
+  {
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[\"Å1\",\"Å\"]}",
+    "name" : "icons, composed and not",
+    "output" : "{\"appVersion\":\"v\",\"deviceID\":\"d\",\"deviceName\":\"n\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"formatVersion\":1,\"goals\":[],\"sessions\":[],\"settings\":{},\"tasks\":[],\"topics\":[],\"unlockedIcons\":[\"Å1\",\"Å\"]}"
+  },
+  {
+    "error" : "dataCorrupted: Invalid hex digit in unicode escape sequence 'q\", ' around line 1, column 199.",
+    "input" : "{\"formatVersion\":1,\"deviceID\":\"d\",\"deviceName\":\"n\",\"appVersion\":\"v\",\"exportedAt\":\"2020-01-01T00:00:00.000Z\",\"topics\":[],\"tasks\":[],\"sessions\":[],\"settings\":{},\"goals\":[],\"unlockedIcons\":[],\"zz\":[\"\\uq\", \",1]}",
+    "name" : "unread \\u whose digits would hide a quote"
+  }
+]

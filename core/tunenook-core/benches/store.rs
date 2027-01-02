@@ -3,6 +3,7 @@
 
 #![allow(clippy::expect_used)]
 
+#[allow(dead_code, reason = "`benches/sync.rs` uses the rest")]
 mod scenarios;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};

@@ -62,10 +62,6 @@ pub(crate) fn are_current(c: &Connection, rules: &Rules) -> Result<bool, CoreErr
 }
 
 /// Has both tables rebuilt before they are read again. Cheap, whatever they hold.
-#[cfg_attr(
-    not(any(test, feature = "testkit")),
-    expect(dead_code, reason = "for the sync pass to come")
-)]
 pub(crate) fn forget(tx: &Connection) -> Result<(), CoreError> {
     meta::remove(tx, meta::STATS)
 }

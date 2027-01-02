@@ -31,7 +31,12 @@ fn budgets_hold_on_ten_years() {
     if filled_in > FILL {
         missed.push("fill");
     }
-    for mut scenario in store.scenarios() {
+    let file = scenarios::SnapshotFile::new();
+    let synced = scenarios::SyncedStore::new();
+    let all = (store.scenarios().into_iter())
+        .chain(file.scenarios())
+        .chain(synced.scenarios());
+    for mut scenario in all {
         let mut times: Vec<Duration> = Vec::new();
         while times.len() < RUNS && (times.len() < 5 || times.iter().sum::<Duration>() < ENOUGH) {
             (scenario.setup)();

@@ -9,7 +9,7 @@ use tempfile::TempDir;
 use crate::core::{Area, ChangeListener, Core, OpenConfig};
 use crate::error::CoreError;
 use crate::stats::days;
-use crate::store::resolve::resolve;
+use crate::store::resolve;
 use crate::store::tasks::{NewTask, TaskRow};
 
 pub(crate) const DEVICE: &str = "6B0C2B54-3B0E-4C53-9C0A-2E6C5B8A0F11";
@@ -149,7 +149,8 @@ pub(crate) fn insert_session(
             rusqlite::params![id, kind, completed, task_id],
         )?;
         days::forget(tx)?;
-        resolve(tx)
+        resolve(tx)?;
+        Ok(())
     })
     .unwrap();
 }

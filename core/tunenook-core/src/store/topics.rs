@@ -77,10 +77,17 @@ impl Core {
             }
             if new != old {
                 tx.prepare_cached(
-                    "UPDATE topics SET name = ?2, color_hex = ?3, modified_at = ?4, modified_by = ?5
+                    "UPDATE topics SET name = ?2, color_hex = ?3, merged_into = NULL,
+                                       modified_at = ?4, modified_by = ?5
                      WHERE id = ?1",
                 )?
-                .execute(params![id, new.name, new.color_hex, now_ms, device_id])?;
+                .execute(params![
+                    id,
+                    new.name,
+                    new.color_hex,
+                    now_ms,
+                    device_id
+                ])?;
                 tx.changed(Area::Topics);
             }
             Ok(new)
@@ -129,10 +136,14 @@ impl Core {
             if moved > 0 {
                 tx.changed(Area::Tasks);
             }
-            // Straight to the target, so chains stay short.
+            // Straight to the target, so chains stay short. Merges the other Macs have heard of
+            // stay as they are, as the version before the core left them.
             tx.prepare_cached(
                 "UPDATE topics SET merged_into = ?2, modified_at = ?3, modified_by = ?4
-                 WHERE merged_into = ?1 AND deleted = 1",
+                 WHERE merged_into = ?1 AND deleted = 1
+                     AND (NOT EXISTS (SELECT 1 FROM meta WHERE key = 'sync.has_baseline')
+                          OR EXISTS (SELECT 1 FROM published_topics p
+                                     WHERE p.id = topics.id AND p.deleted IS NOT 1))",
             )?
             .execute(params![source, target, now_ms, device_id])?;
             tombstone_topic(tx, &source, Some(&target), now_ms, &device_id)?;

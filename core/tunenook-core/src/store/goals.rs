@@ -26,7 +26,7 @@ impl GoalKind {
         }
     }
 
-    fn from_name(name: &str) -> Option<Self> {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
         [GoalKind::Minutes, GoalKind::Sessions]
             .into_iter()
             .find(|kind| kind.name() == name)

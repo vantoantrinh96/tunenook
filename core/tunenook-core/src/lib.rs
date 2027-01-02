@@ -17,6 +17,7 @@ pub mod music;
 pub mod rewards;
 mod stats;
 mod store;
+pub mod sync;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 pub mod timer;

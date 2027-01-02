@@ -1,5 +1,5 @@
-//! What `benches/store.rs` measures and `tests/budgets.rs` holds to its budget: the store's calls on
-//! ten years of data.
+//! What `benches/store.rs` and `benches/sync.rs` measure and `tests/budgets.rs` holds to its budget:
+//! the store's calls on ten years of data.
 //!
 //! Each scenario starts from the original store, whichever ran before it: `Original::restore` is
 //! part of the untimed setup of its first run. The store then keeps its size and shape however often
@@ -8,6 +8,7 @@
 //! it adds one row.
 
 use std::cell::RefCell;
+use std::convert::Infallible;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -16,6 +17,9 @@ use tempfile::TempDir;
 use tunenook_core::core::{
     Core, GoalKind, NewTask, OpenConfig, SessionFilter, SettingKey, SettingValue, TaskPatch,
     TaskRow, TopicRow,
+};
+use tunenook_core::sync::{
+    DeviceSnapshot, SyncMeta, SyncPassInput, SyncPassOutcome, merge, resolve,
 };
 use tunenook_core::testkit::{self, Original};
 
@@ -30,6 +34,13 @@ const COMMAND: Option<Duration> = Some(Duration::from_millis(1));
 const CASCADE: Option<Duration> = Some(Duration::from_millis(100));
 const QUERY: Option<Duration> = Some(Duration::from_millis(5));
 const OPEN: Option<Duration> = Some(Duration::from_millis(20));
+const ENCODE: Option<Duration> = Some(Duration::from_millis(60));
+const DECODE: Option<Duration> = Some(Duration::from_millis(80));
+const MERGE: Option<Duration> = Some(Duration::from_millis(60));
+const RESOLVE: Option<Duration> = Some(Duration::from_millis(20));
+/// A whole pass with two other Macs: both files read, this Mac's written.
+const PASS: Option<Duration> = Some(Duration::from_millis(200));
+const PASS_WITH_NOTHING_NEW: Option<Duration> = Some(Duration::from_millis(100));
 const IDLE_TICK: Option<Duration> = Some(Duration::from_micros(50));
 
 /// Before which runs the store is put back as it was.
@@ -294,6 +305,180 @@ impl Store {
             }),
             ..scenario
         }
+    }
+}
+
+/// The same ten years as a snapshot and as its file, and what sync does with those.
+pub struct SnapshotFile {
+    snapshot: DeviceSnapshot,
+    bytes: Vec<u8>,
+    /// What two other Macs have: the same, but for one record in a hundred.
+    others: [DeviceSnapshot; 2],
+    merged: DeviceSnapshot,
+}
+
+const OTHERS: [&str; 2] = [
+    "0E6F5B1C-7D0A-4B58-A1C3-5F2D9E8B7A60",
+    "F19A3C52-2B7E-4D64-9E0F-8C6B1D4A5E73",
+];
+
+/// `snapshot` as the file of another Mac, which has changed every 100th record, from `first` on,
+/// `times` times.
+fn changed(snapshot: &DeviceSnapshot, device: &str, first: usize, times: u16) -> DeviceSnapshot {
+    let mut other = snapshot.clone();
+    other.device_id = device.to_owned();
+    let change = |meta: &mut SyncMeta| {
+        meta.modified_at_ms += i64::from(times);
+        meta.modified_by = device.to_owned();
+    };
+    for topic in other.topics.iter_mut().skip(first).step_by(100) {
+        topic.name += &format!(" {times}");
+        change(&mut topic.meta);
+    }
+    for task in other.tasks.iter_mut().skip(first).step_by(100) {
+        task.title += &format!(" {times}");
+        change(&mut task.meta);
+    }
+    for session in other.sessions.iter_mut().skip(first).step_by(100) {
+        session.active_seconds += f64::from(times);
+        change(&mut session.meta);
+    }
+    other
+}
+
+impl SnapshotFile {
+    pub fn new() -> Self {
+        let snapshot = testkit::snapshot(&testkit::ten_years(1));
+        let bytes = snapshot.encode().expect("a file");
+        let others = [
+            changed(&snapshot, OTHERS[0], 0, 1),
+            changed(&snapshot, OTHERS[1], 50, 1),
+        ];
+        let merged = Self::merge(&snapshot, &others);
+        Self {
+            snapshot,
+            bytes,
+            others,
+            merged,
+        }
+    }
+
+    fn merge(snapshot: &DeviceSnapshot, [a, b]: &[DeviceSnapshot; 2]) -> DeviceSnapshot {
+        merge(&[snapshot, a, b], snapshot, snapshot.exported_at_ms)
+    }
+
+    pub fn scenarios(&self) -> Vec<Scenario<'_>> {
+        vec![
+            Scenario {
+                budget: ENCODE,
+                ..query("snapshot_encode", || self.snapshot.encode())
+            },
+            Scenario {
+                budget: DECODE,
+                ..query("snapshot_decode", || DeviceSnapshot::decode(&self.bytes))
+            },
+            Scenario {
+                budget: MERGE,
+                ..query("snapshot_merge_three", || {
+                    Ok::<_, Infallible>(Self::merge(&self.snapshot, &self.others))
+                })
+            },
+            Scenario {
+                budget: RESOLVE,
+                ..query("snapshot_resolve", || {
+                    Ok::<_, Infallible>(resolve(&self.merged))
+                })
+            },
+        ]
+    }
+}
+
+/// A store that syncs with two other Macs, each with the same ten years.
+pub struct SyncedStore {
+    snapshot: DeviceSnapshot,
+    dir: TempDir,
+    core: Core,
+    /// The next pass, and how often the others have changed their records for it.
+    next: RefCell<(SyncPassInput, u16)>,
+    empty: RefCell<Option<Core>>,
+}
+
+impl SyncedStore {
+    pub fn new() -> Self {
+        let snapshot = testkit::snapshot(&testkit::ten_years(1));
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let core = Core::open(config(
+            &dir.path().join("a.sqlite"),
+            snapshot.exported_at_ms,
+        ));
+        let store = Self {
+            dir,
+            core: core.expect("a new store"),
+            next: RefCell::new((Self::input(&snapshot, 0), 0)),
+            empty: RefCell::new(None),
+            snapshot,
+        };
+        store.pass(&store.core);
+        store
+    }
+
+    fn input(snapshot: &DeviceSnapshot, times: u16) -> SyncPassInput {
+        let file = |device, first| changed(snapshot, device, first, times).encode();
+        SyncPassInput {
+            remote_files: vec![
+                file(OTHERS[0], 0).expect("a file"),
+                file(OTHERS[1], 50).expect("a file"),
+            ],
+            incomplete: false,
+            first_sync_choice: None,
+            radio_is_stopped: true,
+            device_name: "Mac".to_owned(),
+            app_version: "1.0".to_owned(),
+            now_ms: snapshot.exported_at_ms + i64::from(times),
+        }
+    }
+
+    fn pass(&self, core: &Core) {
+        let input = self.next.borrow().0.clone();
+        let done = core.sync_pass(input).expect("a pass");
+        assert!(matches!(black_box(done), SyncPassOutcome::Done { .. }));
+    }
+
+    pub fn scenarios(&self) -> Vec<Scenario<'_>> {
+        let mut stores = 0;
+        vec![
+            Scenario {
+                name: "sync_pass",
+                budget: PASS,
+                restored: Restored::Once,
+                setup: Box::new(|| {
+                    let mut next = self.next.borrow_mut();
+                    let times = next.1 + 1;
+                    *next = (Self::input(&self.snapshot, times), times);
+                }),
+                run: Box::new(|| self.pass(&self.core)),
+            },
+            Scenario {
+                name: "sync_pass_nothing_new",
+                budget: PASS_WITH_NOTHING_NEW,
+                restored: Restored::Once,
+                // The one before may have been another scenario's.
+                setup: Box::new(|| self.pass(&self.core)),
+                run: Box::new(|| self.pass(&self.core)),
+            },
+            Scenario {
+                name: "sync_pass_of_an_empty_store",
+                budget: None,
+                restored: Restored::Once,
+                setup: Box::new(move || {
+                    stores += 1;
+                    let path = self.dir.path().join(format!("empty-{stores}.sqlite"));
+                    let core = Core::open(config(&path, self.snapshot.exported_at_ms));
+                    self.empty.replace(Some(core.expect("a new store")));
+                }),
+                run: Box::new(|| self.pass(self.empty.borrow().as_ref().expect("a store"))),
+            },
+        ]
     }
 }
 

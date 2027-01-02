@@ -12,17 +12,21 @@ use crate::error::CoreError;
 /// How many merges a topic is followed through before its tasks are hidden.
 const MAX_MERGE_HOPS: u32 = 16;
 
+/// How many rows have a new visible topic or task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Resolved {
+    pub(crate) tasks: usize,
+    pub(crate) sessions: usize,
+}
+
 /// Recomputes both columns for the whole store, writing only the rows where they differ. A command
 /// may set them itself for the rows it touches, to the same values.
-#[cfg_attr(
-    not(any(test, feature = "testkit")),
-    expect(dead_code, reason = "for the sync pass to come")
-)]
-pub(crate) fn resolve(tx: &Connection) -> Result<(), CoreError> {
+pub(crate) fn resolve(tx: &Connection) -> Result<Resolved, CoreError> {
     // `chain` walks from each topic along its merges until a live one. A loop never meets a live
     // topic, and the hops end it.
-    tx.prepare_cached(
-        "WITH RECURSIVE
+    let tasks = tx
+        .prepare_cached(
+            "WITH RECURSIVE
          chain (start, topic, hops) AS (
              SELECT id, id, 0 FROM topics
              UNION ALL
@@ -41,20 +45,25 @@ pub(crate) fn resolve(tx: &Connection) -> Result<(), CoreError> {
              WHERE t.visible_topic_id IS NOT shown.topic
          ) AS new
          WHERE new.row = tasks.rowid",
-    )?
-    .execute([MAX_MERGE_HOPS])?;
-    tx.prepare_cached(
-        "UPDATE sessions SET visible_task_id = new.task
+        )?
+        .execute([MAX_MERGE_HOPS])?;
+    // The list of shown tasks is made first: sessions come in any order after a sync, and looking
+    // their tasks up in the table reads its pages over and over.
+    let sessions = tx
+        .prepare_cached(
+            "WITH shown (id) AS MATERIALIZED (
+             SELECT id FROM tasks WHERE visible_topic_id IS NOT NULL
+         )
+         UPDATE sessions SET visible_task_id = new.task
          FROM (
-             SELECT s.rowid AS row, t.id AS task
-             FROM sessions s LEFT JOIN tasks t
-                 ON t.id = s.task_id AND t.visible_topic_id IS NOT NULL AND s.deleted = 0
-             WHERE s.visible_task_id IS NOT t.id
+             SELECT s.rowid AS row, shown.id AS task
+             FROM sessions s LEFT JOIN shown ON shown.id = s.task_id AND s.deleted = 0
+             WHERE s.visible_task_id IS NOT shown.id
          ) AS new
          WHERE new.row = sessions.rowid",
-    )?
-    .execute([])?;
-    Ok(())
+        )?
+        .execute([])?;
+    Ok(Resolved { tasks, sessions })
 }
 
 #[cfg(test)]
@@ -77,7 +86,8 @@ mod tests {
             for topic in in_topics {
                 insert_task(tx, &format!("t-{topic}"), Some(topic), false)?;
             }
-            resolve(tx)
+            resolve(tx)?;
+            Ok(())
         })
         .unwrap();
     }
@@ -196,7 +206,8 @@ mod tests {
             insert_session(tx, "s4", Some("t-unknown"), false)?;
             insert_session(tx, "s5", None, false)?;
             insert_session(tx, "s6", Some("t-live"), true)?;
-            resolve(tx)
+            resolve(tx)?;
+            Ok(())
         })
         .unwrap();
         let expected = [

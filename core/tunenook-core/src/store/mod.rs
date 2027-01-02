@@ -3,6 +3,7 @@
 //! IDs are uppercase UUID strings and dates are milliseconds since 1970. A row is a record as a
 //! snapshot holds it, with the stamp of its last change (`modified_at`, `modified_by`, `deleted`).
 
+pub(crate) mod checkpoint;
 pub(crate) mod goals;
 pub(crate) mod icons;
 pub(crate) mod meta;
@@ -26,12 +27,13 @@ use uuid::Uuid;
 
 use crate::error::CoreError;
 
-#[cfg(any(test, feature = "testkit"))]
+use checkpoint::LogLength;
 pub(crate) use resolve::resolve;
 
-/// 0001-01-01T00:00:00Z, Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which
-/// any real change beats.
-pub(crate) const DISTANT_PAST_MS: i64 = -62_135_596_800_000;
+/// Swift's `Date.distantPast`: the stamp of a value nobody has chosen, which any real change beats.
+/// It is 1 January of the year 1 in the Julian calendar, which Foundation's formatter uses for dates
+/// that old, and two days before the 1 January that counting back in the Gregorian one gives.
+pub(crate) const DISTANT_PAST_MS: i64 = -62_135_769_600_000;
 
 /// How long a statement waits for another connection's lock before it fails as `Busy`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -65,10 +67,16 @@ const SETTINGS: [(&str, &str); 14] = [
     ("rewards.menuBarIcon", "\"note\""),
 ];
 
+pub(crate) struct Opened {
+    pub(crate) connection: Connection,
+    pub(crate) device_id: String,
+    pub(crate) log: LogLength,
+}
+
 /// Opens the store at `path`, making the file and its folder if needed, and brings its schema and
 /// seeds up to date. Also returns the store's device ID: a new store takes `device_id`, an existing
 /// one keeps its own.
-pub(crate) fn open(path: &Path, device_id: &str) -> Result<(Connection, String), CoreError> {
+pub(crate) fn open(path: &Path, device_id: &str) -> Result<Opened, CoreError> {
     // SQLite would take an empty path for a temporary database and lose everything on close.
     if path.as_os_str().is_empty() {
         return Err(CoreError::Invalid {
@@ -104,15 +112,18 @@ pub(crate) fn open(path: &Path, device_id: &str) -> Result<(Connection, String),
     schema::check(&tx, &schema::MIGRATIONS)?;
     tx.commit()?;
     use_wal(&connection)?;
-    connection.pragma_update(None, "synchronous", "NORMAL")?;
-    // On macOS a plain fsync leaves data in the drive's cache, and a power cut during a checkpoint
-    // could then corrupt the store. Apple's SQLite turns this on by itself; the bundled one doesn't.
-    connection.pragma_update(None, "checkpoint_fullfsync", true)?;
+    sync_safely(&connection)?;
+    let log = LogLength::default();
+    log.follow(&mut connection)?;
     // References are soft, as in a snapshot. The bundled SQLite enforces them by default.
     connection.pragma_update(None, "foreign_keys", false)?;
     schema::migrate(&mut connection, &schema::MIGRATIONS)?;
     let device_id = seed(&mut connection, device_id)?;
-    Ok((connection, device_id))
+    Ok(Opened {
+        connection,
+        device_id,
+        log,
+    })
 }
 
 /// Switches the file to WAL, which it then stays in. While another connection is switching it too,
@@ -138,6 +149,15 @@ fn use_wal(connection: &Connection) -> Result<(), CoreError> {
             "the journal mode is {mode}, not wal"
         )));
     }
+    Ok(())
+}
+
+/// How hard each connection makes sure of the disk.
+fn sync_safely(connection: &Connection) -> Result<(), CoreError> {
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    // On macOS a plain fsync leaves data in the drive's cache, and a power cut during a checkpoint
+    // could then corrupt the store. Apple's SQLite turns this on by itself; the bundled one doesn't.
+    connection.pragma_update(None, "checkpoint_fullfsync", true)?;
     Ok(())
 }
 
@@ -241,6 +261,10 @@ mod tests {
                     "focus_days",
                     "goals",
                     "meta",
+                    "published_goals",
+                    "published_settings",
+                    "published_tasks",
+                    "published_topics",
                     "sessions",
                     "settings",
                     "streak_days",
@@ -332,6 +356,10 @@ mod tests {
              met_days INTEGER"
         );
         assert_eq!(columns("unlocked_icons"), "id TEXT");
+        // The triggers and the sync pass copy rows from the one to the other.
+        for table in ["topics", "tasks", "goals", "settings"] {
+            assert_eq!(columns(&format!("published_{table}")), columns(table));
+        }
         assert_eq!(columns("meta"), "key TEXT, value TEXT");
     }
 
@@ -572,7 +600,7 @@ mod tests {
             "timer.longBreakMinutes 15",
             "timer.shortBreakMinutes 5",
         ]
-        .map(|setting| format!("{setting} -62135596800000 {DEVICE} 0"));
+        .map(|setting| format!("{setting} -62135769600000 {DEVICE} 0"));
         assert_eq!(settings, expected);
         assert_eq!(icons(&core), ["note"]);
         core.read(|c| {
