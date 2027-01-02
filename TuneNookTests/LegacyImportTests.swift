@@ -3,8 +3,13 @@ import SwiftData
 import Testing
 @testable import TuneNook
 
+private typealias Topic = LegacyStore.Topic
+private typealias TodoTask = LegacyStore.TodoTask
+private typealias FocusSession = LegacyStore.FocusSession
+
 private func container(at url: URL) throws -> ModelContainer {
-    try ModelContainer(for: Topic.self, TodoTask.self, FocusSession.self, configurations: ModelConfiguration(url: url))
+    try ModelContainer(
+        for: Topic.self, TodoTask.self, FocusSession.self, configurations: ModelConfiguration(url: url))
 }
 
 @MainActor
@@ -36,7 +41,7 @@ struct LegacyImportTests {
             let new = try #require(tasks[old.syncID])
             #expect(new.title == old.title)
             #expect(new.estimatedSessions == old.estimatedSessions)
-            #expect(new.actualSessions == old.sessions.filter { $0.completed && $0.kind == .focus }.count)
+            #expect(new.actualSessions == old.sessions.filter { $0.completed && $0.kindRaw == "focus" }.count)
             #expect(new.isDone == old.isDone)
             #expect(new.createdAt == old.createdAt.syncMillis)
             #expect(new.completedAt == old.completedAt?.syncMillis)
@@ -49,7 +54,7 @@ struct LegacyImportTests {
         #expect(sessions.count == oldSessions.count)
         for old in oldSessions {
             let new = try #require(sessions[old.syncID])
-            #expect(new.kind == old.kind)
+            #expect(new.kind.rawValue == old.kindRaw)
             #expect(new.startedAt == old.startedAt.syncMillis)
             #expect(new.endedAt == old.endedAt.syncMillis)
             #expect(new.activeDuration == old.activeSeconds)
@@ -95,7 +100,7 @@ struct LegacyImportTests {
             let task = TodoTask(title: "Task \(n)", estimatedSessions: n + 1, topic: topic, createdAt: importTime)
             context.insert(task)
             context.insert(FocusSession(
-                kind: .focus, startedAt: importTime, endedAt: importTime, activeSeconds: Double(n), completed: true,
+                kindRaw: "focus", startedAt: importTime, endedAt: importTime, activeSeconds: Double(n), completed: true,
                 task: task))
         }
         try context.save()
@@ -198,12 +203,12 @@ struct LegacyImportTests {
         let mac = try OldMac("legacy")
         do {
             let context = ModelContext(try container(at: mac.storeURL))
-            context.insert(TodoTask(title: "Loose", topic: nil, createdAt: importTime))
+            context.insert(TodoTask(title: "Loose", estimatedSessions: 1, topic: nil, createdAt: importTime))
             try context.save()
         }
         let store = try mac.imported()
         let topic = try #require(store.topics().first { $0.name == "No topic" })
-        #expect(topic.colorHex == Topic.palette.last)
+        #expect(topic.colorHex == TopicPalette.colors.last)
         #expect(try store.allTasks().filter { $0.topicID == topic.id }.map(\.title) == ["Loose"])
         #expect(try store.topics().count == 6)
     }

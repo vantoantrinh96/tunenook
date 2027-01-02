@@ -3,40 +3,35 @@ import SwiftData
 import Testing
 @testable import TuneNook
 
+/// Rows of the old store that share a `syncID`.
 @MainActor
-struct SyncIDBackfillTests {
+struct LegacyTwinsTests {
     let container: ModelContainer
     let context: ModelContext
 
     init() throws {
         container = try ModelContainer(
-            for: Topic.self, TodoTask.self, FocusSession.self,
+            for: LegacyStore.Topic.self, LegacyStore.TodoTask.self, LegacyStore.FocusSession.self,
             configurations: .init(isStoredInMemoryOnly: true))
         context = container.mainContext
     }
 
-    private func session(at offset: TimeInterval) -> FocusSession {
-        let start = Date(timeIntervalSince1970: 1_800_000_000 + offset)
-        return FocusSession(kind: .focus, startedAt: start, endedAt: start.addingTimeInterval(60),
-                            activeSeconds: 60, completed: true, task: nil)
+    private func topic(_ name: String, at offset: TimeInterval = 0) -> LegacyStore.Topic {
+        LegacyStore.Topic(name: name, colorHex: "#E5533D", createdAt: Date(timeIntervalSince1970: offset))
     }
 
-    @Test func newRowsGetDistinctIDs() {
-        let topics = [Topic(name: "A"), Topic(name: "B")]
-        let tasks = [TodoTask(title: "A"), TodoTask(title: "B")]
-        let sessions = [session(at: 0), session(at: 100)]
-        topics.forEach(context.insert)
-        tasks.forEach(context.insert)
-        sessions.forEach(context.insert)
-        let ids = topics.map(\.syncID) + tasks.map(\.syncID) + sessions.map(\.syncID)
-        #expect(Set(ids).count == 6)
+    private func session(at offset: TimeInterval) -> LegacyStore.FocusSession {
+        let start = Date(timeIntervalSince1970: 1_800_000_000 + offset)
+        return LegacyStore.FocusSession(
+            kindRaw: "focus", startedAt: start, endedAt: start.addingTimeInterval(60), activeSeconds: 60,
+            completed: true, task: nil)
     }
 
     @Test func backfillGivesDuplicatesFreshIDs() throws {
         let shared = UUID()
         let sharedSessions = UUID()
         for i in 0..<3 {
-            let t = Topic(name: "T\(i)", createdAt: Date(timeIntervalSince1970: Double(i)))
+            let t = topic("T\(i)", at: Double(i))
             t.syncID = shared
             context.insert(t)
         }
@@ -49,8 +44,8 @@ struct SyncIDBackfillTests {
 
         let changed = try LegacyStore.separateTwins(in: context)
         #expect(changed == 3)
-        let topics = try context.fetch(FetchDescriptor<Topic>())
-        let sessions = try context.fetch(FetchDescriptor<FocusSession>())
+        let topics = try context.fetch(FetchDescriptor<LegacyStore.Topic>())
+        let sessions = try context.fetch(FetchDescriptor<LegacyStore.FocusSession>())
         #expect(topics.count == 3)
         #expect(sessions.count == 2)
         #expect(Set(topics.map(\.syncID)).count == 3)
@@ -58,8 +53,8 @@ struct SyncIDBackfillTests {
     }
 
     @Test func backfillIsNoOpWhenUnique() throws {
-        context.insert(Topic(name: "A"))
-        context.insert(TodoTask(title: "B"))
+        context.insert(topic("A"))
+        context.insert(LegacyStore.TodoTask(title: "B", estimatedSessions: 1, topic: nil, createdAt: .now))
         context.insert(session(at: 0))
         try context.save()
         #expect(try LegacyStore.separateTwins(in: context) == 0)

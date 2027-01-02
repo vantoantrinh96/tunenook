@@ -56,7 +56,7 @@ enum LegacyImporter {
 }
 
 private extension LegacyTopic {
-    init(_ topic: Topic) {
+    init(_ topic: LegacyStore.Topic) {
         self.init(
             id: topic.syncID.uuidString, name: topic.name, colorHex: topic.colorHex,
             createdAtMs: topic.createdAt.snapshotMilliseconds)
@@ -64,7 +64,7 @@ private extension LegacyTopic {
 }
 
 private extension LegacyTask {
-    init(_ task: TodoTask) {
+    init(_ task: LegacyStore.TodoTask) {
         self.init(
             id: task.syncID.uuidString, title: task.title, estimatedSessions: Int64(task.estimatedSessions),
             isDone: task.isDone, createdAtMs: task.createdAt.snapshotMilliseconds,
@@ -74,7 +74,7 @@ private extension LegacyTask {
 }
 
 private extension LegacySession {
-    init(_ session: FocusSession) {
+    init(_ session: LegacyStore.FocusSession) {
         self.init(
             id: session.syncID.uuidString, kind: session.kindRaw,
             startedAtMs: session.startedAt.snapshotMilliseconds, endedAtMs: session.endedAt.snapshotMilliseconds,

@@ -88,6 +88,7 @@ struct ProgressStoreTests {
         #expect(await eventually { progress.estimates?.overall.tasks == 1 })
         let report = try #require(progress.estimates)
         #expect(report.overall.under == 1)
+        #expect(report.overall.ratio == 1.0 / 3)
         #expect(report.topics.map(\.topicID) == [topic.id])
         #expect(report.misses.map(\.title) == ["Write"])
     }
